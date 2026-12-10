@@ -3,6 +3,48 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.3.1",
+      "date": "2026-12-10",
+      "commit": "15a9f2f",
+      "breaking": false,
+      "groups": {
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "product search no longer fails on Postgres (#32)",
+            "commit": "9079907",
+            "hash": "9079907d6a0214d2bbdc63d3a0370705864ea107",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "ci",
+            "scope": null,
+            "description": "run the integration tests on Postgres (#33)",
+            "commit": "15a9f2f",
+            "hash": "15a9f2fb5645139e28f25765b45ad0a69172ad01",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "version": "0.3.0",
       "date": "2026-11-28",
       "commit": "5b19c44",

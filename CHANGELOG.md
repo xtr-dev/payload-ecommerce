@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.1](https://github.com/xtr-dev/payload-ecommerce/compare/v0.3.0...v0.3.1) - 2026-12-10
+
+### Fixes
+- product search no longer fails on Postgres ([#32](https://github.com/xtr-dev/payload-ecommerce/issues/32)) ([9079907](https://github.com/xtr-dev/payload-ecommerce/commit/9079907d6a0214d2bbdc63d3a0370705864ea107))
+
+### Other
+- run the integration tests on Postgres ([#33](https://github.com/xtr-dev/payload-ecommerce/issues/33)) ([15a9f2f](https://github.com/xtr-dev/payload-ecommerce/commit/15a9f2fb5645139e28f25765b45ad0a69172ad01))
+
 ## [0.3.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.2.0...v0.3.0) - 2026-11-28
 
 ### Breaking
