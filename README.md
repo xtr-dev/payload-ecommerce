@@ -1,7 +1,15 @@
 # Payload eCommerce
 
-[![npm version](https://img.shields.io/npm/v/@xtr-dev/payload-ecommerce.svg)](https://www.npmjs.com/package/@xtr-dev/payload-ecommerce)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+<p align="center">
+  <img src="https://raw.githubusercontent.com/xtr-dev/payload-ecommerce/main/.github/assets/logo.svg" width="96" height="96" alt="">
+</p>
+<p align="center">
+  <a href="https://www.npmjs.com/package/@xtr-dev/payload-ecommerce"><img src="https://img.shields.io/npm/v/@xtr-dev/payload-ecommerce" alt="npm version"></a>
+  <a href="https://github.com/xtr-dev/payload-ecommerce/actions/workflows/ci.yml"><img src="https://github.com/xtr-dev/payload-ecommerce/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-ecommerce/peer/payload" alt="Supported Payload versions"></a>
+  <a href="https://github.com/xtr-dev/payload-ecommerce#demo-contributing-and-license"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-ecommerce" alt="License"></a>
+  <a href="https://xtr-dev.github.io/payload-plugins/ecommerce/"><img src="https://img.shields.io/badge/docs-xtr--dev.github.io-informational" alt="Documentation"></a>
+</p>
 
 A [Payload CMS](https://payloadcms.com) 3 plugin that adds five collections (products, categories, carts, orders, coupons) and server-side helpers for carts, checkout, coupons and stock.
 
@@ -500,6 +508,8 @@ A line draws from one stock number, or from none:
 | Names a variant whose `inventory` is empty | The product's `inventory.quantity` | No stock: any quantity can be ordered |
 | Names no variant | The product's `inventory.quantity` | No stock: any quantity can be ordered |
 
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-ecommerce/main/.github/assets/screenshots/admin-product-variants-stock.png" width="820" alt="The Variants field of a product in the Payload admin panel: two variants, each with a name, SKU, optional price override and its own Inventory number."></p>
+
 A variant's own number always counts. `trackQuantity` only decides whether the product's `inventory.quantity` is used, and a variant number of `0` means that variant is sold out. To sell a variant without a limit, leave its `inventory` empty on a product with `trackQuantity` off. `inventory.lowStockThreshold` is a field for your own use and changes nothing here. There are no backorders: a line cannot be ordered beyond its stock number.
 
 When an order is created with any status except `cancelled` or `refunded`, the plugin checks the stock of every line, rejects an order that asks for more than is available, and takes the stock. When the order's `status` changes to `cancelled` or `refunded`, its stock and coupon use are released, once, also when it is cancelled twice by a double submit. The read-only order fields `inventoryReduced` and `couponUsageCounted` record what an order still holds.
@@ -567,6 +577,8 @@ Not included:
 ## Demo, contributing and license
 
 The [`dev` directory](https://github.com/xtr-dev/payload-ecommerce/tree/main/dev) holds a Next.js storefront built on the plugin, with payments through @xtr-dev/payload-billing's test provider. Clone the repository and run `pnpm install` and `pnpm dev` to try it. Its cart and checkout routes follow the [Security](#security) rules, but it has no sign-in and its pages are not kept as carefully as the routes under [Checkout](#checkout), so start from those.
+
+<p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-ecommerce/main/.github/assets/screenshots/storefront-product-variants.png" width="820" alt="A product page of the demo storefront: a hooded sweatshirt at $59.00 marked in stock, with five size and colour variants to choose from, a quantity selector and an Add to Cart button."></p>
 
 Development setup and tests are in [CONTRIBUTING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/CONTRIBUTING.md), upgrade notes in [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md), and issues go to [GitHub](https://github.com/xtr-dev/payload-ecommerce/issues).
 
