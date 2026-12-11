@@ -8,6 +8,7 @@ import { payloadEcommerce } from 'payload-ecommerce'
 import sharp from 'sharp'
 import { fileURLToPath } from 'url'
 import { billingPlugin, testProvider } from '@xtr-dev/payload-billing'
+import { testDatabaseAdapter } from '@xtr-dev/payload-tx/testing'
 
 import { testEmailAdapter } from './helpers/testEmailAdapter.js'
 import { seed } from './seed.js'
@@ -20,20 +21,20 @@ if (!process.env.ROOT_DIR) {
 }
 
 // SQLite is the default. DATABASE_ADAPTER=mongodb or DATABASE_ADAPTER=postgres switches to
-// that database, which is how `pnpm test:mongo` and `pnpm test:postgres` run the integration
-// tests against the plugin's adapter-specific code (see vitest.config.js); DATABASE_URI must
-// then be a connection string for that database.
+// that database; DATABASE_URI must then be a connection string for it.
 const adapterName = process.env.DATABASE_ADAPTER || 'sqlite'
 
 if (!['mongodb', 'postgres', 'sqlite'].includes(adapterName)) {
   throw new Error(`DATABASE_ADAPTER must be sqlite, mongodb or postgres, but is "${adapterName}"`)
 }
-if (adapterName !== 'sqlite' && !process.env.DATABASE_URI) {
-  throw new Error(`DATABASE_ADAPTER=${adapterName} needs DATABASE_URI set to a connection string for that database`)
-}
 
-const databaseAdapter =
-  adapterName === 'mongodb'
+/** The database of the demo (`pnpm dev`): the one DATABASE_URI names, or dev/payload.db. */
+const demoDatabaseAdapter = () => {
+  if (adapterName !== 'sqlite' && !process.env.DATABASE_URI) {
+    throw new Error(`DATABASE_ADAPTER=${adapterName} needs DATABASE_URI set to a connection string for that database`)
+  }
+
+  return adapterName === 'mongodb'
     ? mongooseAdapter({
         // Creates every collection and its indexes while connecting. Without this MongoDB
         // creates them in the background on first use, and a transaction that touches a
@@ -48,6 +49,14 @@ const databaseAdapter =
             url: process.env.DATABASE_URI || `file:${path.resolve(dirname, 'payload.db')}`,
           },
         })
+}
+
+// A test run (Vitest sets VITEST) never uses the demo's database: every run gets an empty
+// one of its own on the database DATABASE_ADAPTER selects, so tests that create unique
+// values (coupon codes, slugs) pass on every run and demo data is never touched. That is
+// how `pnpm test`, `pnpm test:mongo` and `pnpm test:postgres` run the same tests against
+// the plugin's adapter-specific code (see vitest.config.js).
+const databaseAdapter = process.env.VITEST ? testDatabaseAdapter({ name: 'main' }) : demoDatabaseAdapter()
 
 export default buildConfig({
   admin: {

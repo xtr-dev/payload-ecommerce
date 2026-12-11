@@ -4,9 +4,11 @@ import config from '@payload-config'
 import { REST_GET, REST_PATCH, REST_POST } from '@payloadcms/next/routes'
 import { commitTransaction, createLocalReq, getPayload, initTransaction, killTransaction } from 'payload'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import { hasActiveTransaction } from '@xtr-dev/payload-tx'
+import { expectTransactions } from '@xtr-dev/payload-tx/testing'
 
 import { createOrders as createOrdersCollection } from '../src/collections/Orders.js'
-import { adjustCouponUsage, adjustStock, claimOrderRelease, hasActiveTransaction } from '../src/lib/atomic.js'
+import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import { toCouponPreview } from './lib/couponPreview.js'
 import {
   createPlaceholderImage,
@@ -3689,19 +3691,27 @@ describe('Ecommerce Plugin integration tests', () => {
       return { coupon, order, product }
     }
 
-    /** Spies on the adapter's own statement entry point: `execute` on SQL, the model's `updateOne` on MongoDB. */
+    /**
+     * Spies on the adapter's own statement entry points: `execute` on SQL. On MongoDB the
+     * models' `updateOne` for stock and coupon use, and the orders model's
+     * `findOneAndUpdate`, which is the one command the flag claim is sent as.
+     */
     const spyOnNativeStatements = () => {
       const db = payload.db as any
       return usesMongoDB
-        ? ['products', 'coupons', 'orders'].map((slug) => vi.spyOn(db.collections[slug], 'updateOne'))
+        ? [
+            ...['products', 'coupons'].map((slug) => vi.spyOn(db.collections[slug], 'updateOne')),
+            vi.spyOn(db.collections.orders, 'findOneAndUpdate'),
+          ]
         : [vi.spyOn(db, 'execute')]
     }
 
-    test(`stock, coupon use and order release each run as one ${usesMongoDB ? 'MongoDB updateOne' : 'SQL statement'}, not as the fallback`, async () => {
+    test(`stock, coupon use and order release each run as one ${usesMongoDB ? 'MongoDB command' : 'SQL statement'}, not as the fallback`, async () => {
       const { coupon, order, product } = await createFixtures('native')
 
       const warn = vi.spyOn(payload.logger, 'warn')
       const update = vi.spyOn(payload, 'update')
+      const findByID = vi.spyOn(payload, 'findByID')
       const dbUpdateOne = vi.spyOn(payload.db, 'updateOne')
       const native = spyOnNativeStatements()
       const nativeCalls = () => native.reduce((sum, spy) => sum + spy.mock.calls.length, 0)
@@ -3733,10 +3743,14 @@ describe('Ecommerce Plugin integration tests', () => {
 
         // The fallback reads and writes through Payload and logs a warning. None of that happened.
         expect(update).not.toHaveBeenCalled()
-        expect(dbUpdateOne).not.toHaveBeenCalled()
+        expect(findByID).not.toHaveBeenCalled()
+        // On MongoDB the claim is the adapter's `updateOne` with the condition in its
+        // `where`, once per claim; the fallback's write has no `where`. On SQL the
+        // adapter's `updateOne` (a read followed by a write) is not used at all.
+        expect(dbUpdateOne.mock.calls.map(([args]) => Boolean(args.where))).toEqual(usesMongoDB ? [true, true] : [])
         expect(fallbackWarnings(warn)).toEqual([])
       } finally {
-        for (const spy of [warn, update, dbUpdateOne, ...native]) {
+        for (const spy of [warn, update, findByID, dbUpdateOne, ...native]) {
           spy.mockRestore()
         }
       }
@@ -3910,6 +3924,149 @@ describe('Ecommerce Plugin integration tests', () => {
 
       const stored = await payload.findByID({ id: product.id, collection: 'products' })
       expect(stored.inventory.quantity).toBe(1)
+    })
+
+    test('without the adapter internals an order flag is still cleared once, by the fallback, which says so once', async () => {
+      const { order } = await createFixtures('claim-fallback')
+      const db = payload.db as any
+      const warn = vi.spyOn(payload.logger, 'warn')
+      const claim = () => claimOrderRelease(payload, { flag: 'inventoryReduced', orderId: order.id, ordersSlug: 'orders' })
+
+      const original = usesMongoDB ? db.name : db.execute
+      if (usesMongoDB) {
+        db.name = 'unsupported-adapter'
+      } else {
+        db.execute = undefined
+      }
+
+      try {
+        expect(await claim()).toBe(true)
+        expect(await claim()).toBe(false)
+
+        const warnings = fallbackWarnings(warn)
+        expect(warnings).toHaveLength(1)
+        expect(warnings[0]).toContain('No atomic order inventoryReduced update for collection "orders"')
+      } finally {
+        if (usesMongoDB) {
+          db.name = original
+        } else {
+          db.execute = original
+        }
+        warn.mockRestore()
+      }
+
+      const stored = await payload.findByID({ id: order.id, collection: 'orders' })
+      expect(stored).toMatchObject({ couponUsageCounted: false, inventoryReduced: false, status: 'pending' })
+    })
+
+    // A failure other than "there is no atomic statement here" must reach the caller. Were
+    // it taken for a reason to fall back, a refused claim would be answered by a read and
+    // a write that can tell two callers they both won.
+    test('a claim the database refuses fails instead of falling back', async () => {
+      const { order } = await createFixtures('claim-refused')
+      const warn = vi.spyOn(payload.logger, 'warn')
+      const refusal = new Error('the database is unavailable')
+      const db = payload.db as any
+      const statement = usesMongoDB
+        ? vi.spyOn(db.collections.orders, 'findOneAndUpdate').mockRejectedValue(refusal)
+        : vi.spyOn(db, 'execute').mockRejectedValue(refusal)
+
+      try {
+        await expect(
+          claimOrderRelease(payload, { flag: 'inventoryReduced', orderId: order.id, ordersSlug: 'orders' }),
+        ).rejects.toThrow(/the database is unavailable/)
+        expect(fallbackWarnings(warn)).toEqual([])
+      } finally {
+        statement.mockRestore()
+        warn.mockRestore()
+      }
+
+      expect((await payload.findByID({ id: order.id, collection: 'orders' })).inventoryReduced).toBe(true)
+    })
+  })
+
+  describe('startup check for database transactions', () => {
+    const SILENCE = 'PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING'
+
+    /** The least of a Payload instance the check uses: an adapter that opens transactions, and a logger. */
+    const fakePayload = (beginTransaction: () => Promise<null | string>) => ({
+      db: { name: 'sqlite', beginTransaction, rollbackTransaction: vi.fn(async () => undefined) },
+      logger: { debug: vi.fn(), warn: vi.fn() },
+    })
+
+    const initWith = async (instance: ReturnType<typeof fakePayload>, options: Parameters<typeof payloadEcommerce>[0] = {}) => {
+      const hostOnInit = vi.fn(async () => undefined)
+      const built = payloadEcommerce(options)({ collections: [], onInit: hostOnInit } as any)
+      await built.onInit?.(instance as any)
+      return hostOnInit
+    }
+
+    test('this test database runs with or without transactions as the setup says', async () => {
+      await expectTransactions(payload)
+    })
+
+    test('a database without transactions is reported once at startup, after the host onInit ran', async () => {
+      const silenced = process.env[SILENCE]
+      delete process.env[SILENCE]
+      try {
+        const instance = fakePayload(async () => null)
+        const hostOnInit = await initWith(instance)
+        await initWith(instance)
+
+        expect(hostOnInit).toHaveBeenCalledWith(instance)
+        expect(instance.logger.warn).toHaveBeenCalledTimes(1)
+        expect(instance.logger.warn.mock.calls[0][0]).toContain('not atomic')
+        expect(instance.logger.warn.mock.calls[0][0]).toContain('Reported for: @xtr-dev/payload-ecommerce')
+        expect(instance.logger.warn.mock.calls[0][0]).toContain(`${SILENCE}=true`)
+      } finally {
+        if (silenced !== undefined) {
+          process.env[SILENCE] = silenced
+        }
+      }
+    })
+
+    test('the environment variable silences the report', async () => {
+      const silenced = process.env[SILENCE]
+      process.env[SILENCE] = 'true'
+      try {
+        const instance = fakePayload(async () => null)
+        await initWith(instance)
+        expect(instance.logger.warn).not.toHaveBeenCalled()
+      } finally {
+        if (silenced === undefined) {
+          delete process.env[SILENCE]
+        } else {
+          process.env[SILENCE] = silenced
+        }
+      }
+    })
+
+    test('a database with transactions is not reported, and the transaction opened to find out is rolled back', async () => {
+      const instance = fakePayload(async () => 'transaction-1')
+      await initWith(instance)
+
+      expect(instance.logger.warn).not.toHaveBeenCalled()
+      expect(instance.db.rollbackTransaction).toHaveBeenCalledWith('transaction-1')
+    })
+
+    test('a check that fails is logged at debug level and does not fail startup', async () => {
+      const instance = fakePayload(async () => {
+        throw new Error('connection refused')
+      })
+      const hostOnInit = await initWith(instance)
+
+      expect(hostOnInit).toHaveBeenCalled()
+      expect(instance.logger.warn).not.toHaveBeenCalled()
+      expect(instance.logger.debug).toHaveBeenCalledTimes(1)
+      expect(instance.logger.debug.mock.calls[0][0]).toContain('connection refused')
+    })
+
+    test('a disabled plugin leaves onInit to the host', async () => {
+      const instance = fakePayload(async () => null)
+      const hostOnInit = await initWith(instance, { disabled: true })
+
+      expect(hostOnInit).toHaveBeenCalled()
+      expect(instance.logger.warn).not.toHaveBeenCalled()
     })
   })
 })

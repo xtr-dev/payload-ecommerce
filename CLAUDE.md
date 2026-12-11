@@ -22,7 +22,7 @@ pnpm typecheck        # tsc --noEmit over src/, then pnpm test:types
 pnpm test:types       # Compile dev/type-tests against the built declarations in dist
 pnpm lint             # Run ESLint
 pnpm test             # Integration tests (vitest run) on SQLite
-pnpm test:mongo       # Same tests on an in-memory MongoDB replica set
+pnpm test:mongo       # Same tests on a MongoDB replica set (in memory unless DATABASE_URI names one)
 pnpm test:postgres    # Same tests on a Postgres server; needs DATABASE_URI (see README, Development)
 pnpm test:pack        # Build, pack and import every published export
 pnpm test:coverage    # Integration tests with a coverage report for src/
@@ -89,7 +89,7 @@ No collection slug is hardcoded. The collections are factories (`createProducts(
 - `src/lib/coupons.ts` - coupon rules (`evaluateCoupon`), shared by `validateCoupon` and the Orders hook
 - `src/lib/orderRejection.ts` - `OrderRejectedError` (a ValidationError with the cause as `rejection` and `data.rejection`) and `getOrderRejection`; every stock or coupon refusal of an order is thrown through it
 - `src/lib/orderAccessToken.ts` - generation and constant-time comparison of `orders.accessToken`. The field has field access `false` for create/read/update, the Orders hook sets it on create and drops it from updates, and `getOrderByToken` (`src/lib/orders.ts`) is the lookup for guests
-- `src/lib/atomic.ts` - conditional single-statement stock and coupon-usage updates (SQL via the adapter's `execute`, MongoDB via `$inc`), with a non-atomic fallback that logs a one-time warning. The "atomic updates" tests in `dev/int.spec.ts` fail when the fallback is taken
+- `src/lib/atomic.ts` - conditional single-statement stock and coupon-usage updates (SQL via the adapter's `execute`, MongoDB via `$inc`) and the order flag claim, with a non-atomic fallback that logs a one-time warning. The transaction lookup, SQL literals, statement execution (savepoint on Postgres) and `claimUpdate` come from `@xtr-dev/payload-tx`; this file keeps the plugin's field names and null semantics. The plugin's `onInit` calls that library's `warnIfNoTransactions`. The "atomic updates" tests in `dev/int.spec.ts` fail when the fallback is taken
 - `src/lib/cartExpiry.ts` - cart lifetime, `deleteExpiredCarts` and the optional jobs task
 - `src/lib/slug.ts` - slug generation hook shared by products and categories
 - `src/collections/Orders.ts` - hooks that apply the coupon, check stock, compute tax and total, take stock, and reverse on cancel/refund
@@ -142,7 +142,7 @@ billingPlugin({
 
 ## Tests
 
-Integration tests are in `dev/int.spec.ts` (default slugs), `dev/renamed.spec.ts` (every collection renamed, own database) and `dev/textIds.spec.ts` (custom text ids on products, coupons and orders, own database; on Postgres it runs a second time with `standard_conforming_strings` off, for the literals in `src/lib/atomic.ts`). `pnpm test` runs them against a temporary SQLite database (numeric ids, no transactions) `pnpm test:mongo` against an in-memory MongoDB replica set (string ids, transactions) and `pnpm test:postgres` against new databases on a Postgres server (numeric ids, transactions); CI runs all three, so a test must not assume an id type or that a write is visible outside its transaction before it commits. For operations started at the same time, use the `settleConcurrently` helper in that file: it retries MongoDB's transient write conflicts. Use `getRelationshipId` / `isSameDocument` from `src/lib/relationships.ts` when comparing ids.
+Integration tests are in `dev/int.spec.ts` (default slugs), `dev/renamed.spec.ts` (every collection renamed, own database) and `dev/textIds.spec.ts` (custom text ids on products, coupons and orders, own database; on Postgres it runs a second time with `standard_conforming_strings` off, for the literals in `src/lib/atomic.ts`). The database of each test config comes from `testDatabaseAdapter` of `@xtr-dev/payload-tx/testing` (global setup in `dev/helpers/globalSetup.ts`); `dev/payload.config.ts` uses it only under Vitest and the demo's own database otherwise. `pnpm test` runs them against temporary SQLite files (numeric ids, no transactions) `pnpm test:mongo` against a MongoDB replica set, in memory unless `DATABASE_URI` names one (string ids, transactions) and `pnpm test:postgres` against new databases on a Postgres server (numeric ids, transactions); CI runs all three, so a test must not assume an id type or that a write is visible outside its transaction before it commits. For operations started at the same time, use the `settleConcurrently` helper in that file: it retries MongoDB's transient write conflicts. Use `getRelationshipId` / `isSameDocument` from `src/lib/relationships.ts` when comparing ids.
 
 There are no browser tests. The demo's storefront flow is covered in `dev/int.spec.ts` ("demo storefront routes") by calling the route handlers in `dev/app/api` directly. The dev seed draws its product pictures locally (`dev/seed-data/placeholderImage.ts`) and must not use the network.
 

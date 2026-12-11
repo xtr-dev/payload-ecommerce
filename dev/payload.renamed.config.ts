@@ -1,11 +1,9 @@
-import { mongooseAdapter } from '@payloadcms/db-mongodb'
-import { postgresAdapter } from '@payloadcms/db-postgres'
-import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
 import { buildConfig } from 'payload'
 import { payloadEcommerce } from 'payload-ecommerce'
 import { fileURLToPath } from 'url'
+import { testDatabaseAdapter } from '@xtr-dev/payload-tx/testing'
 
 /**
  * A second Payload config, used only by dev/renamed.spec.ts: every plugin collection has
@@ -17,24 +15,10 @@ import { fileURLToPath } from 'url'
  * This shop also keeps its prices in integer cents, the way a host with `roundMoney:
  * Math.round` does, and charges 21% tax that is deliberately not rounded by its hook.
  *
- * It uses its own database next to the one of dev/payload.config.ts, derived from the same
- * DATABASE_URI, so both test files can run at the same time.
+ * It has an empty database of its own on the database DATABASE_ADAPTER selects, so its
+ * test file can run at the same time as the others.
  */
 const dirname = path.dirname(fileURLToPath(import.meta.url))
-
-const adapterName = process.env.DATABASE_ADAPTER || 'sqlite'
-const baseUri = process.env.DATABASE_URI || `file:${path.resolve(dirname, 'payload.db')}`
-
-/** A MongoDB or Postgres connection string for the same server with a suffix added to the database name (the path segment before the query string). */
-const withDatabaseSuffix = (uri: string, suffix: string): string => uri.replace(/\/([^/?]+)(\?|$)/, `/$1${suffix}$2`)
-
-const databaseAdapter =
-  adapterName === 'mongodb'
-    ? mongooseAdapter({ ensureIndexes: true, url: withDatabaseSuffix(baseUri, '-renamed') })
-    : adapterName === 'postgres'
-      ? // `pnpm test:postgres` creates this database next to the main one (see dev/helpers/postgresGlobalSetup.ts).
-        postgresAdapter({ pool: { connectionString: withDatabaseSuffix(baseUri, '_renamed') } })
-      : sqliteAdapter({ client: { url: baseUri.replace(/\.db$/, '-renamed.db') } })
 
 export default buildConfig({
   admin: { user: 'customers' },
@@ -46,7 +30,7 @@ export default buildConfig({
     },
     { slug: 'uploads', fields: [], upload: { staticDir: path.resolve(dirname, 'media') } },
   ],
-  db: databaseAdapter,
+  db: testDatabaseAdapter({ name: 'renamed' }),
   editor: lexicalEditor(),
   plugins: [
     payloadEcommerce({

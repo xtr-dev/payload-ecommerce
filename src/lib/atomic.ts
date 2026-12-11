@@ -1,5 +1,17 @@
 import type { Payload, PayloadRequest } from 'payload'
 
+import {
+  AtomicUpdateUnavailableError,
+  claimUpdate,
+  executeSqlUpdate,
+  getTransactionSession,
+  resolveSqlTable,
+  sqlIdentifier,
+  sqlIdLiteral,
+  sqlLiteral,
+  toSnakeCase,
+} from '@xtr-dev/payload-tx'
+
 import type { DocumentId } from './relationships.js'
 
 /**
@@ -14,8 +26,8 @@ import type { DocumentId } from './relationships.js'
  *
  * - MongoDB (`@payloadcms/db-mongodb`): `updateOne` with `$inc` and the condition in the
  *   filter, on the adapter's Mongoose model.
- * - SQL (`@payloadcms/db-sqlite`, `@payloadcms/db-postgres` and other Drizzle adapters):
- *   one `UPDATE … SET x = x + n WHERE … RETURNING id` through the adapter's `execute`.
+ * - SQL (`@payloadcms/db-sqlite`, `@payloadcms/db-postgres`): one
+ *   `UPDATE … SET x = x + n WHERE … RETURNING id` through the adapter's `execute`.
  * - Any other adapter, or a schema in which the expected table or column cannot be found
  *   (for example a field given a custom `dbName`): a read followed by `payload.update`.
  *   That fallback is correct for one order at a time but can oversell under concurrency.
@@ -25,10 +37,16 @@ import type { DocumentId } from './relationships.js'
  * order exactly one gives the order's stock and coupon use back.
  *
  * All of them run in the transaction of the `req` they are given, when it has one.
+ *
+ * The parts that are the same for any plugin come from `@xtr-dev/payload-tx`: finding the
+ * request's transaction, writing values into SQL text, running the statement so that a
+ * refused one leaves a Postgres transaction usable, and the flag claim (`claimUpdate`).
+ * What is here is what only this plugin knows: its field names, and how a missing stock
+ * quantity, usage count or usage limit is read.
  */
 
-/** The parts of the Mongoose and Drizzle adapters used here; neither is in Payload's types. */
-interface AdapterInternals {
+/** The part of the Mongoose adapter used here, which is not in Payload's types. */
+interface MongooseInternals {
   collections?: Record<
     string,
     {
@@ -39,16 +57,22 @@ interface AdapterInternals {
       ) => Promise<{ matchedCount?: number }>
     }
   >
-  drizzle?: unknown
-  execute?: (args: { db?: unknown; drizzle?: unknown; raw: string }) => Promise<unknown>
-  name?: string
-  schemaName?: string
-  sessions?: Record<string, unknown>
-  tableNameMap?: Map<string, string>
-  tables?: Record<string, Record<string, unknown> | undefined>
 }
 
-const internals = (payload: Payload): AdapterInternals => payload.db as unknown as AdapterInternals
+const usesMongoose = (payload: Payload): boolean => payload.db.name === 'mongoose'
+
+/**
+ * Resolves the SQL table of a collection (or of one of its array fields) and checks that
+ * it has the columns the statement is about to use. Returns `undefined` when the caller
+ * has to use its non-atomic fallback: the schema differs from what is expected, or the
+ * adapter is not one of Payload's Postgres or SQLite adapters. The second check is by
+ * name because values can only be written into a statement for a database whose rules
+ * for literals are known.
+ */
+const resolveTable = (payload: Payload, defaultTableName: string, columns: string[]): string | undefined =>
+  payload.db.name === 'postgres' || payload.db.name === 'sqlite'
+    ? resolveSqlTable(payload, defaultTableName, columns)
+    : undefined
 
 /** Which fallbacks have already been reported, per Payload instance. */
 const reportedFallbacks = new WeakMap<Payload, Set<string>>()
@@ -70,213 +94,10 @@ const warnAboutFallback = (payload: Payload, what: string, collection: string): 
   reportedFallbacks.set(payload, reported)
 
   payload.logger.warn(
-    `[payload-ecommerce] No atomic ${what} update for collection "${collection}" with database adapter "${internals(payload).name ?? 'unknown'}": ` +
+    `[payload-ecommerce] No atomic ${what} update for collection "${collection}" with database adapter "${payload.db.name ?? 'unknown'}": ` +
       'the adapter is not supported, its internals changed, or the table or column has a custom database name. ' +
       'Falling back to read-then-write, which can oversell stock or miscount under concurrent requests.',
   )
-}
-
-/**
- * Returns the key under which the adapter keeps the session of the request's transaction,
- * or `undefined` when the request has no transaction. Adapters that run without
- * transactions (the SQLite adapter's default) leave `req.transactionID` empty or set it to
- * a placeholder that has no session, so only an id with a session counts.
- */
-const transactionKey = async (payload: Payload, req?: PayloadRequest): Promise<string | undefined> => {
-  const transactionID = await req?.transactionID
-  if (typeof transactionID !== 'string' && typeof transactionID !== 'number') {
-    return undefined
-  }
-
-  const key = String(transactionID)
-  return internals(payload).sessions?.[key] ? key : undefined
-}
-
-/**
- * Tells whether work done with this request is part of a database transaction, and will
- * therefore be rolled back by Payload when the operation fails.
- */
-export const hasActiveTransaction = async (payload: Payload, req?: PayloadRequest): Promise<boolean> =>
-  (await transactionKey(payload, req)) !== undefined
-
-/** Same conversion Payload's Drizzle adapters use to turn a slug or field name into a table or column name. */
-const toSnakeCase = (value: string): string =>
-  value
-    .replace(/([a-z\d])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toLowerCase()
-
-const quoteIdentifier = (name: string): string => `"${name.replace(/"/g, '""')}"`
-
-/**
- * Values are inlined into the SQL text because the adapter's `execute` takes no
- * parameters, so every value is validated or escaped here: numbers must be finite, and
- * text (variant names, text ids) is written by `textLiteral`.
- */
-const numberLiteral = (value: number): string => {
-  if (!Number.isFinite(value)) {
-    throw new Error(`Expected a finite number but got ${value}`)
-  }
-  return String(value)
-}
-
-/**
- * Text as an SQL literal for the database of `payload`, whatever the text holds: its
- * single quotes are doubled, and a backslash is written in a form the database takes
- * literally.
- */
-const textLiteral = (payload: Payload, value: string): string => {
-  if (typeof value !== 'string') {
-    throw new Error(`Expected text but got ${typeof value}`)
-  }
-  if (value.includes('\0')) {
-    throw new Error('Unexpected NUL character in a text value')
-  }
-  const quoted = value.replace(/'/g, "''")
-  if (!value.includes('\\')) {
-    return `'${quoted}'`
-  }
-
-  // Payload's Postgres adapters (node-postgres, Vercel Postgres) all call themselves
-  // `postgres`, and its SQLite ones (libSQL, D1) `sqlite`.
-  const adapterName = internals(payload).name
-  if (adapterName === 'postgres') {
-    // How Postgres reads a backslash in an ordinary literal depends on the setting
-    // `standard_conforming_strings`, which a server, a role or a single connection can
-    // turn off: the backslash then escapes the character after it, and `\'` no longer ends
-    // the literal. An escape string (`E'…'`) with every backslash doubled is read the same
-    // way under either setting, so nothing has to be known about the connection the
-    // statement will run on. The space keeps the `E` from merging with a word in front.
-    return ` E'${quoted.replace(/\\/g, '\\\\')}'`
-  }
-  if (adapterName === 'sqlite') {
-    // SQLite never treats a backslash as special, and has no escape strings.
-    return `'${quoted}'`
-  }
-  // Some databases read a backslash as an escape character and some do not, so there is
-  // no form that is safe on a database whose rules are not known.
-  throw new Error(
-    `Cannot write text with a backslash as an SQL literal for database adapter "${adapterName ?? 'unknown'}"`,
-  )
-}
-
-/**
- * A document id as an SQL literal: a number as a number, a text id (a UUID, a custom id
- * of any content) as quoted text.
- */
-const idLiteral = (payload: Payload, id: DocumentId): string =>
-  typeof id === 'number' ? numberLiteral(id) : textLiteral(payload, id)
-
-/**
- * Resolves the SQL table of a collection (or of one of its array fields) and checks that
- * it has the columns the statement is about to use. Returns `undefined` when the adapter
- * is not a Drizzle adapter or the schema differs from what is expected, in which case the
- * caller uses its non-atomic fallback.
- */
-const resolveSqlTable = (
-  payload: Payload,
-  defaultTableName: string,
-  columns: string[],
-): string | undefined => {
-  const db = internals(payload)
-  if (!db.drizzle || typeof db.execute !== 'function' || !db.tableNameMap || !db.tables) {
-    return undefined
-  }
-
-  const tableName = db.tableNameMap.get(defaultTableName) ?? defaultTableName
-  const table = db.tables[tableName]
-  if (!table) {
-    return undefined
-  }
-
-  const columnNames = new Set(
-    Object.values(table)
-      .map((column) => (column as { name?: unknown } | null)?.name)
-      .filter((name): name is string => typeof name === 'string'),
-  )
-  if (!columns.every((column) => columnNames.has(column))) {
-    return undefined
-  }
-
-  return db.schemaName
-    ? `${quoteIdentifier(db.schemaName)}.${quoteIdentifier(tableName)}`
-    : quoteIdentifier(tableName)
-}
-
-// The name of the savepoint around a statement that joins a Postgres transaction. One
-// name is enough because the statements of a transaction are sent one after another (see
-// `inOrder`), so two of these savepoints are never open at the same time.
-const SAVEPOINT = quoteIdentifier('payload_ecommerce_statement')
-
-/** The last statement sent on each open transaction, by the transaction's database handle. */
-const lastStatementBySession = new WeakMap<object, Promise<unknown>>()
-
-/**
- * Runs `statement` after every statement sent earlier on the same transaction has
- * finished. A statement that joins a Postgres transaction is sent between a savepoint and
- * its release; were two of them sent at once, undoing a failed one would also undo the
- * other.
- */
-const inOrder = <T>(session: object, statement: () => Promise<T>): Promise<T> => {
-  const previous = lastStatementBySession.get(session) ?? Promise.resolve()
-  const result = previous.then(statement)
-  // The next statement waits for this one whether it succeeds or fails.
-  lastStatementBySession.set(
-    session,
-    result.catch(() => undefined),
-  )
-  return result
-}
-
-/**
- * Runs one `UPDATE … RETURNING` statement and tells whether it changed a row.
- *
- * When the database refuses the statement, the transaction it had joined stays usable. On
- * Postgres a failed statement otherwise leaves its transaction unable to do anything but
- * roll back, and a later COMMIT is answered with a rollback, without an error: a caller
- * that catches the failure and carries on would lose everything the transaction wrote.
- * There the statement runs inside a savepoint that is rolled back when it fails.
- */
-const runSqlUpdate = async (payload: Payload, raw: string, req?: PayloadRequest): Promise<boolean> => {
-  const db = internals(payload)
-  const key = await transactionKey(payload, req)
-  // Use the transaction's own connection when there is one, so the statement is part of
-  // that transaction and does not wait on a lock the transaction itself holds.
-  const session = key === undefined ? undefined : (db.sessions?.[key] as { db?: object } | undefined)?.db
-
-  const send = async (statement: string): Promise<boolean> => {
-    const result = (await db.execute!({ db: session, drizzle: db.drizzle, raw: statement })) as
-      | { rows?: unknown[] }
-      | undefined
-
-    return (result?.rows?.length ?? 0) > 0
-  }
-
-  // SQLite undoes a failed statement on its own and leaves the transaction as it was.
-  if (!session || db.name !== 'postgres') {
-    return await send(raw)
-  }
-
-  return await inOrder(session, async () => {
-    // When this fails the transaction was already unusable, and the statement would fail
-    // the same way.
-    await send(`SAVEPOINT ${SAVEPOINT}`)
-    let changed: boolean
-    try {
-      changed = await send(raw)
-    } catch (error) {
-      try {
-        await send(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`)
-        await send(`RELEASE SAVEPOINT ${SAVEPOINT}`)
-      } catch {
-        // The connection is gone, and the transaction with it. The reason the statement
-        // failed is the error worth reporting.
-      }
-      throw error
-    }
-    await send(`RELEASE SAVEPOINT ${SAVEPOINT}`)
-    return changed
-  })
 }
 
 const runMongoUpdate = async (
@@ -286,14 +107,13 @@ const runMongoUpdate = async (
   update: Record<string, unknown>,
   req?: PayloadRequest,
 ): Promise<boolean> => {
-  const db = internals(payload)
-  const model = db.collections?.[collection]
+  const model = (payload.db as unknown as MongooseInternals).collections?.[collection]
   if (!model) {
     throw new Error(`Collection "${collection}" has no Mongoose model`)
   }
 
-  const key = await transactionKey(payload, req)
-  const session = key === undefined ? undefined : db.sessions?.[key]
+  // The session of the request's transaction, so the update is part of it.
+  const session = await getTransactionSession(payload, req)
   // `timestamps: false` keeps `updatedAt` as it is, the same as the SQL statement does;
   // a stock movement caused by an order is not an edit of the product.
   const result = await model.updateOne(filter, update, { session, timestamps: false })
@@ -326,10 +146,9 @@ export const adjustStock = async (
   payload: Payload,
   { productsSlug, productId, variant, delta, req }: AdjustStockParams,
 ): Promise<boolean> => {
-  const db = internals(payload)
   const needed = delta < 0 ? -delta : 0
 
-  if (db.name === 'mongoose') {
+  if (usesMongoose(payload)) {
     if (variant !== undefined) {
       // $inc fails on a null value, so the variant must hold a number; callers only target
       // a variant whose inventory is numeric (see resolveStockTarget).
@@ -371,21 +190,28 @@ export const adjustStock = async (
   const tableName = toSnakeCase(productsSlug)
   const table =
     variant !== undefined
-      ? resolveSqlTable(payload, `${tableName}_variants`, ['id', '_parent_id', 'name', 'inventory'])
-      : resolveSqlTable(payload, tableName, ['id', 'inventory_quantity'])
+      ? resolveTable(payload, `${tableName}_variants`, ['id', '_parent_id', 'name', 'inventory'])
+      : resolveTable(payload, tableName, ['id', 'inventory_quantity'])
 
   if (table) {
-    const column = quoteIdentifier(variant !== undefined ? 'inventory' : 'inventory_quantity')
+    // The adapter's `execute` takes no parameters, so every value is written into the
+    // statement by the literal helpers, which escape text and refuse what is no number.
+    const column = sqlIdentifier(variant !== undefined ? 'inventory' : 'inventory_quantity')
+    // A variant name that is not text would be written as another kind of literal and
+    // compared with the name column by the database's conversion rules.
+    if (variant !== undefined && typeof variant !== 'string') {
+      throw new Error(`Expected text as variant name but got ${typeof variant}`)
+    }
     const row =
       variant !== undefined
-        ? `"_parent_id" = ${idLiteral(payload, productId)} AND "name" = ${textLiteral(payload, variant)}`
-        : `"id" = ${idLiteral(payload, productId)}`
-    const enough = needed > 0 ? ` AND COALESCE(${column}, 0) >= ${numberLiteral(needed)}` : ''
+        ? `"_parent_id" = ${sqlIdLiteral(payload, productId)} AND "name" = ${sqlLiteral(payload, variant)}`
+        : `"id" = ${sqlIdLiteral(payload, productId)}`
+    const enough = needed > 0 ? ` AND COALESCE(${column}, 0) >= ${sqlLiteral(payload, needed)}` : ''
 
-    return await runSqlUpdate(
+    return await executeSqlUpdate(
       payload,
-      `UPDATE ${table} SET ${column} = COALESCE(${column}, 0) + (${numberLiteral(delta)}) WHERE ${row}${enough} RETURNING "id"`,
       req,
+      `UPDATE ${table} SET ${column} = COALESCE(${column}, 0) + ${sqlLiteral(payload, delta)} WHERE ${row}${enough} RETURNING "id"`,
     )
   }
 
@@ -446,9 +272,7 @@ export const adjustCouponUsage = async (
   payload: Payload,
   { couponsSlug, couponId, delta, req }: AdjustCouponUsageParams,
 ): Promise<boolean> => {
-  const db = internals(payload)
-
-  if (db.name === 'mongoose') {
+  if (usesMongoose(payload)) {
     if (delta < 0) {
       return await runMongoUpdate(
         payload,
@@ -487,17 +311,17 @@ export const adjustCouponUsage = async (
     )
   }
 
-  const table = resolveSqlTable(payload, toSnakeCase(couponsSlug), ['id', 'usage_count', 'usage_limit'])
+  const table = resolveTable(payload, toSnakeCase(couponsSlug), ['id', 'usage_count', 'usage_limit'])
   if (table) {
     const condition =
       delta < 0
         ? `COALESCE("usage_count", 0) > 0`
         : `(COALESCE("usage_limit", 0) = 0 OR COALESCE("usage_count", 0) < "usage_limit")`
 
-    return await runSqlUpdate(
+    return await executeSqlUpdate(
       payload,
-      `UPDATE ${table} SET "usage_count" = COALESCE("usage_count", 0) + (${numberLiteral(delta)}) WHERE "id" = ${idLiteral(payload, couponId)} AND ${condition} RETURNING "id"`,
       req,
+      `UPDATE ${table} SET "usage_count" = COALESCE("usage_count", 0) + ${sqlLiteral(payload, delta)} WHERE "id" = ${sqlIdLiteral(payload, couponId)} AND ${condition} RETURNING "id"`,
     )
   }
 
@@ -553,28 +377,20 @@ export const claimOrderRelease = async (
   payload: Payload,
   { ordersSlug, orderId, flag, req }: ClaimOrderReleaseParams,
 ): Promise<boolean> => {
-  const db = internals(payload)
-
-  if (db.name === 'mongoose') {
-    return await runMongoUpdate(
-      payload,
-      ordersSlug,
-      { _id: orderId, [flag]: true },
-      { $set: { [flag]: false } },
+  try {
+    return await claimUpdate(payload, {
+      id: orderId,
+      collection: ordersSlug,
+      onlyIf: { [flag]: true },
       req,
-    )
-  }
-
-  const columnName = toSnakeCase(flag)
-  const table = resolveSqlTable(payload, toSnakeCase(ordersSlug), ['id', columnName])
-  if (table) {
-    const column = quoteIdentifier(columnName)
-
-    return await runSqlUpdate(
-      payload,
-      `UPDATE ${table} SET ${column} = FALSE WHERE "id" = ${idLiteral(payload, orderId)} AND ${column} = TRUE RETURNING "id"`,
-      req,
-    )
+      set: { [flag]: false },
+    })
+  } catch (error) {
+    // Thrown before anything is written, when the adapter is not one the statement exists
+    // for or the flag's column cannot be found. Every other error is a real failure.
+    if (!(error instanceof AtomicUpdateUnavailableError)) {
+      throw error
+    }
   }
 
   // Non-atomic fallback: read, check, write. Two simultaneous callers can both read the
