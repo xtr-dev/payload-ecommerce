@@ -7,8 +7,6 @@ import { Input } from '../../../components/ui/Input';
 import { Card } from '../../../components/ui/Card';
 import { LoadingSpinner } from '../../../components/storefront/LoadingSpinner';
 import { formatPrice } from '../../../lib/formatters';
-// Imported from the file itself, not the package entry, so this client page does not bundle server code.
-import { resolveUnitPrice } from '../../../../src/lib/pricing';
 
 interface FormData {
   shippingFirstName: string;
@@ -392,7 +390,7 @@ export default function CheckoutPage() {
                 {cart.items.map((item: any, index: number) => (
                   <div key={index} className="flex gap-3">
                     <img
-                      src={item.product.images?.[0]?.url || '/placeholder-product.jpg'}
+                      src={item.product.imageUrl || '/placeholder-product.jpg'}
                       alt={item.product.title}
                       className="w-16 h-16 object-cover rounded border border-gray-200"
                     />
@@ -402,7 +400,7 @@ export default function CheckoutPage() {
                       </p>
                       <p className="text-sm text-gray-600">Qty: {item.quantity}</p>
                       <p className="text-sm font-semibold text-gray-900">
-                        {formatPrice(resolveUnitPrice(item.product, item.variant) * item.quantity)}
+                        {formatPrice(item.total)}
                       </p>
                     </div>
                   </div>

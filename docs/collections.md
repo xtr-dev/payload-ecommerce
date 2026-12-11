@@ -56,7 +56,7 @@ A cart holds one line per product and variant combination, so two variants of on
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `orderNumber` | text, unique | Generated when empty: `ORD-<timestamp>-<3 random digits>`. A collision is rejected by the unique index and fails the create. Call again to get a new number |
+| `orderNumber` | text, unique | Generated when empty: `ORD-<timestamp>-<3 random digits>`. See [Order numbers](#order-numbers) |
 | `accessToken` | text | Set by the plugin. See [Guest checkout and order links](https://github.com/xtr-dev/payload-ecommerce#guest-checkout-and-order-links) |
 | `user` | relationship to `userCollection` | Empty for a guest order |
 | `customerEmail` | email | Where to reach the customer of a guest order |
@@ -79,6 +79,25 @@ A cart holds one line per product and variant combination, so two variants of on
 | `coupon` | relationship to coupons | Applied when the order is created. See [Coupons](https://github.com/xtr-dev/payload-ecommerce#coupons) |
 | `inventoryReduced`, `couponUsageCounted` | checkbox | Set by the plugin: what the order still holds |
 | `trackingNumber`, `trackingUrl` | text | |
+
+### Order numbers
+
+An order created without an `orderNumber` gets `ORD-`, the time in milliseconds and three random digits, for example `ORD-1797001548698-790`. The field has a unique index, and three things keep two orders from being given the same number:
+
+- One server never generates the same number twice, also for orders it creates in the same millisecond.
+- Before an order is written, the plugin looks for a stored order with the generated number and generates another when it finds one.
+- Two servers can still generate the same number at the same moment, each before the other's order is stored. The unique index refuses the second write with a Payload `ValidationError` on `orderNumber` (on SQLite with a Payload release that does not translate it, with the database's `UNIQUE constraint failed` error). `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it. A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error: nothing was stored and no stock was taken, so repeat the call.
+
+Two cases are left to your code:
+
+- Inside a transaction of your own (`getEcommerce(payload, { req })`), `createOrderFromCart` does not repeat the write. Payload ends that transaction when the write fails, so the error is thrown and your code repeats its unit of work.
+- On MongoDB with a replica set the third case does not show as a `ValidationError`. MongoDB aborts the transaction of the second order with its transient [write conflict](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#mongodb-write-conflicts), the same error two simultaneous orders for one product can get, and the answer is the same: call `createOrderFromCart` again.
+
+An `orderNumber` you pass yourself is stored as given, and one that another order has is refused by the unique index.
+
+### Row ids of lines
+
+The rows of `items` have an `id`, as the rows of every Payload array field do. When an order or a cart is saved with rows copied from another document, the plugin removes the ids that are not the saved document's own, and Payload gives those rows new ids. Lines read from one order can therefore be passed to `payload.create` as they are, and the lines of a guest cart can be added to a customer's cart with their ids. A document's own rows keep their ids on update.
 
 ## Coupon fields
 
@@ -139,4 +158,6 @@ The atomic stock and coupon statements need the default column names. A custom `
 
 ## The `disabled` option
 
-`disabled: true` keeps the five collections with their fields and access rules, so the database schema and existing documents stay as they are. It removes the plugin's collection hooks and does not register the cart cleanup task or the [startup check](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#startup-warning-on-databases-without-transactions). Without the hooks, slugs are not generated, cart subtotals and expiry dates are not set, and order totals, tax, coupons and stock are not handled. `createOrderFromCart` then fails with a validation error on `total`, because nothing computes it. Use it to switch the shop's behaviour off without a schema change. The helpers are not meant to be used in that state.
+`disabled: true` keeps the five collections with their fields and access rules, so the database schema and existing documents stay as they are. It removes the plugin's collection hooks and does not register the cart cleanup task or the [startup check](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#startup-warning-on-databases-without-transactions). Without the hooks, slugs are not generated, cart subtotals and expiry dates are not set, and order totals, tax, coupons and stock are not handled. Use it to switch the shop's behaviour off without a schema change.
+
+The helpers still read and write the collections in that state. `createOrderFromCart` prices the lines, computes the `total` from the amounts you pass and stores the order, but the order gets no `orderNumber` and no `accessToken`, a coupon is stored without being checked or applied, and no stock is taken.

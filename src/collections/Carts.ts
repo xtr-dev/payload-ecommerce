@@ -19,6 +19,7 @@ import { OrderRejectedError } from '../lib/orderRejection.js'
 import { resolveUnitPrice } from '../lib/pricing.js'
 import { findLineProblem } from '../lib/products.js'
 import { getRelationshipId } from '../lib/relationships.js'
+import { dropForeignRowIds } from '../lib/rowIds.js'
 
 export const createCarts = (
   slugs: EcommerceSlugs,
@@ -166,6 +167,10 @@ export const createCarts = (
             data.expiresAt = cartExpiryFrom()
           }
         }
+
+        // Lines copied from another cart arrive with that cart's row ids (see
+        // dropForeignRowIds). On update the cart's own rows keep theirs.
+        dropForeignRowIds(data.items, operation === 'update' ? originalDoc?.items : undefined)
 
         if (data.items && Array.isArray(data.items)) {
           // Each line is rounded and then the sum, the same way createOrderFromCart

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import { readCartSession } from '../../../../lib/cartSession';
 import configPromise from '@payload-config';
-import { resolveUnitPrice } from 'payload-ecommerce';
+import { toCartView } from '../../../../lib/cartView';
 
 export async function GET(request: Request) {
   try {
@@ -35,23 +35,8 @@ export async function GET(request: Request) {
       });
     }
 
-    const cart = carts[0];
-
-    // Calculate subtotal from items to ensure it's always up-to-date
-    let subtotal = 0;
-    if (cart.items && Array.isArray(cart.items)) {
-      for (const item of cart.items) {
-        if (item.product && typeof item.product === 'object') {
-          subtotal += resolveUnitPrice(item.product, item.variant) * (item.quantity || 1);
-        }
-      }
-    }
-
-    // Return cart with calculated subtotal
-    return NextResponse.json({
-      ...cart,
-      subtotal,
-    });
+    // Only the fields the cart and checkout pages show go to the browser (see toCartView).
+    return NextResponse.json(toCartView(carts[0]));
   } catch (error: any) {
     console.error('Error fetching cart:', error);
     return NextResponse.json(

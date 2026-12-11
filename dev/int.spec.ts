@@ -9,6 +9,7 @@ import { expectTransactions } from '@xtr-dev/payload-tx/testing'
 
 import { createOrders as createOrdersCollection } from '../src/collections/Orders.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
+import { isOrderNumberCollision } from '../src/lib/orderNumber.js'
 import { toCouponPreview } from './lib/couponPreview.js'
 import {
   createPlaceholderImage,
@@ -4304,7 +4305,9 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(added.setCookie[0]).toMatch(
         /^cart-session=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax/,
       )
-      expect(added.json.cart.sessionId).toBe(first.cookies.get('cart-session'))
+      const cartsOfSession = async (sessionId: string | undefined) =>
+        (await payload.count({ collection: 'carts', where: { sessionId: { equals: sessionId } } })).totalDocs
+      expect(await cartsOfSession(first.cookies.get('cart-session'))).toBe(1)
 
       // The same visitor keeps the session: no second cookie, and the line is added up.
       const again = await first.call(addToCart, { productId: product.id, quantity: 1 })
@@ -4324,8 +4327,136 @@ describe('Ecommerce Plugin integration tests', () => {
       const guesser = createVisitor()
       guesser.cookies.set('cart-session', 'demo-session')
       const guessed = await guesser.call(addToCart, { productId: product.id, quantity: 1 })
-      expect(guessed.json.cart.sessionId).not.toBe('demo-session')
       expect(guessed.setCookie).toHaveLength(1)
+      expect(guesser.cookies.get('cart-session')).not.toBe('demo-session')
+      expect(await cartsOfSession('demo-session')).toBe(0)
+    })
+
+    test('the cart routes send picked fields, not the cart and product documents', async () => {
+      const { POST: addToCart } = await import('./app/api/cart/add/route.js')
+      const { GET: readCart } = await import('./app/api/cart/me/route.js')
+      const { POST: removeFromCart } = await import('./app/api/cart/remove/route.js')
+      const { POST: updateCart } = await import('./app/api/cart/update/route.js')
+      const { call, cookies } = createVisitor()
+
+      const product = await payload.create({
+        collection: 'products',
+        data: {
+          barcode: `BARCODE-${run}`,
+          compareAtPrice: 40,
+          inventory: { lowStockThreshold: 2, quantity: 7, trackQuantity: true },
+          price: 25,
+          sku: `SECRET-SKU-${run}`,
+          status: 'active',
+          title: `Demo Route Picked Fields ${run}`,
+          variants: [{ name: 'Large', inventory: 3, price: 30, sku: `SECRET-VARIANT-SKU-${run}` }],
+        },
+      })
+      const other = await payload.create({
+        collection: 'products',
+        data: { price: 5, status: 'active', title: `Demo Route Picked Fields Other ${run}` },
+      })
+      const line = {
+        product: { id: product.id, slug: product.slug, title: product.title },
+        quantity: 2,
+        total: 60,
+        unitPrice: 30,
+        variant: 'Large',
+      }
+      const otherLine = {
+        product: { id: other.id, slug: other.slug, title: other.title },
+        quantity: 1,
+        total: 5,
+        unitPrice: 5,
+      }
+
+      const added = await call(addToCart, { productId: product.id, quantity: 2, variant: 'Large' })
+      expect(added.json).toEqual({ cart: { items: [line], subtotal: 60 }, success: true })
+      await call(addToCart, { productId: other.id, quantity: 1 })
+
+      const responses = [
+        await call(readCart),
+        await call(updateCart, { productId: product.id, quantity: 3, variant: 'Large' }),
+        await call(removeFromCart, { productId: other.id }),
+      ]
+      expect(responses[0].json).toEqual({ items: [line, otherLine], subtotal: 65 })
+      expect(responses[1].json).toEqual({
+        items: [{ ...line, quantity: 3, total: 90 }, otherLine],
+        subtotal: 95,
+      })
+      expect(responses[2].json).toEqual({ items: [{ ...line, quantity: 3, total: 90 }], subtotal: 90 })
+
+      // Nothing of the product document beyond the picked fields, and nothing that
+      // identifies the cart: its id, or the session id that is the key to it.
+      const sessionId = cookies.get('cart-session') as string
+      const storedCart = (await payload.find({ collection: 'carts', where: { sessionId: { equals: sessionId } } })).docs[0]
+      for (const { json } of [added, ...responses]) {
+        const text = JSON.stringify(json)
+        for (const secret of ['SECRET-', 'BARCODE-', 'inventory', 'variants', 'compareAtPrice', 'status', sessionId]) {
+          expect(text).not.toContain(secret)
+        }
+        expect(Object.keys(json.cart ?? json).sort()).toEqual(['items', 'subtotal'])
+      }
+      expect(storedCart.items).toHaveLength(1)
+
+      // A product that was archived while it sat in the cart is one visitors can no
+      // longer read; its line still shows by title, without the rest of the document.
+      await payload.update({ id: product.id, collection: 'products', data: { status: 'archived' } })
+      const afterArchive = await call(readCart)
+      expect(afterArchive.json).toEqual({ items: [{ ...line, quantity: 3, total: 90 }], subtotal: 90 })
+    })
+
+    test('a checkout request that is sent twice is answered 409 and creates no second order', async () => {
+      const { POST: addToCart } = await import('./app/api/cart/add/route.js')
+      const { GET: readCart } = await import('./app/api/cart/me/route.js')
+      const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
+      const { call, cookies } = createVisitor()
+
+      const product = await payload.create({
+        collection: 'products',
+        data: {
+          inventory: { quantity: 5, trackQuantity: true },
+          price: 25,
+          status: 'active',
+          title: `Demo Route Double Submit ${run}`,
+        },
+      })
+      const stock = async () => (await payload.findByID({ id: product.id, collection: 'products' })).inventory.quantity
+      const body = { billingAddress: address, shippingAddress: address }
+
+      // A visitor with a cart nobody put anything in is told so, not that an order exists.
+      expect((await call(createOrder, body)).status).toBe(404)
+
+      await call(addToCart, { productId: product.id, quantity: 2 })
+      const cart = (
+        await payload.find({ collection: 'carts', where: { sessionId: { equals: cookies.get('cart-session') } } })
+      ).docs[0]
+
+      // While another request for the same cart is still making its order.
+      await payload.update({ id: cart.id, collection: 'carts', data: { checkoutClaimedAt: new Date().toISOString() } })
+      const during = await call(createOrder, body)
+      expect(during.status).toBe(409)
+      expect(during.json.rejection).toEqual({ type: 'cart', reason: 'checkout_in_progress' })
+      expect(await stock()).toBe(5)
+      await payload.update({ id: cart.id, collection: 'carts', data: { checkoutClaimedAt: null } })
+
+      expect((await call(createOrder, body)).status).toBe(200)
+      expect(await stock()).toBe(3)
+
+      // After that request made the order.
+      const after = await call(createOrder, body)
+      expect(after.status).toBe(409)
+      expect(after.json.rejection).toEqual({ type: 'cart', reason: 'already_ordered' })
+      expect(await stock()).toBe(3)
+      expect(
+        (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,
+      ).toBe(1)
+
+      // The visitor keeps the cart, now empty, and can fill it again.
+      expect((await call(readCart)).json).toEqual({ items: [], subtotal: 0 })
+      expect((await call(addToCart, { productId: product.id, quantity: 1 })).status).toBe(200)
+      expect((await call(createOrder, body)).status).toBe(200)
+      expect(await stock()).toBe(2)
     })
 
     test('checkout charges the current price when it changed after the cart was filled', async () => {
@@ -5254,6 +5385,433 @@ describe('Ecommerce Plugin integration tests', () => {
     test('getOrderRejection reads the cart rejection from a REST error entry', () => {
       const rejection = { type: 'cart', reason: 'checkout_in_progress' }
       expect(getOrderRejection({ name: 'ValidationError', data: { rejection } })).toEqual(rejection)
+    })
+  })
+
+  describe('order numbers', () => {
+    const address = {
+      address1: '1 Main Street',
+      city: 'Amsterdam',
+      country: 'NL',
+      firstName: 'Test',
+      lastName: 'Customer',
+    }
+    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    let sequence = 0
+
+    const createProduct = async () => {
+      sequence += 1
+      return await payload.create({
+        collection: 'products',
+        data: {
+          inventory: { quantity: 10, trackQuantity: true },
+          price: 10,
+          status: 'active',
+          title: `Order Number ${run} ${sequence}`,
+        },
+      })
+    }
+
+    const orderData = (product: { id: number | string }, extra: Record<string, unknown> = {}) => ({
+      items: [{ price: 10, product: product.id, quantity: 1, total: 10 }],
+      shippingAddress: address,
+      subtotal: 10,
+      ...extra,
+    })
+
+    const stockOf = async (product: { id: number | string }) =>
+      (await payload.findByID({ id: product.id, collection: 'products' })).inventory.quantity
+
+    /**
+     * Makes the clock stand still and the random digits come out as given, one value per
+     * generated number, so the test decides which order numbers the plugin generates.
+     * Returns the function that restores both.
+     */
+    const fixOrderNumbers = (moment: number, digits: number[]) => {
+      const now = vi.spyOn(Date, 'now').mockReturnValue(moment)
+      const random = vi.spyOn(Math, 'random')
+      for (const value of digits) {
+        random.mockReturnValueOnce(value / 1000)
+      }
+      return () => {
+        now.mockRestore()
+        random.mockRestore()
+      }
+    }
+
+    /**
+     * Stores an order with the same number as the next order the plugin writes, between
+     * the plugin's own look at the numbers in use and its write: what a second server
+     * that generated the same number at the same moment does. Only the first order
+     * written is raced, so a new attempt gets through.
+     */
+    const raceNextOrderNumber = () => {
+      const create = payload.db.create.bind(payload.db)
+      let raced = false
+      return vi.spyOn(payload.db, 'create').mockImplementation(async (args: any) => {
+        if (args.collection === 'orders' && !raced) {
+          raced = true
+          // Without `req`, so the competing order is committed whatever transaction the
+          // order under test is written in.
+          await create({
+            collection: 'orders',
+            data: { ...args.data, accessToken: undefined, coupon: undefined, items: [] },
+          })
+        }
+        return await create(args)
+      })
+    }
+
+    test('a refused order number is recognised in every form a database reports it, and nothing else is', () => {
+      const validation = (...paths: string[]) => ({
+        name: 'ValidationError',
+        data: { errors: paths.map((path) => ({ message: 'Value must be unique', path })) },
+      })
+
+      expect(isOrderNumberCollision(validation('orderNumber'))).toBe(true)
+      // SQLite's own error, as it is and as the cause of the failed query.
+      expect(isOrderNumberCollision(new Error('UNIQUE constraint failed: orders.order_number'))).toBe(true)
+      expect(
+        isOrderNumberCollision(
+          new Error('Failed query: insert into "orders"', {
+            cause: new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: shop_orders.order_number'),
+          }),
+        ),
+      ).toBe(true)
+      // MongoDB's duplicate key error.
+      expect(isOrderNumberCollision({ code: 11000, keyPattern: { orderNumber: 1 }, name: 'MongoServerError' })).toBe(true)
+
+      expect(isOrderNumberCollision(validation('shippingAddress.city'))).toBe(false)
+      expect(isOrderNumberCollision(validation('orderNumber', 'customerEmail'))).toBe(false)
+      expect(isOrderNumberCollision(validation())).toBe(false)
+      expect(isOrderNumberCollision(new Error('UNIQUE constraint failed: orders_items.id'))).toBe(false)
+      expect(isOrderNumberCollision(new Error('UNIQUE constraint failed: coupons.code'))).toBe(false)
+      expect(isOrderNumberCollision({ code: 11000, keyPattern: { code: 1 } })).toBe(false)
+      expect(isOrderNumberCollision({ code: 112, message: 'WriteConflict' })).toBe(false)
+      expect(isOrderNumberCollision(new Error('connection refused'))).toBe(false)
+      expect(isOrderNumberCollision(undefined)).toBe(false)
+    })
+
+    test('a generated number is ORD-, the time in milliseconds and three digits', async () => {
+      const product = await createProduct()
+      const order = await payload.create({ collection: 'orders', data: orderData(product) })
+
+      expect(order.orderNumber).toMatch(/^ORD-\d{13}-\d{3}$/)
+    })
+
+    test('a direct create gets a new number when the generated one belongs to a stored order', async () => {
+      const product = await createProduct()
+      const moment = Date.now() + 1_000_000 + Math.floor(Math.random() * 1e9)
+      const taken = `ORD-${moment}-123`
+      await payload.create({ collection: 'orders', data: orderData(product, { orderNumber: taken }) })
+
+      const restore = fixOrderNumbers(moment, [123, 123, 456])
+      let order
+      try {
+        order = await payload.create({ collection: 'orders', data: orderData(product) })
+      } finally {
+        restore()
+      }
+
+      expect(order.orderNumber).toBe(`ORD-${moment}-456`)
+      expect(await stockOf(product)).toBe(8)
+    })
+
+    test('orders created in the same millisecond by this server never get the same number', async () => {
+      const product = await createProduct()
+      const moment = Date.now() + 2_000_000 + Math.floor(Math.random() * 1e9)
+
+      // Both creates draw 7 first. Each has looked for a stored order with its number
+      // before the other one is written, so only the generator can keep them apart.
+      const restore = fixOrderNumbers(moment, [7, 7, 8, 9])
+      let results
+      try {
+        results = await settleConcurrently([
+          () => payload.create({ collection: 'orders', data: orderData(product) }),
+          () => payload.create({ collection: 'orders', data: orderData(product) }),
+        ])
+      } finally {
+        restore()
+      }
+
+      expect(results.map((result) => result.status)).toEqual(['fulfilled', 'fulfilled'])
+      const numbers = results.map((result) => (result as PromiseFulfilledResult<any>).value.orderNumber)
+      expect(new Set(numbers).size).toBe(2)
+    })
+
+    test('a number the caller passes is stored as given, and one that is in use is still refused', async () => {
+      const product = await createProduct()
+      const orderNumber = `CUSTOM-${run}`
+      const first = await payload.create({ collection: 'orders', data: orderData(product, { orderNumber }) })
+      expect(first.orderNumber).toBe(orderNumber)
+
+      const error = await payload
+        .create({ collection: 'orders', data: orderData(product, { orderNumber }) })
+        .then(
+          () => undefined,
+          (reason: any) => reason,
+        )
+
+      // Payload reports the unique index as a ValidationError on the field; releases
+      // before its SQLite adapter did so pass the database's own error on.
+      expect(isOrderNumberCollision(error)).toBe(true)
+      expect(getOrderRejection(error)).toBeUndefined()
+      expect(await stockOf(product)).toBe(9)
+    })
+
+    // With transactions on MongoDB the database does not report a duplicate number here:
+    // an order committed after this order's transaction began makes it abort with a write
+    // conflict instead (see the MongoDB test below).
+    test.skipIf(usesMongoDB)('createOrderFromCart tries again when another order got the same number first', async () => {
+      const product = await createProduct()
+      const ecommerce = getEcommerce(payload)
+      const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId: `number-${run}` })
+
+      const spy = raceNextOrderNumber()
+      let order
+      try {
+        order = await ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(order.orderNumber).toMatch(/^ORD-\d{13}-\d{3}$/)
+      expect(order.subtotal).toBe(20)
+      // One order for the customer, stock taken once, and the cart emptied.
+      expect(await stockOf(product)).toBe(8)
+      expect(
+        (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,
+      ).toBe(1)
+      expect((await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).items).toEqual([])
+    })
+
+    test.skipIf(usesMongoDB)('createOrderFromCart gives up after a few collisions and gives the cart back', async () => {
+      const product = await createProduct()
+      const ecommerce = getEcommerce(payload)
+      const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId: `number-stuck-${run}` })
+
+      // Every attempt fails the way the unique index on the order number refuses a write.
+      const create = payload.db.create.bind(payload.db)
+      let attempts = 0
+      const spy = vi.spyOn(payload.db, 'create').mockImplementation(async (args: any) => {
+        if (args.collection !== 'orders') {
+          return await create(args)
+        }
+        attempts += 1
+        await create({ collection: 'orders', data: { ...args.data, accessToken: undefined, items: [] } })
+        return await create(args)
+      })
+
+      let error: any
+      try {
+        error = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+          .then(
+            () => undefined,
+            (reason: unknown) => reason,
+          )
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(isOrderNumberCollision(error)).toBe(true)
+      expect(getOrderRejection(error)).toBeUndefined()
+      expect(attempts).toBe(5)
+      expect(await stockOf(product)).toBe(10)
+
+      // The cart is free again, so the customer's next attempt succeeds.
+      const stored = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+      expect(stored.items).toHaveLength(1)
+      expect(stored.checkoutClaimedAt ?? null).toBeNull()
+      await expect(
+        ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } }),
+      ).resolves.toMatchObject({ subtotal: 20 })
+    })
+
+    // Payload ends the transaction of a request when an operation on it fails, so a new
+    // attempt would write the order outside the transaction the caller asked for.
+    test.runIf(usesMongoDB)(
+      'on MongoDB with transactions the collision is a transient write conflict, and the call can be repeated',
+      async () => {
+        const product = await createProduct()
+        const ecommerce = getEcommerce(payload)
+        const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId: `number-mongo-${run}` })
+        const checkout = () =>
+          ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+
+        const spy = raceNextOrderNumber()
+        let error: unknown
+        try {
+          error = await checkout().then(
+            () => undefined,
+            (reason: unknown) => reason,
+          )
+        } finally {
+          spy.mockRestore()
+        }
+
+        expect(isTransientWriteConflict(error)).toBe(true)
+        expect(await stockOf(product)).toBe(10)
+        // The cart was given back, so the repeated call makes the order.
+        await expect(checkout()).resolves.toMatchObject({ subtotal: 20 })
+        expect(await stockOf(product)).toBe(8)
+      },
+    )
+
+    test.runIf(usesPostgres)(
+      'inside the transaction of the caller a collision is thrown and nothing is written',
+      async () => {
+        const product = await createProduct()
+        const cart = await getEcommerce(payload).cart.addToCart({
+          productId: product.id,
+          quantity: 2,
+          sessionId: `number-tx-${run}`,
+        })
+        const req = await createLocalReq({}, payload)
+        await initTransaction(req)
+        const spy = raceNextOrderNumber()
+
+        let error: any
+        try {
+          error = await getEcommerce(payload, { req })
+            .orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+            .then(
+              () => undefined,
+              (reason: unknown) => reason,
+            )
+        } finally {
+          spy.mockRestore()
+          await killTransaction(req)
+        }
+
+        expect(isOrderNumberCollision(error)).toBe(true)
+        expect(await stockOf(product)).toBe(10)
+        expect(
+          (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,
+        ).toBe(0)
+      },
+    )
+  })
+
+  describe('row ids of copied lines', () => {
+    const address = {
+      address1: '1 Main Street',
+      city: 'Amsterdam',
+      country: 'NL',
+      firstName: 'Test',
+      lastName: 'Customer',
+    }
+    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    let sequence = 0
+
+    const createProduct = async () => {
+      sequence += 1
+      return await payload.create({
+        collection: 'products',
+        data: { price: 10, status: 'active', title: `Row Ids ${run} ${sequence}` },
+      })
+    }
+
+    const rowIds = (doc: { items?: Array<{ id?: string }> | null }) => (doc.items ?? []).map((item) => item.id)
+
+    test('an order created with the lines of another order, row ids included, gets row ids of its own', async () => {
+      const product = await createProduct()
+      const first = await payload.create({
+        collection: 'orders',
+        data: {
+          items: [
+            { price: 10, product: product.id, quantity: 1, total: 10 },
+            { price: 10, product: product.id, quantity: 2, total: 20 },
+          ],
+          shippingAddress: address,
+          subtotal: 30,
+        },
+        depth: 0,
+      })
+
+      const copy = await payload.create({
+        collection: 'orders',
+        data: { items: first.items, shippingAddress: address, subtotal: first.subtotal },
+        depth: 0,
+      })
+
+      expect(copy.items.map(({ quantity }: { quantity: number }) => quantity)).toEqual([1, 2])
+      expect(rowIds(copy).every((id) => typeof id === 'string' && id !== '')).toBe(true)
+      for (const id of rowIds(copy)) {
+        expect(rowIds(first)).not.toContain(id)
+      }
+      // The first order keeps its lines.
+      const stored = await payload.findByID({ id: first.id, collection: 'orders', depth: 0 })
+      expect(rowIds(stored)).toEqual(rowIds(first))
+    })
+
+    test('a cart created with the lines of another cart, row ids included, gets row ids of its own', async () => {
+      const product = await createProduct()
+      const guest = await getEcommerce(payload).cart.addToCart({
+        productId: product.id,
+        quantity: 2,
+        sessionId: `row-ids-${run}`,
+      })
+      const guestLines = (await payload.findByID({ id: guest.id, collection: 'carts', depth: 0 })).items
+
+      const copy = await payload.create({
+        collection: 'carts',
+        data: { items: guestLines, sessionId: `row-ids-copy-${run}` },
+        depth: 0,
+      })
+
+      expect(copy.items).toHaveLength(1)
+      expect(copy.subtotal).toBe(20)
+      expect(rowIds(copy)[0]).not.toBe(guestLines[0].id)
+      expect((await payload.findByID({ id: guest.id, collection: 'carts', depth: 0 })).items).toHaveLength(1)
+    })
+
+    // What a shop does at sign-in: the lines of the guest cart go into the customer's cart.
+    test('a cart updated with the lines of another cart keeps its own row ids and renews the copied ones', async () => {
+      const ownProduct = await createProduct()
+      const guestProduct = await createProduct()
+      const { cart: carts } = getEcommerce(payload)
+      const own = await carts.addToCart({ productId: ownProduct.id, quantity: 1, sessionId: `row-ids-own-${run}` })
+      const guest = await carts.addToCart({ productId: guestProduct.id, quantity: 3, sessionId: `row-ids-guest-${run}` })
+      const read = async (cart: { id: number | string }) =>
+        (await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).items
+
+      const ownLines = await read(own)
+      const guestLines = await read(guest)
+      const merged = await payload.update({
+        id: own.id,
+        collection: 'carts',
+        data: { items: [...ownLines, ...guestLines] },
+        depth: 0,
+      })
+
+      expect(merged.items.map(({ quantity }: { quantity: number }) => quantity)).toEqual([1, 3])
+      expect(merged.subtotal).toBe(40)
+      expect(rowIds(merged)[0]).toBe(ownLines[0].id)
+      expect(rowIds(merged)[1]).not.toBe(guestLines[0].id)
+      expect(rowIds({ items: await read(guest) })).toEqual(rowIds({ items: guestLines }))
+    })
+
+    test('an update keeps the row ids of the lines the document already has', async () => {
+      const product = await createProduct()
+      const order = await payload.create({
+        collection: 'orders',
+        data: {
+          items: [{ price: 10, product: product.id, quantity: 1, total: 10 }],
+          shippingAddress: address,
+          subtotal: 10,
+        },
+        depth: 0,
+      })
+
+      const updated = await payload.update({
+        id: order.id,
+        collection: 'orders',
+        data: { items: order.items, notes: 'Leave at the door' },
+        depth: 0,
+      })
+
+      expect(rowIds(updated)).toEqual(rowIds(order))
     })
   })
 

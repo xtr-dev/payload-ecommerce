@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import { ensureCartSession } from '../../../../lib/cartSession';
+import { toCartView } from '../../../../lib/cartView';
 import configPromise from '@payload-config';
 import { resolveUnitPrice, getEcommerce } from 'payload-ecommerce';
 
@@ -60,22 +61,10 @@ export async function POST(request: Request) {
       depth: 2,
     });
 
-    // Recalculate subtotal to ensure it's accurate
-    let finalSubtotal = 0;
-    if (finalCart.items && Array.isArray(finalCart.items)) {
-      for (const item of finalCart.items) {
-        if (item.product && typeof item.product === 'object') {
-          finalSubtotal += resolveUnitPrice(item.product, item.variant) * (item.quantity || 1);
-        }
-      }
-    }
-
+    // Only the fields the storefront shows go to the browser (see toCartView).
     const response = NextResponse.json({
       success: true,
-      cart: {
-        ...finalCart,
-        subtotal: finalSubtotal,
-      }
+      cart: toCartView(finalCart),
     });
     if (setCookie) {
       response.headers.append('Set-Cookie', setCookie);

@@ -4,6 +4,13 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **`createOrderFromCart` no longer fails on an order number that is in use.** A generated number (`ORD-<timestamp>-<3 random digits>`) could be the number of another order created in the same millisecond, and the create then failed with a `ValidationError` on `orderNumber`. Now one server never generates the same number twice, a number that a stored order has is replaced before the write, and `createOrderFromCart` writes its order again with a new number when the unique index still refuses it. Code that caught this error to repeat the checkout can stop doing so. A direct `payload.create` can still get the error when two servers generate the same number at the same moment, and on MongoDB with a replica set that case is the transient write conflict you already repeat the call for. Creating an order costs one more indexed read. See [Order numbers](docs/collections.md#order-numbers).
+- **Row ids that come from another document are replaced when an order or a cart is saved.** Until 0.4.0, creating an order with `items` read from another order, or saving a cart with the lines of another cart, failed on Postgres and SQLite with the database's duplicate key error for `orders_items.id` or `carts_items.id`. On SQLite without transactions the order was left behind without its lines. On MongoDB the save succeeded and both documents had the same row ids. Now those rows get new ids. If you pass row ids of your own choosing when you create an order or a cart, they are no longer stored: read the ids from the saved document.
+- **With `disabled: true`, `createOrderFromCart` stores the order.** It failed with a validation error on `total`. It now passes the total of the amounts it was given. Nothing else changes in that state: no order number, access token, coupon check or stock change.
+- The demo in `dev/` sends picked cart fields to the browser and no longer deletes the cart after checkout. This is not part of the published package.
+
 ## 0.4.0
 
 - **Carts have a `checkoutClaimedAt` field**, which is a new column (`checkout_claimed_at`) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`) before the new version serves requests: without the column every read and write of a cart fails with the database's error. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well. Existing carts need no change.

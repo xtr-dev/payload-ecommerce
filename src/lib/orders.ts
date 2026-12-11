@@ -24,6 +24,7 @@ import { createCouponHelpers } from './coupons.js'
 import { toDocumentId } from './ids.js'
 import { getRoundMoney } from './money.js'
 import { matchesOrderAccessToken } from './orderAccessToken.js'
+import { isOrderNumberCollision, ORDER_NUMBER_ATTEMPTS } from './orderNumber.js'
 import { OrderRejectedError } from './orderRejection.js'
 import { toOrderResults } from './orderResult.js'
 import { resolveUnitPrice } from './pricing.js'
@@ -472,27 +473,52 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
     }
     const paymentStatus = orderData.paymentStatus || 'pending'
 
-    return await payload.create({
-      ...trusted,
-      collection: ordersSlug,
-      depth: 0,
-      data: {
-        user: getRelationshipId(cart.user),
-        customerEmail: orderData.customerEmail,
-        items,
-        subtotal,
-        tax,
-        shipping,
-        discount,
-        shippingAddress,
-        billingAddress: billingAddress || shippingAddress,
-        paymentMethod,
-        notes,
-        status,
-        paymentStatus,
-        coupon: couponId,
-      },
-    })
+    const data = {
+      user: getRelationshipId(cart.user),
+      customerEmail: orderData.customerEmail,
+      items,
+      subtotal,
+      tax,
+      shipping,
+      discount,
+      // The orders collection computes the total itself and replaces this one, which is
+      // the same sum before the coupon and the `calculateTax` option are applied. It is
+      // passed for a shop that runs the plugin with `disabled: true`: that collection's
+      // hooks do not run there, and the required field would fail validation without it.
+      total: calculateOrderTotal({ discount, shipping, subtotal, tax }, roundMoney),
+      shippingAddress,
+      billingAddress: billingAddress || shippingAddress,
+      paymentMethod,
+      notes,
+      status,
+      paymentStatus,
+      coupon: couponId,
+    }
+
+    // The orders collection generates the order number and looks for a stored order that
+    // has it, but an order written by another server at the same moment is not visible
+    // to that lookup, and the unique index then refuses this one. The customer did
+    // nothing wrong, so the order is written again; each attempt gets a new number.
+    for (let attempt = 1; ; attempt += 1) {
+      const inTransaction = await hasActiveTransaction(payload, trusted.req)
+      try {
+        // A copy per attempt: Payload's hooks may change the object they are given.
+        return await payload.create({
+          ...trusted,
+          collection: ordersSlug,
+          depth: 0,
+          data: { ...data, items: items.map((item) => ({ ...item })) },
+        })
+      } catch (error) {
+        // Payload ends the transaction of a request when an operation on it fails. A new
+        // attempt would then write the order outside the transaction the caller asked
+        // for, so the collision is the outcome and the caller repeats its own unit of work.
+        const transactionEnded = inTransaction && !(await hasActiveTransaction(payload, trusted.req))
+        if (attempt >= ORDER_NUMBER_ATTEMPTS || transactionEnded || !isOrderNumberCollision(error)) {
+          throw error
+        }
+      }
+    }
   }
 
   const updateOrderStatus = async ({
