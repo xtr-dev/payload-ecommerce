@@ -3903,11 +3903,71 @@ describe('Ecommerce Plugin integration tests', () => {
 
     const titles = (result: { docs: Array<{ title: string }> }) => result.docs.map((doc) => doc.title).sort()
 
-    test('getProducts returns active products unless another status is asked for', async () => {
+    test('getProducts returns active products, and another status only with allowAnyStatus', async () => {
       const { products } = getEcommerce(payload)
 
       expect(titles(await products.getProducts({ limit: 100, search: run }))).toEqual([mug.title, shirt.title])
-      expect(titles(await products.getProducts({ search: run, status: 'draft' }))).toEqual([draft.title])
+      expect(titles(await products.getProducts({ search: run, status: 'active' }))).toEqual([mug.title, shirt.title])
+      expect(titles(await products.getProducts({ allowAnyStatus: true, search: run, status: 'draft' }))).toEqual([
+        draft.title,
+      ])
+      // Without a status the flag changes nothing.
+      expect(titles(await products.getProducts({ allowAnyStatus: true, search: run }))).toEqual([
+        mug.title,
+        shirt.title,
+      ])
+    })
+
+    // What a listing route does that passes its query string on: `?status=draft`, and
+    // `?status=draft&allowAnyStatus=true`, whose values are all text.
+    test('getProducts refuses a status other than active that comes without the flag set to true', async () => {
+      const { products } = getEcommerce(payload)
+      const refusal = 'only returned with allowAnyStatus: true'
+
+      await expect(products.getProducts({ search: run, status: 'draft' } as any)).rejects.toThrow(refusal)
+      await expect(products.getProducts({ search: run, status: 'archived' } as any)).rejects.toThrow(refusal)
+      for (const flag of ['true', 1, 'on', {}]) {
+        await expect(
+          products.getProducts({ allowAnyStatus: flag, search: run, status: 'draft' } as any),
+        ).rejects.toThrow(refusal)
+      }
+      // A where clause in place of a status name is refused as well.
+      await expect(products.getProducts({ search: run, status: { not_equals: 'active' } } as any)).rejects.toThrow(
+        refusal,
+      )
+    })
+
+    test('getProduct returns an active product, and a draft or archived one only with allowAnyStatus', async () => {
+      const { products } = getEcommerce(payload)
+      const archived = await payload.create({
+        collection: 'products',
+        data: { price: 20, status: 'archived', title: `Helper Archived ${run}` },
+      })
+      const gone = await payload.create({
+        collection: 'products',
+        data: { price: 20, status: 'active', title: `Helper Gone ${run}` },
+      })
+      await payload.delete({ id: gone.id, collection: 'products' })
+      const failure = async (promise: Promise<unknown>) =>
+        await promise.then(
+          () => undefined,
+          (reason: any) => ({ message: reason.message, name: reason.name, status: reason.status }),
+        )
+
+      expect((await products.getProduct(shirt.id)).title).toBe(shirt.title)
+      expect((await products.getProduct(String(shirt.id))).title).toBe(shirt.title)
+
+      // A product that is not for sale is answered exactly like one that does not exist,
+      // so an id from a URL cannot be used to find out what is being prepared.
+      const missing = await failure(products.getProduct(gone.id))
+      expect(missing).toMatchObject({ name: 'NotFound', status: 404 })
+      expect(await failure(products.getProduct(draft.id))).toEqual(missing)
+      expect(await failure(products.getProduct(archived.id))).toEqual(missing)
+      expect(await failure(products.getProduct(draft.id, { allowAnyStatus: 'true' } as any))).toEqual(missing)
+
+      expect((await products.getProduct(draft.id, { allowAnyStatus: true })).title).toBe(draft.title)
+      expect((await products.getProduct(archived.id, { allowAnyStatus: true })).title).toBe(archived.title)
+      expect(await failure(products.getProduct(gone.id, { allowAnyStatus: true }))).toEqual(missing)
     })
 
     test('getProducts filters by category, price range and search text', async () => {

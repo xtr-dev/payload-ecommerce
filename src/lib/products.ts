@@ -1,5 +1,7 @@
 import type { PaginatedDocs, Payload, PayloadRequest } from 'payload'
 
+import { createLocalReq, NotFound } from 'payload'
+
 import type { HelperAccessOptions } from './access.js'
 import type { UntypedDocument } from './documents.js'
 import type { LineOrderRejection } from './orderRejection.js'
@@ -10,8 +12,30 @@ import { resolveLocalApiAccess } from './access.js'
 import { adjustStock } from './atomic.js'
 import { toDocumentId } from './ids.js'
 
-export interface GetProductsParams {
+/**
+ * Lets `getProduct` and `getProducts` return products that are not for sale.
+ *
+ * By default both return `active` products only, whatever access the helpers run with:
+ * they are what a storefront calls with an id or a filter from the URL, and the helpers
+ * bypass access control unless told otherwise, so anything else would show visitors the
+ * drafts and archived products of the shop.
+ */
+export interface ProductStatusOptions {
+  /**
+   * Set to `true` in server code that is meant to see drafts and archived products, such
+   * as an admin screen or an import. Only the boolean `true` counts. A value read from a
+   * query string or a form is text (`'true'`), so a request cannot switch this on by
+   * naming it, also when its parameters are passed on as they came in.
+   */
+  allowAnyStatus?: boolean
+}
+
+export interface GetProductsParams extends ProductStatusOptions {
   category?: DocumentId
+  /**
+   * The status to list. `active` when left out. Another status is only accepted together
+   * with `allowAnyStatus: true`, and `getProducts` throws without it.
+   */
   status?: 'draft' | 'active' | 'archived'
   minPrice?: number
   maxPrice?: number
@@ -153,9 +177,16 @@ export interface ProductHelpers<TProduct = UntypedDocument> {
     variant?: string,
     options?: InventoryOptions,
   ) => Promise<{ available: boolean; quantity: number }>
-  /** Returns the product with its relationships populated (depth 2). Throws when it does not exist. */
-  getProduct: (id: DocumentId) => Promise<TProduct>
-  /** Returns a page of products; only `active` ones unless `status` is given. */
+  /**
+   * Returns the product with its relationships populated (depth 2). Throws Payload's
+   * `NotFound` when it does not exist, and also when its status is not `active`, unless
+   * `allowAnyStatus: true` is passed (see `ProductStatusOptions`).
+   */
+  getProduct: (id: DocumentId, options?: ProductStatusOptions) => Promise<TProduct>
+  /**
+   * Returns a page of `active` products. With `allowAnyStatus: true`, `status` selects
+   * another status; without it, a `status` other than `active` throws.
+   */
   getProducts: (params?: GetProductsParams) => Promise<PaginatedDocs<TProduct>>
   /**
    * Takes `quantity` units out of stock in one atomic step and returns the product.
@@ -192,17 +223,36 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
   // stock bookkeeping and always bypass access control.
   const { caller, trusted } = resolveLocalApiAccess(accessOptions)
 
-  const getProduct = async (id: DocumentId) => {
-    return await payload.findByID({
+  const getProduct = async (id: DocumentId, options: ProductStatusOptions = {}) => {
+    const product = await payload.findByID({
       ...caller,
       collection: productsSlug,
       id: productIdOf(id),
       depth: 2,
     })
+
+    if (product.status !== 'active' && options?.allowAnyStatus !== true) {
+      // The same error, with the same translated message, as Payload gives above for an
+      // id that no product has: the answer must not tell a visitor that a product with
+      // this id exists and is not on sale yet.
+      const req = caller.req ?? (await createLocalReq({ user: caller.user ?? undefined }, payload))
+      throw new NotFound(req.t)
+    }
+
+    return product
   }
 
   const getProducts = async (params: GetProductsParams = {}) => {
-    const { category, status, minPrice, maxPrice, search, limit = 10, page = 1 } = params
+    const { allowAnyStatus, category, status, minPrice, maxPrice, search, limit = 10, page = 1 } = params
+
+    // Compared with the boolean itself, never by truthiness: the parameters of a listing
+    // route often come from a query string, where every value is text.
+    if (status !== undefined && status !== null && status !== 'active' && allowAnyStatus !== true) {
+      throw new Error(
+        `getProducts: products with status ${JSON.stringify(status)} are only returned with allowAnyStatus: true. ` +
+          'Pass it from server code that may see products that are not for sale, and never pass a status from a request.',
+      )
+    }
 
     const where: any = {}
 
@@ -210,11 +260,7 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
       where.categories = { contains: toDocumentId(payload, slugs.categories, category) }
     }
 
-    if (status) {
-      where.status = { equals: status }
-    } else {
-      where.status = { equals: 'active' }
-    }
+    where.status = { equals: status ?? 'active' }
 
     if (minPrice !== undefined || maxPrice !== undefined) {
       where.price = {}

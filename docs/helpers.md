@@ -200,13 +200,15 @@ The result type is exported as `ApplyCouponResult`, and the reasons as `CouponRe
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `getProduct` | `(id: Id)`. An id, not a slug | The product, depth 2. With the default full access this includes draft and archived products | `NotFound` |
-| `getProducts` | `({ category?: Id, status?, minPrice?, maxPrice?, search?, limit = 10, page = 1 })` | A page of products (`docs`, `totalDocs`, ...). Only `active` ones unless `status` is given. With the default full access, `status: 'draft'` returns drafts, so do not pass a `status` from a query string | |
+| `getProduct` | `(id: Id, { allowAnyStatus? }?)`. An id, not a slug | The product, depth 2. Only an `active` product, unless `allowAnyStatus` is `true` | `NotFound` when no product has the id, and, without `allowAnyStatus: true`, when the product is a draft or archived. The two cannot be told apart |
+| `getProducts` | `({ category?: Id, status?, allowAnyStatus?, minPrice?, maxPrice?, search?, limit = 10, page = 1 })` | A page of products (`docs`, `totalDocs`, ...). Only `active` ones. With `allowAnyStatus: true`, `status` selects `draft`, `active` or `archived` | `getProducts: products with status "draft" are only returned with allowAnyStatus: true. ...` for a `status` other than `active` without `allowAnyStatus: true` |
 | `checkInventory` | `(productId: Id, quantity: number, variant?: string, { req }?)` | `{ available: boolean, quantity: number }`. `quantity` is the units in stock, `Infinity` for a product without stock tracking | `Product not found: <id>` |
 | `reduceInventory` | `(productId, quantity, variant?, { req }?)` | The product. Takes units out of stock in one atomic step | `Not enough stock for "<title>": <n> requested, <m> available`, `Product not found: <id>` |
 | `restoreInventory` | `(productId, quantity, variant?, { req }?)` | The product. Puts units back | `Product not found: <id>` |
 
 To find a product by slug, use `payload.find({ collection: 'products', where: { slug: { equals: slug } } })`.
+
+`allowAnyStatus` has to be the boolean `true`. A value from a query string or a form is text, so `?status=draft&allowAnyStatus=true` passed on to `getProducts` as it came in is refused like `?status=draft` alone. This holds for helpers created with `overrideAccess: false` as well: a shop admin's helpers return drafts only with the option. Set it in server code that is meant to see products that are not for sale, and do not copy it from a request.
 
 `getProducts({ search })` looks for the text in the title and the SKU, ignoring case. On SQLite and MongoDB the query also includes the description field as stored. On Postgres it does not, because Postgres stores rich text as `jsonb` and cannot match it against text.
 
