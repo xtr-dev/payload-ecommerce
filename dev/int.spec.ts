@@ -4693,6 +4693,148 @@ describe('Ecommerce Plugin integration tests', () => {
     })
   })
 
+  describe('a cart line keeps the title of its product', () => {
+    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    let seq = 0
+
+    const createProduct = async (data: Record<string, unknown> = {}) =>
+      await payload.create({
+        collection: 'products',
+        data: { price: 10, status: 'active', title: `Line Title ${run} ${(seq += 1)}`, ...data } as any,
+      })
+    const newSession = () => `line-title-${run}-${(seq += 1)}`
+    const storedTitles = async (cartId: number | string) =>
+      ((await payload.findByID({ id: cartId, collection: 'carts', depth: 0 })).items ?? []).map((line: any) => line.title ?? null)
+
+    test('the title is stored when a product is added, kept when the quantity changes, and shown once the product is no longer for sale', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      const product = await createProduct({ variants: [{ name: 'Large' }] })
+      const sessionId = newSession()
+
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
+      let cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      expect(await storedTitles(cart.id)).toEqual([product.title, product.title])
+      // A line whose product is for sale shows the product's title, as before.
+      expect(cart.items.map((line) => line.product.title)).toEqual([product.title, product.title])
+
+      cart = await carts.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 3, variant: 'Large' })
+      expect(await storedTitles(cart.id)).toEqual([product.title, product.title])
+
+      // Archived, and renamed afterwards: the customer never saw the new name.
+      await payload.update({
+        id: product.id,
+        collection: 'products',
+        data: { status: 'archived', title: `Withdrawn ${run}` },
+      })
+      const view = await carts.getCart(undefined, sessionId)
+      expect(view?.items).toEqual([
+        {
+          id: expect.any(String),
+          availability: 'unavailable',
+          maxQuantity: 0,
+          product: { id: product.id, available: false, maxQuantity: 0, title: product.title },
+          quantity: 3,
+          total: 0,
+          unitPrice: 0,
+          variant: { name: 'Large', available: false, maxQuantity: 0 },
+        },
+        {
+          id: expect.any(String),
+          availability: 'unavailable',
+          maxQuantity: 0,
+          product: { id: product.id, available: false, maxQuantity: 0, title: product.title },
+          quantity: 1,
+          total: 0,
+          unitPrice: 0,
+        },
+      ])
+      expect(JSON.stringify(view)).not.toContain('Withdrawn')
+
+      // Saving the cart again, here by removing one line, does not take the new name either.
+      const left = await carts.removeFromCart({ cartId: cart.id, productId: product.id })
+      expect(left.items[0].product).toEqual({ id: product.id, available: false, maxQuantity: 0, title: product.title })
+      expect(await storedTitles(cart.id)).toEqual([product.title])
+    })
+
+    test('the title comes from the product, whatever a write of the cart says', async () => {
+      const product = await createProduct()
+      const other = await createProduct()
+      const customer = await payload.create({
+        collection: 'users',
+        data: { email: `line-title-${run}@example.com`, password: 'line-title-password', role: 'customer' },
+      })
+      const asCustomer = { overrideAccess: false, user: { ...customer, collection: 'users' as const } }
+
+      // A customer creates and changes their own cart through the API with a title of their own.
+      const created = await payload.create({
+        ...asCustomer,
+        collection: 'carts',
+        data: { items: [{ product: product.id, quantity: 1, title: 'Free gift' }], user: customer.id } as any,
+      })
+      expect(await storedTitles(created.id)).toEqual([product.title])
+
+      await payload.update({
+        ...asCustomer,
+        id: created.id,
+        collection: 'carts',
+        data: {
+          items: [
+            { product: product.id, quantity: 2, title: 'Still a free gift' },
+            { product: other.id, quantity: 1, title: 'Another one' },
+          ],
+        } as any,
+      })
+      expect(await storedTitles(created.id)).toEqual([product.title, other.title])
+
+      // Once the product is no longer for sale the stored title stays as it was: it is
+      // not replaced by text from the request, and not by the product's later name.
+      await payload.update({ id: product.id, collection: 'products', data: { status: 'archived', title: `Renamed ${run}` } })
+      await payload.update({
+        ...asCustomer,
+        id: created.id,
+        collection: 'carts',
+        data: {
+          items: [
+            { product: product.id, quantity: 2, title: 'Made up' },
+            { product: other.id, quantity: 1 },
+          ],
+        } as any,
+      })
+      expect(await storedTitles(created.id)).toEqual([product.title, other.title])
+
+      // A product that was renamed while it is for sale gives the line its new name at the next save.
+      const renamed = await payload.update({ id: other.id, collection: 'products', data: { title: `Line Title New ${run}` } })
+      const view = await getEcommerce(payload).cart.updateCartItem({ cartId: created.id, productId: other.id, quantity: 2 })
+      expect(await storedTitles(created.id)).toEqual([product.title, renamed.title])
+      expect(view.items.map((line) => line.product.title)).toEqual([product.title, renamed.title])
+    })
+
+    test('a line stored without a title gets one at the next save while its product is for sale, and stays nameless otherwise', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      const product = await createProduct()
+      const gone = await createProduct()
+      const sessionId = newSession()
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      const cart = await carts.addToCart({ productId: gone.id, quantity: 1, sessionId })
+
+      // The lines as a release without the field stored them: written past the hooks.
+      const stored = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+      await payload.db.updateOne({
+        collection: 'carts',
+        data: { items: (stored.items ?? []).map((line) => ({ ...line, title: null })) },
+        where: { id: { equals: cart.id } },
+      })
+      expect(await storedTitles(cart.id)).toEqual([null, null])
+      await payload.update({ id: gone.id, collection: 'products', data: { status: 'archived' } })
+
+      const view = await carts.getCart(undefined, sessionId)
+      expect(view?.items[1].product).toEqual({ id: gone.id, available: false, maxQuantity: 0 })
+
+      await carts.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 2 })
+      expect(await storedTitles(cart.id)).toEqual([product.title, null])
+    })
+  })
+
   describe('product helpers', () => {
     const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     let category: any
@@ -5327,7 +5469,8 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(storedCart.items).toHaveLength(1)
 
       // A product that was archived while it sat in the cart is one visitors can no
-      // longer read: its line stays, marked as unavailable, with the product's id only.
+      // longer read: its line stays, marked as unavailable, with the product's id and the
+      // title the line kept from when the product was for sale.
       await payload.update({ id: product.id, collection: 'products', data: { status: 'archived' } })
       const afterArchive = await call(readCart)
       expect(afterArchive.json).toEqual({
@@ -5337,7 +5480,8 @@ describe('Ecommerce Plugin integration tests', () => {
             id: expect.any(String),
             availability: 'unavailable',
             maxQuantity: 0,
-            product: { id: product.id, available: false, maxQuantity: 0 },
+            // The title is the one the cart line stored while the product was for sale.
+            product: { id: product.id, available: false, maxQuantity: 0, title: product.title },
             quantity: 3,
             total: 0,
             unitPrice: 0,

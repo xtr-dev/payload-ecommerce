@@ -685,17 +685,17 @@ describe('customer-safe results of the cart and coupon helpers', () => {
     // A variant the product no longer has is not priced as the product itself.
     expect(cart?.items[1]).toMatchObject({ total: 0, unitPrice: 0, variant: { name: 'Large', available: false } })
     expect(cart?.items[1].variant).toEqual({ name: 'Large', available: false, maxQuantity: 0 })
-    // A product that is no longer for sale is what a visitor can no longer read: only its id is left.
+    // A product that is no longer for sale is what a visitor can no longer read: its id is
+    // left, and the title the cart line stored when the product was added.
     expect(cart?.items[3]).toEqual({
       id: expect.any(String),
       availability: 'unavailable',
       maxQuantity: 0,
-      product: { id: archived.id, available: false, maxQuantity: 0 },
+      product: { id: archived.id, available: false, maxQuantity: 0, title: archived.title },
       quantity: 2,
       total: 0,
       unitPrice: 0,
     })
-    expect(JSON.stringify(cart)).not.toContain('Availability Archived Product')
     // Lines that cannot be ordered add nothing: 5 × 1250 and the Small line at 1250.
     expect(cart?.subtotal).toBe(5 * 1250 + 1250)
   })

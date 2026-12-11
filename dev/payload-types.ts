@@ -251,6 +251,9 @@ export interface Product {
          * Price override for this variant
          */
         price?: number | null;
+        /**
+         * Units of this variant in stock. When filled in, every order for the variant is checked against it and takes from it, also when "Track Quantity" is off for the product, and 0 means sold out. Leave empty to follow the product: its quantity when the product tracks one, no limit otherwise.
+         */
         inventory?: number | null;
         id?: string | null;
       }[]
@@ -297,6 +300,9 @@ export interface Order {
   items: {
     product: number | Product;
     variant?: string | null;
+    /**
+     * A whole number of at least 1.
+     */
     quantity: number;
     /**
      * Price at time of purchase
@@ -440,7 +446,14 @@ export interface Cart {
     | {
         product: number | Product;
         variant?: string | null;
+        /**
+         * A whole number of at least 1.
+         */
         quantity: number;
+        /**
+         * The product's title when this line was last saved while the product was for sale. Set by the plugin.
+         */
+        title?: string | null;
         id?: string | null;
       }[]
     | null;
@@ -1082,6 +1095,7 @@ export interface CartsSelect<T extends boolean = true> {
         product?: T;
         variant?: T;
         quantity?: T;
+        title?: T;
         id?: T;
       };
   subtotal?: T;

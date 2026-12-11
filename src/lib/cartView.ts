@@ -33,12 +33,26 @@ import { getRelationshipId } from './relationships.js'
 export type CartLineAvailability = 'available' | 'insufficient_stock' | 'out_of_stock' | 'unavailable'
 
 /**
+ * Name of the field on a cart line that holds the product's title as it was when the line
+ * was last saved while the product was for sale. The carts collection's hook writes it.
+ */
+export const CART_LINE_TITLE_FIELD = 'title'
+
+/**
  * What a cart line says about its product. A product that is not for sale (deleted, not
- * `active`, or not readable by the caller) has only `id` and `available: false`: a
- * visitor can no longer read such a product, so the cart does not show it either.
+ * `active`, or not readable by the caller) has `id`, `available: false`, a `maxQuantity`
+ * of 0 and, when the cart line stored one, the `title` it had while it was for sale: a
+ * visitor can no longer read such a product, so the cart shows nothing of the product
+ * itself, only the name the customer saw when they put it in the cart.
  */
 export interface CartViewProduct<TId = DocumentId> {
   id: TId
+  /**
+   * The product's title. For a product that is not for sale: the title the cart line
+   * stored while it was, which is not the product's current title when that was changed
+   * since. Absent when the line stored none (a line saved before the field existed, or a cart written
+   * while the plugin was `disabled`).
+   */
   title?: string
   /** Absent when the product has no slug. */
   slug?: string
@@ -257,9 +271,17 @@ const toCartViewLine = (
   const nothingOrderable = maxQuantityOf(rule, 0)
 
   if (product === undefined) {
+    // The product document is out of reach here, so the name can only be the line's own.
+    const storedTitle = line[CART_LINE_TITLE_FIELD]
+
     return {
       ...rowId,
-      product: { id: productId, available: false, ...nothingOrderable },
+      product: {
+        id: productId,
+        ...(typeof storedTitle === 'string' && storedTitle !== '' ? { title: storedTitle } : {}),
+        available: false,
+        ...nothingOrderable,
+      },
       ...(variantName === undefined ? {} : { variant: { name: variantName, available: false, ...nothingOrderable } }),
       quantity,
       unitPrice: 0,

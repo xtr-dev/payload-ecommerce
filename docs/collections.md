@@ -46,6 +46,7 @@ No field is localized. Add `localized: true` to the fields you need through a co
 | `items[].product` | relationship to products, required | |
 | `items[].variant` | text | Exactly the `name` of one of the product's variants, or empty. See [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused) |
 | `items[].quantity` | number, required, min 1 | A whole number. With the `allowFractionalQuantities` option: a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities) |
+| `items[].title` | text, read-only in the admin panel | The product's title, set by the plugin on every save of the cart while the product is `active` and kept once it is not. A value in a write is replaced. The cart helpers show it for a line whose product is no longer for sale |
 | `subtotal` | number | Set by the plugin on every save that includes `items` |
 | `expiresAt` | date | 30 days after the last change. See [Cart expiry and cleanup](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#cart-expiry-and-cleanup) |
 | `checkoutClaimedAt` | date, hidden in the admin panel | Set by `createOrderFromCart` while it makes an order from the cart, and to the moment of the order afterwards. Nobody can write it through REST, GraphQL or the admin panel. See [Double submits and a failed cart update](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#double-submits-and-a-failed-cart-update) |

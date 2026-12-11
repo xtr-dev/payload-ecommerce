@@ -65,7 +65,7 @@ interface CartViewLine {
 
 interface CartViewProduct {
   id: Id
-  title?: string
+  title?: string // for a product that is not for sale: the title the cart line stored
   slug?: string // absent when the product has none
   price?: number // the product's own price
   image?: OrderLineImage // the product's first picture, absent when it has none
@@ -93,7 +93,7 @@ interface CartViewVariant {
 
 Stock is read when the result is built and is not reserved, so a line that is `available` can still be rejected when the order is created.
 
-An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, available: false, maxQuantity: 0 }` and the variant `{ name, available: false, maxQuantity: 0 }`: a visitor can no longer read that product, so the cart does not show its title or price either. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, title, available: false, maxQuantity: 0 }` and the variant `{ name, available: false, maxQuantity: 0 }`: a visitor can no longer read that product, so the cart shows nothing that is read from it. The `title` is the cart line's own: the carts collection stores the product's title on each line (`items[].title`) whenever the cart is saved while the product is `active`, and keeps it afterwards, so you can tell the customer which item to remove. A product that was renamed after it was archived still shows the name the customer saw. `title` is absent when the line stored none, which is the case for a line last saved before the field existed. A write of the cart cannot set it: the collection replaces whatever is sent. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
 
 #### How many can be ordered
 
