@@ -34,6 +34,8 @@ export const ECOMMERCE_CUSTOM_KEY = 'payload-ecommerce'
 export interface EcommerceCustomConfig {
   /** See `getAllowFractionalQuantities` in quantity.ts. */
   allowFractionalQuantities: boolean
+  /** See `getMaxQuantityCap` in quantity.ts. */
+  maxQuantityCap: false | number
   /** See `getRoundMoney` in money.ts. */
   roundMoney: (amount: number) => number
   slugs: EcommerceSlugs

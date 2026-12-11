@@ -11,6 +11,7 @@ import { createCarts, createCategories, createCoupons, createOrders, createProdu
 import { createEcommerceAccess, defaultIsAdmin } from './lib/access.js'
 import { createDeleteExpiredCartsTask, DELETE_EXPIRED_CARTS_TASK_SLUG } from './lib/cartExpiry.js'
 import { roundToTwoDecimals } from './lib/money.js'
+import { resolveMaxQuantityCap } from './lib/quantity.js'
 import { DEFAULT_ECOMMERCE_SLUGS, ECOMMERCE_CUSTOM_KEY } from './lib/slugs.js'
 
 /** The name the startup warning about a database without transactions shows for this plugin. */
@@ -70,7 +71,7 @@ export { ECOMMERCE_CUSTOM_KEY, getEcommerceSlugs } from './lib/slugs.js'
 export type { EcommerceSlugs } from './lib/slugs.js'
 export { toDocumentId } from './lib/ids.js'
 export { calculateLineTotal, getRoundMoney, roundToTwoDecimals } from './lib/money.js'
-export { isValidQuantity, QUANTITY_DECIMALS } from './lib/quantity.js'
+export { DEFAULT_MAX_QUANTITY_CAP, isValidQuantity, QUANTITY_DECIMALS } from './lib/quantity.js'
 export type { RoundMoney } from './lib/money.js'
 export type { OrderAddress } from './lib/orders.js'
 export type {
@@ -104,7 +105,7 @@ export type {
   StockOrderRejection,
 } from './lib/orderRejection.js'
 export type { EcommerceDocument, EcommerceDocumentTypes, UntypedDocument } from './lib/documents.js'
-export type { CartHelpers, CartOwner } from './lib/cart.js'
+export type { CartHelpers, CartOwner, CartViewLineIdentity, StoredCartLine } from './lib/cart.js'
 export type { GetOrderByTokenParams, OrderHelpers } from './lib/orders.js'
 export type { OrderLineImage, OrderLineProduct, OrderResult } from './lib/orderResult.js'
 export { matchesOrderAccessToken } from './lib/orderAccessToken.js'
@@ -195,6 +196,25 @@ export type PayloadEcommerceConfig = {
    */
   allowFractionalQuantities?: boolean
 
+  /**
+   * The highest `maxQuantity` a cart result reports. Default: `10`.
+   *
+   * The cart helpers tell per line how many units the customer can order now
+   * (`maxQuantity` on a `CartView` line, its product and its variant), so a storefront
+   * can limit its quantity selector and say "Only 3 left". That number is never above
+   * this cap: a product with 4,000 in stock, and one whose stock is not tracked, both
+   * report the cap, so the customer learns the stock only when it is below it.
+   *
+   * It limits what is reported, not what can be ordered: a line for more units than the
+   * cap is accepted like before, as long as there is stock for it.
+   *
+   * - A number: a whole number of at least 1, or with `allowFractionalQuantities` a number
+   *   above 0 with at most six decimals. Anything else, `0` and `Infinity` included, throws
+   *   when the config is built.
+   * - `false`: cart results have no `maxQuantity` at all.
+   */
+  maxQuantityCap?: false | number
+
   hooks?: {
     /**
      * Called with the data of a new order after the coupon and tax were applied and before
@@ -259,6 +279,10 @@ export const payloadEcommerce =
     } = pluginOptions
 
     const allowFractionalQuantities = pluginOptions.allowFractionalQuantities === true
+    // Checked before anything is built, so a wrong value stops the config with a message
+    // that names the option. Read also when the plugin is disabled: the cart helpers work
+    // in that state too.
+    const maxQuantityCap = resolveMaxQuantityCap(pluginOptions.maxQuantityCap, allowFractionalQuantities)
 
     const access = createEcommerceAccess(isAdmin, userCollection)
 
@@ -330,10 +354,10 @@ export const payloadEcommerce =
     ]
 
     // The server helpers (`getEcommerce`, `deleteExpiredCarts`) read the slugs from here,
-    // and hooks and helpers the money rounding. Recorded also when the plugin is disabled,
-    // because the collections still exist. `custom` is never sent to the browser, so it
+    // and hooks and helpers the money rounding and the quantity options. Recorded also
+    // when the plugin is disabled, because the collections still exist. `custom` is never sent to the browser, so it
     // can hold a function.
-    const customConfig: EcommerceCustomConfig = { allowFractionalQuantities, roundMoney, slugs }
+    const customConfig: EcommerceCustomConfig = { allowFractionalQuantities, maxQuantityCap, roundMoney, slugs }
     config.custom = { ...config.custom, [ECOMMERCE_CUSTOM_KEY]: customConfig }
 
     /**

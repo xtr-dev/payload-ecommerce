@@ -78,6 +78,93 @@ export const isValidQuantity = (quantity: unknown, allowFractions: boolean): qua
   return allowFractions ? quantity > 0 && roundQuantity(quantity) === quantity : Number.isInteger(quantity) && quantity >= 1
 }
 
+/**
+ * The `maxQuantityCap` a shop runs with when the plugin option is left out: a cart line
+ * never reports that more than ten units can be ordered, so a storefront can offer a
+ * quantity selector up to ten and say "Only 3 left" below that, while a stock of 4,000
+ * stays the shop's own business.
+ */
+export const DEFAULT_MAX_QUANTITY_CAP = 10
+
+/**
+ * Checks the plugin's `maxQuantityCap` option and returns the value the helpers work with:
+ * the cap as a number, or `false` when the host switched `maxQuantity` off.
+ *
+ * - Left out (`undefined`): `DEFAULT_MAX_QUANTITY_CAP`.
+ * - `false`: no `maxQuantity` in any cart result.
+ * - A number: it has to be a quantity a customer could order in this shop (see
+ *   `isValidQuantity`), so a whole number of at least 1, or with
+ *   `allowFractionalQuantities` a number above 0 with at most `QUANTITY_DECIMALS` decimals.
+ *
+ * Everything else throws when the config is built. 0 and negative numbers would report
+ * that nothing can be ordered from a full warehouse. `Infinity` would mean "no cap", which
+ * tells the exact stock the default cart result exists to keep back, and JSON turns it
+ * into `null` on the way to the browser; a shop that wants a very high cap passes a very
+ * high number. `true`, text and `NaN` are mistakes that would otherwise fall back to some
+ * default without anyone noticing.
+ */
+export const resolveMaxQuantityCap = (option: unknown, allowFractions: boolean): false | number => {
+  if (option === undefined) {
+    return DEFAULT_MAX_QUANTITY_CAP
+  }
+  if (option === false || isValidQuantity(option, allowFractions)) {
+    return option
+  }
+
+  throw new Error(
+    `@xtr-dev/payload-ecommerce: maxQuantityCap is ${typeof option === 'string' ? JSON.stringify(option) : String(option)}, ` +
+      `but it has to be ${describeQuantityRule(allowFractions)}, or false to leave maxQuantity out of cart results. ` +
+      'It only limits the number a cart reports, never what can be ordered.',
+  )
+}
+
+/**
+ * Returns the cap on the `maxQuantity` of cart results the plugin was configured with
+ * (see `resolveMaxQuantityCap`), read from the Payload config where the plugin recorded
+ * it. `false` means the host switched `maxQuantity` off. A config the plugin recorded
+ * nothing usable in gets the default, as a shop that never set the option does.
+ */
+export const getMaxQuantityCap = (payload: Payload): false | number => {
+  const custom = payload.config.custom?.[ECOMMERCE_CUSTOM_KEY] as { maxQuantityCap?: unknown } | undefined
+  const cap = custom?.maxQuantityCap
+
+  return cap === false || (typeof cap === 'number' && cap > 0 && Number.isFinite(cap)) ? cap : DEFAULT_MAX_QUANTITY_CAP
+}
+
+/**
+ * The largest quantity one line can ask for from a stock number of `available` units,
+ * of which the other lines of the same cart that draw from that number already ask for
+ * `claimedByOtherLines`.
+ *
+ * It is the largest quantity the orders collection accepts, which adds up the lines per
+ * stock number, rounds that sum with `roundQuantity` and refuses the order when it is
+ * more than the stock. The result is a quantity the shop sells in: a whole number, or
+ * with `allowFractions` a number with at most `QUANTITY_DECIMALS` decimals. It is rounded
+ * down to one, never up: a stock of 2.5 in a shop that sells whole units leaves 2, and
+ * stock that someone typed with seven decimals leaves the six-decimal number below it.
+ * 0 when nothing is left for this line.
+ */
+export const largestOrderableQuantity = (
+  available: number,
+  claimedByOtherLines: number,
+  allowFractions: boolean,
+): number => {
+  const room = available - claimedByOtherLines
+  if (!Number.isFinite(room)) {
+    return 0
+  }
+
+  let candidate = allowFractions ? roundQuantity(room) : Math.floor(room)
+  // Rounding to six decimals goes to the nearest number, which can be just above what is
+  // left. The order check decides, so the candidate is tested the way that check tests it
+  // and moved one step down when it would be refused.
+  if (roundQuantity(claimedByOtherLines + candidate) > available) {
+    candidate = allowFractions ? roundQuantity(candidate - 10 ** -QUANTITY_DECIMALS) : candidate - 1
+  }
+
+  return candidate > 0 ? candidate : 0
+}
+
 /** The English sentence that tells which quantities are accepted. */
 export const describeQuantityRule = (allowFractions: boolean): string =>
   allowFractions

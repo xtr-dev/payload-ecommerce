@@ -27,7 +27,8 @@ export default buildConfig({
   ],
   db: testDatabaseAdapter({ name: 'fractions' }),
   editor: lexicalEditor(),
-  plugins: [payloadEcommerce({ allowFractionalQuantities: true })],
+  // A cap of 2.5 kg, which only a shop that sells fractions can have.
+  plugins: [payloadEcommerce({ allowFractionalQuantities: true, maxQuantityCap: 2.5 })],
   secret: 'test-secret_key',
   typescript: { autoGenerate: false },
 })

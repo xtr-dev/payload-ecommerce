@@ -214,11 +214,11 @@ Pass `userId` or `sessionId`, not both: with neither the cart helpers throw, and
 
 The cart helpers and `validateCoupon` return results made for the customer, built from fields picked by name:
 
-- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability }`, with the product as `{ id, title, slug, price, image, categories, available }` and the variant as `{ name, price, available }`. `availability` is `available`, `insufficient_stock`, `out_of_stock` or `unavailable`. Stock numbers, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in it. A product that is no longer `active` is reduced to `{ id, available: false }`.
+- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability, maxQuantity }`, with the product as `{ id, title, slug, price, image, categories, available, maxQuantity }` and the variant as `{ name, price, available, maxQuantity }`. `availability` is `available`, `insufficient_stock`, `out_of_stock` or `unavailable`. `maxQuantity` is the most the customer can order now, never more than the [`maxQuantityCap` option](#stock) (10 by default). Stock numbers above that cap, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in it. A product that is no longer `active` is reduced to `{ id, available: false, maxQuantity: 0 }`.
 - `validateCoupon` returns `{ valid, code, type, value, discount, freeShipping }`, or `{ valid: false, code, reason, error, discount, freeShipping, minPurchase? }`.
 - To get the stored documents from a cart helper or from `validateCoupon`, pass `{ fullDocument: true }` as the last argument: `getCart(userId, undefined, { fullDocument: true })`. Only the boolean `true` counts. The exact shapes are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#what-the-cart-helpers-return).
 
-Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, and each line's `product` is `{ id, title, slug, sku, images }`. The order includes its `accessToken`. The other helpers (`cart.deleteExpiredCarts`, `orders.calculateTotal`, `coupons.findCouponByCode`, `products.getProduct`, and the helpers that check, take and give back stock or coupon uses outside an order), and all arguments, return values and errors, are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
+Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, `couponCode` is the code of that coupon, and each line's `product` is `{ id, title, slug, sku, images }`. The order includes its `accessToken`. The other helpers (`cart.deleteExpiredCarts`, `orders.calculateTotal`, `coupons.findCouponByCode`, `products.getProduct`, and the helpers that check, take and give back stock or coupon uses outside an order), and all arguments, return values and errors, are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
 
 ## Security
 
@@ -452,6 +452,7 @@ Every option is optional. The options type is exported as `PayloadEcommerceConfi
 | `collections.products`, `.categories`, `.orders`, `.carts`, `.coupons` | `string \| CollectionExtender` | `'products'`, `'categories'`, `'orders'`, `'carts'`, `'coupons'` | A string renames the collection, a function is a [collection extender](#concepts). The helpers follow a rename. Your own calls, such as `payload.update({ collection: 'orders' })`, have to use the new slug |
 | `roundMoney` | `(amount: number) => number` | two decimals | Rounds every amount the plugin calculates. Pass `Math.round` for prices in integer cents |
 | `allowFractionalQuantities` | `boolean` | `false` | With `true`, a cart or order line can have a quantity that is not a whole number, such as 0.25 or 1.5, for a shop that sells by weight or length. See [Quantities](#quantities) |
+| `maxQuantityCap` | `number \| false` | `10` | The highest `maxQuantity` a cart reports, so that a customer learns the stock of a product only when it is below this number. It limits what is reported, not what can be ordered. `false` leaves `maxQuantity` out. See [Stock](#stock) |
 | `hooks.calculateTax` | `(orderData) => number \| Promise<number>` | none | Returns the tax of an order. See [Prices, tax and totals](#prices-tax-and-totals) |
 | `hooks.beforeCreateOrder` | `(order) => Promise<order>` | none | Receives the data of a new order, with the fields of the orders collection, before its total is computed. Returns the data to save, for example with a handling fee added to `shipping`. A throw fails the create before anything is written |
 | `hooks.afterCreateOrder` | `(order) => Promise<void>` | none | Runs after the order's stock was taken and its coupon use counted. A throw undoes the create: no order is stored, and the stock and the coupon use are released. Do not send emails here: a mailer that throws cancels the order, and on a database with transactions the email can go out for an order that is rolled back afterwards |
@@ -504,6 +505,7 @@ payloadEcommerce({ allowFractionalQuantities: true })
 - A quantity is then a number above 0 with at most six decimals, so `0.25` and `1.005` are accepted and `0` and `1/3` are not. Round a computed quantity before you pass it.
 - A line's total is the unit price times the quantity, rounded with `roundMoney`. Half of the smallest unit rounds up: 0.5 at 19.99 is 10.00. The exported `calculateLineTotal(price, quantity, roundMoney)` is the function the plugin uses.
 - Stock numbers can be fractions too. The plugin rounds a stock number to six decimals whenever an order changes it, so three orders of 0.1 take a stock of 0.3 to exactly 0.
+- A line's `maxQuantity` and the `maxQuantityCap` option can be fractions as well, with at most six decimals: a stock of 0.3 with 0.1 in another line of the cart reports 0.2.
 - The option is for the whole shop. To sell some products per piece, check their quantities in your own route or in a hook on the carts collection.
 
 A cart that already holds a quantity the shop no longer accepts, for example 1.5 from before the option was turned off, keeps working: other lines can be added and removed. `createOrderFromCart` rejects the order with `invalid_quantity` and the product of that line until the customer sets the line to a valid quantity with `updateCartItem` or removes it. An order that was stored with such a quantity can still be updated, cancelled and refunded, and gives back the units it took.
@@ -521,6 +523,20 @@ A line draws from one stock number, or from none:
 <p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-ecommerce/main/.github/assets/screenshots/admin-product-variants-stock.png" width="820" alt="The Variants field of a product in the Payload admin panel: two variants, each with a name, SKU, optional price override and its own Inventory number."></p>
 
 A variant's own number always counts. `trackQuantity` only decides whether the product's `inventory.quantity` is used, and a variant number of `0` means that variant is sold out. To sell a variant without a limit, leave its `inventory` empty on a product with `trackQuantity` off. `inventory.lowStockThreshold` is a field for your own use and changes nothing here. There are no backorders: a line cannot be ordered beyond its stock number.
+
+The cart helpers tell the customer how much can be ordered without telling the stock. Every line of the cart they return has a `maxQuantity`: the highest quantity the line can be set to and still be ordered now. Use it as the upper limit of a quantity selector, and to say "Only 3 left".
+
+```typescript
+payloadEcommerce({ maxQuantityCap: 10 }) // the default
+```
+
+- For a line that draws from a stock number, `maxQuantity` is that stock, less what the other lines of the same cart take from the same number. The line's own quantity is not subtracted.
+- It is never more than `maxQuantityCap`. A product with 4,000 in stock and a product whose stock is not tracked both report 10. A `maxQuantity` below the cap is the stock that is left for the line.
+- It is 0 for a line that cannot be ordered: sold out, no longer for sale, or a variant the product no longer has.
+- The cap is not a purchase limit. A line for 25 units is accepted when there are 25 in stock.
+- `maxQuantityCap: false` leaves `maxQuantity` out of every cart. A cap of `0`, a negative number, `Infinity` or a fraction (without `allowFractionalQuantities`) throws when the config is built.
+
+The line's `product` and `variant` carry a `maxQuantity` too, which does not count what is in the cart. The exact rules are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#how-many-can-be-ordered). `getProducts` and `getProduct` return product documents, which hold the stock numbers themselves, so they have no `maxQuantity`.
 
 When an order is created with any status except `cancelled` or `refunded`, the plugin checks the stock of every line, rejects an order that asks for more than is available, and takes the stock. When the order's `status` changes to `cancelled` or `refunded`, its stock and coupon use are released, once, also when it is cancelled twice by a double submit. The read-only order fields `inventoryReduced` and `couponUsageCounted` record what an order still holds.
 
@@ -567,7 +583,7 @@ Behaviour to plan for:
 - **A second checkout of the same cart is rejected**, with `checkout_in_progress` or `already_ordered`. A checkout that stopped halfway, for example because the process died, holds its cart for 15 minutes.
 - **Unpaid orders keep their stock** until you cancel them. See [Connecting payments](#connecting-payments).
 - **Carts and orders cannot have drafts.** The plugin claims a cart for checkout, and an order for the release of its stock, with a statement that Payload's drafts would undo. A config that turns `versions.drafts` on for the carts or the orders collection throws at startup with an error that names the collection. Versions without drafts work, and so do drafts on products, categories and coupons.
-- **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected. Each line of the returned cart says so in its `availability`.
+- **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected. Each line of the returned cart says so in its `availability`, and its `maxQuantity` is the most that can be ordered.
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
 - **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and [create a new one](#connecting-payments) instead.
 - **`getUserOrders` returns the 10 newest orders** and has no paging arguments. The [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-helpers) shows the `payload.find` call for the next page.

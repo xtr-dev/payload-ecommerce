@@ -8,6 +8,7 @@ import { Input } from '../../../components/ui/Input';
 import { Card } from '../../../components/ui/Card';
 import { LoadingSpinner } from '../../../components/storefront/LoadingSpinner';
 import { formatPrice } from '../../../lib/formatters';
+import { MAX_QUANTITY_CAP } from '../../../lib/maxQuantity';
 import type { CartView, CouponPreview } from 'payload-ecommerce';
 
 // What the cart routes send: the cart helpers' default result. A visitor without a cart
@@ -194,6 +195,12 @@ export default function CartPage() {
                 const imageUrl = item.product.image?.url || '/placeholder-product.jpg';
                 // The routes that change a line identify it by product and variant name.
                 const variantName = item.variant?.name;
+                // The most this line can be ordered in now: its stock without what the
+                // other lines take of it, and never more than the plugin's cap.
+                const maxQuantity = item.maxQuantity ?? MAX_QUANTITY_CAP;
+                // Below the cap the number is what is left in stock, so it is worth
+                // telling. At the cap there may be 10 or 10,000, and nothing is said.
+                const showsStock = item.availability !== 'unavailable' && maxQuantity < MAX_QUANTITY_CAP;
 
                 return (
                   <div key={index} className="py-6 flex gap-6">
@@ -246,11 +253,17 @@ export default function CartPage() {
                           onClick={() =>
                             updateQuantity(item.product.id, item.quantity + 1, variantName)
                           }
-                          className="w-8 h-8 rounded-md border border-gray-300 flex items-center justify-center hover:bg-gray-50"
+                          disabled={item.quantity >= maxQuantity}
+                          className="w-8 h-8 rounded-md border border-gray-300 flex items-center justify-center hover:bg-gray-50 disabled:opacity-40 disabled:hover:bg-transparent"
                         >
                           +
                         </button>
                       </div>
+                      {showsStock && (
+                        <p className="text-sm font-medium text-amber-700">
+                          {maxQuantity > 0 ? `Only ${maxQuantity} left` : 'Sold out'}
+                        </p>
+                      )}
 
                       <p className="text-lg font-bold text-gray-900">
                         {formatPrice(item.total)}

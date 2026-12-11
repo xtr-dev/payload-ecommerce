@@ -95,17 +95,53 @@ export interface RemoveFromCartParams {
   variant?: null | string
 }
 
+/** A line of a cart document: `variant` is the variant's name, or empty for the product itself. */
+export interface StoredCartLine {
+  product?: unknown
+  variant?: null | string
+}
+
+/**
+ * A line of the `CartView` the cart helpers return by default: `variant` is an object
+ * that holds the variant's name, or absent for the product itself.
+ */
+export interface CartViewLineIdentity {
+  product?: unknown
+  variant?: { name?: null | string } | null
+}
+
 /**
  * Tells whether a cart line is the line for `productId` in `variant`. A cart holds one
  * line per product + variant combination, so two variants of one product are two lines
  * and the product alone does not identify a line. "No variant" is a combination of its
  * own: an empty, null or missing variant only matches a line without a variant.
+ *
+ * The line can be one of a cart document (its `variant` is the name) or one of the
+ * `CartView` the cart helpers return by default (its `variant` is `{ name, ... }`), so a
+ * storefront can look a line up in the result it has without rebuilding it. `product` is
+ * an id or an object with an `id` in both. `variant` is always the name.
  */
-export const isSameCartLine = (
-  item: { product?: unknown; variant?: null | string } | null | undefined,
+export function isSameCartLine(
+  item: null | StoredCartLine | undefined,
   productId: unknown,
   variant?: null | string,
-): boolean => isSameDocument(item?.product, productId) && (item?.variant || null) === (variant || null)
+): boolean
+export function isSameCartLine(
+  item: CartViewLineIdentity | null | undefined,
+  productId: unknown,
+  variant?: null | string,
+): boolean
+export function isSameCartLine(
+  item: CartViewLineIdentity | null | StoredCartLine | undefined,
+  productId: unknown,
+  variant?: null | string,
+): boolean {
+  const lineVariant = item?.variant
+  // A CartView line holds the variant as an object; its name is what a stored line holds.
+  const lineVariantName = typeof lineVariant === 'object' && lineVariant !== null ? lineVariant.name : lineVariant
+
+  return isSameDocument(item?.product, productId) && (lineVariantName || null) === (variant || null)
+}
 
 /**
  * The helpers of `getEcommerce(payload).cart`. `TCart` is the type of a cart document.

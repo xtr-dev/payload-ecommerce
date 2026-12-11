@@ -4,6 +4,8 @@ import type { LocalApiAccess } from './access.js'
 import type { UntypedDocument } from './documents.js'
 import type { DocumentId } from './relationships.js'
 
+import type { EcommerceSlugs } from './slugs.js'
+
 import { getRelationshipId } from './relationships.js'
 
 /**
@@ -55,6 +57,11 @@ type OrderResultLines<TLines> = TLines extends Array<infer TLine> ? Array<OrderR
  * `coupon` always as ids, never as populated documents, and each line's `product` as an
  * `OrderLineProduct`. Every other field has the type it has on `TOrder`.
  *
+ * `couponCode` is added to it: the code of the order's coupon, so an order page can show
+ * which discount code was used without reading the coupons collection, which customers
+ * have no access to. It is the code the coupon has now, and it is absent when the order
+ * has no coupon or the coupon was deleted.
+ *
  * The result is meant to be safe to send to the customer the order belongs to. Server
  * code that needs the user, coupon or full products reads them with the Local API.
  */
@@ -64,7 +71,7 @@ export type OrderResult<TOrder = UntypedDocument> = {
     : TKey extends 'items'
       ? OrderResultLines<TOrder[TKey]>
       : TOrder[TKey]
-}
+} & { couponCode?: string }
 
 /**
  * Copies the keys of `types` from `source` whose value is of the type named there,
@@ -137,9 +144,13 @@ const toOrderLineProduct = (id: DocumentId, product: Record<string, unknown> | u
  *
  * The orders may have been read at any depth. `user` and `coupon` are reduced to their
  * ids. The products of all lines are read here, once each, and reduced to an
- * `OrderLineProduct`.
+ * `OrderLineProduct`. The coupons of the orders are read once as well, for their code
+ * only (`couponCode`); orders without a coupon cost no read.
  *
- * That read is the plugin's own (`trusted`), also for helpers that act as a user: the
+ * Both reads are the plugin's own (`trusted`), also for helpers that act as a user. A
+ * customer cannot read the coupons collection, and the code on their own order is the
+ * one they entered, or one the shop applied to that order for them; no other field of
+ * the coupon (its limits, its use count) leaves this function. For the products the
  * access rules hide a product that is no longer `active` from a customer, and an order
  * placed last year still has to show what was bought. Only the listed fields leave this
  * function, so the customer learns nothing about the product beyond its title, slug, SKU
@@ -151,7 +162,7 @@ const toOrderLineProduct = (id: DocumentId, product: Record<string, unknown> | u
  */
 export const toOrderResults = async (
   payload: Payload,
-  productsSlug: string,
+  { coupons: couponsSlug, products: productsSlug }: Pick<EcommerceSlugs, 'coupons' | 'products'>,
   trusted: LocalApiAccess['trusted'],
   orders: UntypedDocument[],
 ): Promise<UntypedDocument[]> => {
@@ -181,8 +192,40 @@ export const toOrderResults = async (
     }
   }
 
+  const couponIds = new Map<string, DocumentId>()
+  for (const order of orders) {
+    const couponId = getRelationshipId(order.coupon)
+    if (couponId !== undefined) {
+      couponIds.set(String(couponId), couponId)
+    }
+  }
+
+  const couponCodes = new Map<string, string>()
+  if (couponIds.size > 0) {
+    const { docs } = await payload.find({
+      ...trusted,
+      collection: couponsSlug,
+      depth: 0,
+      limit: couponIds.size,
+      pagination: false,
+      where: { id: { in: [...couponIds.values()] } },
+    })
+    for (const coupon of docs) {
+      if (typeof coupon.code === 'string') {
+        couponCodes.set(String(coupon.id), coupon.code)
+      }
+    }
+  }
+
   return orders.map((order) => {
     const result: UntypedDocument = { ...order }
+
+    // A host can have given its orders a `couponCode` field of its own. A value stored
+    // there is the host's and stays; only an order without one gets the coupon's code.
+    const couponCode = couponCodes.get(String(getRelationshipId(order.coupon)))
+    if (couponCode !== undefined && (order.couponCode === undefined || order.couponCode === null)) {
+      result.couponCode = couponCode
+    }
 
     // A relationship that is not set stays as it was read (null, or absent).
     for (const field of ['user', 'coupon']) {

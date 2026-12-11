@@ -9,6 +9,12 @@ import { calculateLineTotal, getRoundMoney } from './money.js'
 import { toOrderLineImage } from './orderResult.js'
 import { resolveUnitPrice } from './pricing.js'
 import { resolveStockTarget } from './products.js'
+import {
+  getAllowFractionalQuantities,
+  getMaxQuantityCap,
+  largestOrderableQuantity,
+  roundQuantity,
+} from './quantity.js'
 import { getRelationshipId } from './relationships.js'
 
 /**
@@ -50,6 +56,14 @@ export interface CartViewProduct<TId = DocumentId> {
    * stock number itself is never part of the result.
    */
   available: boolean
+  /**
+   * The most units of the product itself, without a variant, that an empty cart could
+   * order now: its stock, or the plugin's `maxQuantityCap` (default 10) when the stock is
+   * higher or not tracked. 0 when the product is not for sale or sold out. What is in the
+   * cart is not counted here; the line's own `maxQuantity` does that. Absent only when
+   * the plugin runs with `maxQuantityCap: false`.
+   */
+  maxQuantity?: number
 }
 
 /** The variant a cart line was added in. */
@@ -63,6 +77,13 @@ export interface CartViewVariant {
   price?: number
   /** True when the product is for sale, still has this variant, and the variant is not sold out. */
   available: boolean
+  /**
+   * The most units of this variant that an empty cart could order now, read like
+   * `CartViewProduct.maxQuantity`: from the variant's own stock number when it has one,
+   * from the product's otherwise. 0 when the variant cannot be ordered. Absent only when
+   * the plugin runs with `maxQuantityCap: false`.
+   */
+  maxQuantity?: number
 }
 
 export interface CartViewLine {
@@ -77,6 +98,27 @@ export interface CartViewLine {
   /** `unitPrice` × `quantity`, rounded with the plugin's `roundMoney`; 0 for an `unavailable` line. */
   total: number
   availability: CartLineAvailability
+  /**
+   * The highest quantity this line can be set to and still be ordered now, for a quantity
+   * selector's upper limit and for "Only 3 left".
+   *
+   * - When the line draws from a stock number: that stock, less what the other lines of
+   *   this cart take from the same number (a line without a variant and a line in a
+   *   variant that has no number of its own both draw from the product's). The line's own
+   *   quantity is not subtracted, so the number does not shrink as the customer adds units.
+   * - Never more than the plugin's `maxQuantityCap` (default 10). A line with more stock
+   *   than that, and one whose stock is not tracked, report the cap, so a number below the
+   *   cap is the only case that tells the stock.
+   * - 0 for a line that is `unavailable` or `out_of_stock`, and for one whose stock the
+   *   other lines use up.
+   *
+   * It is a quantity the shop sells in: a whole number, or with `allowFractionalQuantities`
+   * a number with at most six decimals. It is information, not a limit: a quantity above
+   * the cap is accepted when there is stock for it. Stock is read when the result is built
+   * and not reserved, so another customer's order can still come first. Absent only when
+   * the plugin runs with `maxQuantityCap: false`.
+   */
+  maxQuantity?: number
 }
 
 /**
@@ -89,7 +131,8 @@ export interface CartViewLine {
  * purpose: the session id is the only key to a guest cart and belongs in an `httpOnly`
  * cookie, never in a response body, and whoever called the helper already knows whose
  * cart it asked for. Stock numbers, SKUs, the other variants and every other product
- * field are absent; `availability` says what the customer needs to know about stock.
+ * field are absent; `availability` and `maxQuantity` say what the customer needs to know
+ * about stock, and `maxQuantity` only tells a stock below the plugin's `maxQuantityCap`.
  *
  * `subtotal` is the sum of the lines' `total`, so it is priced now, where the cart
  * document's stored `subtotal` dates from the cart's last save. `unavailable` lines add
@@ -110,29 +153,119 @@ const hasStock = (product: unknown, variant?: string): boolean => {
 }
 
 /**
- * Builds one line of a `CartView`. `product` is the product document when the caller may
- * read it, whatever its status; only an `active` one is shown.
+ * How `maxQuantity` is worked out for one cart result: the plugin's cap, or `false` when
+ * the host switched the field off, and whether the shop sells fractions of a unit.
  */
-const toCartViewLine = (
+interface MaxQuantityRule {
+  allowFractions: boolean
+  cap: false | number
+}
+
+/**
+ * The `maxQuantity` property of a line, product or variant, as an object to spread into
+ * it: empty when the host switched the field off, so the key is then absent rather than
+ * `undefined`.
+ *
+ * `available` is the stock the line can draw from (`Infinity` when it draws from no stock
+ * number, 0 when it cannot be ordered at all) and `claimedByOtherLines` what the rest of
+ * the cart takes from the same number. Stock that is not tracked reports the cap, the
+ * same as stock above the cap: a customer cannot tell the two apart, and a storefront
+ * always has a number for its quantity selector.
+ */
+const maxQuantityOf = (
+  rule: MaxQuantityRule,
+  available: number,
+  claimedByOtherLines = 0,
+): { maxQuantity?: number } => {
+  if (rule.cap === false) {
+    return {}
+  }
+  if (available === Infinity) {
+    return { maxQuantity: rule.cap }
+  }
+
+  return {
+    maxQuantity: Math.min(rule.cap, largestOrderableQuantity(available, claimedByOtherLines, rule.allowFractions)),
+  }
+}
+
+/**
+ * A cart line with everything looked up that decides how it is shown: its product when
+ * that is for sale, and whether the product still has the line's variant.
+ */
+interface ResolvedCartLine {
+  line: Record<string, unknown>
+  /**
+   * The product document, only when the caller may read it and its status is `active`.
+   * Any other product is left out here, so nothing below can copy a field from it.
+   */
+  product?: Record<string, unknown>
+  productId: DocumentId
+  quantity: number
+  /**
+   * Names the stock number the line draws from, the same way for every line of the cart
+   * that draws from it. Absent when the line cannot be ordered (see `CartLineAvailability`
+   * `unavailable`) or draws from no stock number.
+   */
+  stockKey?: string
+  /** False when the line names a variant the product does not have (any more). */
+  variantKnown: boolean
+  variantName?: string
+}
+
+const resolveCartLine = (
   line: Record<string, unknown>,
   productId: DocumentId,
-  product: Record<string, unknown> | undefined,
-  roundMoney: (amount: number) => number,
-): CartViewLine => {
+  candidate: Record<string, unknown> | undefined,
+): ResolvedCartLine => {
   const quantity = typeof line.quantity === 'number' ? line.quantity : 0
   const variantName = typeof line.variant === 'string' && line.variant !== '' ? line.variant : undefined
-  const rowId = typeof line.id === 'string' ? { id: line.id } : {}
-  const forSale = product !== undefined && product.status === 'active'
+  const product = candidate !== undefined && candidate.status === 'active' ? candidate : undefined
 
-  if (!forSale) {
+  const variantNames: unknown[] = (Array.isArray(product?.variants) ? product.variants : []).map(
+    (variant: { name?: unknown } | null) => variant?.name,
+  )
+  const variantKnown = variantName === undefined || variantNames.includes(variantName)
+
+  const target = product !== undefined && variantKnown ? resolveStockTarget(product, variantName) : undefined
+  // The same key as the orders collection adds lines up by (`collectStockDemand`): the
+  // product, and the variant only when the stock number is the variant's own.
+  const stockKey = target?.tracked ? JSON.stringify([String(productId), target.variant ?? null]) : undefined
+
+  return {
+    line,
+    ...(product === undefined ? {} : { product }),
+    productId,
+    quantity,
+    ...(stockKey === undefined ? {} : { stockKey }),
+    variantKnown,
+    ...(variantName === undefined ? {} : { variantName }),
+  }
+}
+
+/**
+ * Builds one line of a `CartView`. `claimedByOtherLines` is what the other lines of the
+ * cart ask for from the stock number this line draws from.
+ */
+const toCartViewLine = (
+  { line, product, productId, quantity, variantKnown, variantName }: ResolvedCartLine,
+  claimedByOtherLines: number,
+  roundMoney: (amount: number) => number,
+  rule: MaxQuantityRule,
+): CartViewLine => {
+  const rowId = typeof line.id === 'string' ? { id: line.id } : {}
+  const nothingOrderable = maxQuantityOf(rule, 0)
+
+  if (product === undefined) {
     return {
       ...rowId,
-      product: { id: productId, available: false },
-      ...(variantName === undefined ? {} : { variant: { name: variantName, available: false } }),
+      product: { id: productId, available: false, ...nothingOrderable },
+      ...(variantName === undefined ? {} : { variant: { name: variantName, available: false, ...nothingOrderable } }),
       quantity,
       unitPrice: 0,
       total: 0,
       availability: 'unavailable',
+      ...nothingOrderable,
     }
   }
 
@@ -147,23 +280,22 @@ const toCartViewLine = (
       .map(getRelationshipId)
       .filter((id): id is DocumentId => id !== undefined),
     available: hasStock(product),
+    ...maxQuantityOf(rule, resolveStockTarget(product).available),
   }
 
-  const variantNames: unknown[] = (Array.isArray(product.variants) ? product.variants : []).map(
-    (candidate: { name?: unknown } | null) => candidate?.name,
-  )
-  if (variantName !== undefined && !variantNames.includes(variantName)) {
+  if (variantName !== undefined && !variantKnown) {
     // The variant was renamed or removed after the line was added. Price and stock are
     // looked up by name and would fall back to the product's own, so the line is not
     // priced as something the customer did not choose.
     return {
       ...rowId,
       product: productView,
-      variant: { name: variantName, available: false },
+      variant: { name: variantName, available: false, ...nothingOrderable },
       quantity,
       unitPrice: 0,
       total: 0,
       availability: 'unavailable',
+      ...nothingOrderable,
     }
   }
 
@@ -182,11 +314,19 @@ const toCartViewLine = (
     product: productView,
     ...(variantName === undefined
       ? {}
-      : { variant: { name: variantName, price: unitPrice, available: hasStock(product, variantName) } }),
+      : {
+          variant: {
+            name: variantName,
+            price: unitPrice,
+            available: hasStock(product, variantName),
+            ...maxQuantityOf(rule, target.available),
+          },
+        }),
     quantity,
     unitPrice,
     total: calculateLineTotal(unitPrice, quantity, roundMoney),
     availability,
+    ...maxQuantityOf(rule, target.available, claimedByOtherLines),
   }
 }
 
@@ -238,15 +378,38 @@ export const toCartView = async (
     }
   }
 
-  const roundMoney = getRoundMoney(payload)
-  const items: CartViewLine[] = []
+  const resolved: ResolvedCartLine[] = []
   for (const line of lines) {
     const productId = getRelationshipId(line.product)
     // A line without a product id cannot be shown, changed by product or ordered.
     if (productId !== undefined) {
-      items.push(toCartViewLine(line, productId, products.get(String(productId)), roundMoney))
+      resolved.push(resolveCartLine(line, productId, products.get(String(productId))))
     }
   }
+
+  // What the whole cart asks for per stock number. An order adds its lines up the same
+  // way, so a line can only have what the other lines leave of a number they share. Lines
+  // that cannot be ordered have no key: they must be removed before any order is made.
+  const demand = new Map<string, number>()
+  for (const { quantity, stockKey } of resolved) {
+    if (stockKey !== undefined) {
+      demand.set(stockKey, roundQuantity((demand.get(stockKey) ?? 0) + quantity))
+    }
+  }
+
+  const roundMoney = getRoundMoney(payload)
+  const rule: MaxQuantityRule = {
+    allowFractions: getAllowFractionalQuantities(payload),
+    cap: getMaxQuantityCap(payload),
+  }
+  const items = resolved.map((entry) =>
+    toCartViewLine(
+      entry,
+      entry.stockKey === undefined ? 0 : roundQuantity((demand.get(entry.stockKey) ?? 0) - entry.quantity),
+      roundMoney,
+      rule,
+    ),
+  )
 
   return {
     id: cart.id,

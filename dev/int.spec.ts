@@ -29,6 +29,8 @@ import {
   isSameCartLine,
   matchesOrderAccessToken,
   defaultIsAdmin,
+  DEFAULT_MAX_QUANTITY_CAP,
+  ECOMMERCE_CUSTOM_KEY,
   payloadEcommerce,
   resolveUnitPrice,
   roundToTwoDecimals,
@@ -4357,6 +4359,340 @@ describe('Ecommerce Plugin integration tests', () => {
     })
   })
 
+  describe('the highest quantity a cart line can be ordered in (maxQuantity)', () => {
+    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const address = {
+      address1: '1 Main Street',
+      city: 'Amsterdam',
+      country: 'NL',
+      firstName: 'Test',
+      lastName: 'Customer',
+    }
+    let seq = 0
+
+    const createProduct = async (data: Record<string, unknown> = {}) =>
+      await payload.create({
+        collection: 'products',
+        data: { price: 10, status: 'active', title: `Max Quantity ${run} ${(seq += 1)}`, ...data } as any,
+      })
+
+    const newSession = () => `max-quantity-${run}-${(seq += 1)}`
+
+    /** Orders the cart and returns the order, or the rejection when it was refused. */
+    const checkout = async (cartId: number | string) => {
+      const result = await getEcommerce(payload)
+        .orders.createOrderFromCart({ cartId, orderData: { shippingAddress: address } })
+        .catch((thrown) => thrown)
+
+      return { order: result instanceof Error ? undefined : result, rejection: getOrderRejection(result) }
+    }
+
+    /** The plugin's helpers on the test database, as a shop with another `maxQuantityCap` has them. */
+    const withCap = (maxQuantityCap: false | number) =>
+      getEcommerce(
+        Object.create(payload, {
+          config: {
+            value: {
+              ...payload.config,
+              custom: {
+                ...payload.config.custom,
+                [ECOMMERCE_CUSTOM_KEY]: { ...payload.config.custom?.[ECOMMERCE_CUSTOM_KEY], maxQuantityCap },
+              },
+            },
+          },
+        }) as Payload,
+      )
+
+    test('stock below the cap is the maximum: that many can be ordered and one more is refused', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      const product = await createProduct({ inventory: { quantity: 3, trackQuantity: true } })
+
+      const sessionId = newSession()
+      let cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      expect(cart.items[0]).toMatchObject({ availability: 'available', maxQuantity: 3, product: { maxQuantity: 3 } })
+
+      // The line's own quantity does not lower its maximum.
+      cart = await carts.updateCartItem({ cartId: cart.id, productId: product.id, quantity: cart.items[0].maxQuantity! })
+      expect(cart.items[0]).toMatchObject({ availability: 'available', maxQuantity: 3, quantity: 3 })
+
+      // One more than the maximum is what the order refuses. The cart itself takes any
+      // quantity, as before: maxQuantity is information for the storefront.
+      const overSession = newSession()
+      const over = await carts.addToCart({ productId: product.id, quantity: 4, sessionId: overSession })
+      expect(over.items[0]).toMatchObject({ availability: 'insufficient_stock', maxQuantity: 3, quantity: 4 })
+      expect((await checkout(over.id)).rejection).toMatchObject({ type: 'stock', available: 3, requested: 4 })
+
+      expect((await checkout(cart.id)).order).toMatchObject({ items: [{ quantity: 3 }] })
+      // Sold out now: nothing can be ordered from the cart that was refused.
+      const after = await carts.getCart(undefined, overSession)
+      expect(after?.items[0]).toMatchObject({
+        availability: 'out_of_stock',
+        maxQuantity: 0,
+        product: { available: false, maxQuantity: 0 },
+      })
+    })
+
+    test('stock above the cap and stock that is not tracked both report the cap, which limits no order', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      expect(DEFAULT_MAX_QUANTITY_CAP).toBe(10)
+      const plenty = await createProduct({ inventory: { quantity: 25, trackQuantity: true } })
+      const untracked = await createProduct({ inventory: { trackQuantity: false } })
+      const exact = await createProduct({ inventory: { quantity: 10, trackQuantity: true } })
+      const sessionId = newSession()
+
+      await carts.addToCart({ productId: plenty.id, quantity: 11, sessionId })
+      await carts.addToCart({ productId: untracked.id, quantity: 40, sessionId })
+      const cart = await carts.addToCart({ productId: exact.id, quantity: 1, sessionId })
+      expect(cart.items.map((line) => [line.availability, line.maxQuantity, line.product.maxQuantity])).toEqual([
+        ['available', 10, 10],
+        ['available', 10, 10],
+        ['available', 10, 10],
+      ])
+
+      // 11 and 40 units are above the cap and are ordered all the same.
+      const { order } = await checkout(cart.id)
+      expect(order?.items.map((line: any) => line.quantity)).toEqual([11, 40, 1])
+    })
+
+    test("a variant's own number is the maximum of its line, whatever the product tracks", async () => {
+      const { cart: carts } = getEcommerce(payload)
+      const product = await createProduct({
+        inventory: { trackQuantity: false },
+        variants: [{ name: 'Small', inventory: 2 }, { name: 'Gone', inventory: 0 }, { name: 'Open' }],
+      })
+      const sessionId = newSession()
+
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Small' })
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Gone' })
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Open' })
+      const cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      expect(cart.items.map((line) => [line.variant?.name, line.maxQuantity, line.variant?.maxQuantity])).toEqual([
+        ['Small', 2, 2],
+        ['Gone', 0, 0],
+        ['Open', 10, 10],
+        [undefined, 10, undefined],
+      ])
+      // The product itself is not tracked, so every line reports the cap for it.
+      expect(cart.items.map((line) => line.product.maxQuantity)).toEqual([10, 10, 10, 10])
+
+      const three = await carts.addToCart({ productId: product.id, quantity: 3, sessionId: newSession(), variant: 'Small' })
+      expect((await checkout(three.id)).rejection).toMatchObject({ type: 'stock', available: 2, requested: 3, variant: 'Small' })
+      const two = await carts.addToCart({ productId: product.id, quantity: 2, sessionId: newSession(), variant: 'Small' })
+      expect(two.items[0].maxQuantity).toBe(2)
+      expect((await checkout(two.id)).order).toBeDefined()
+    })
+
+    test('lines that draw from the same stock number leave each other what the others do not take', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      // "Boxed" has no number of its own and draws from the product's 5, like the line
+      // without a variant. "Signed" has its own 4.
+      const product = await createProduct({
+        inventory: { quantity: 5, trackQuantity: true },
+        variants: [{ name: 'Boxed' }, { name: 'Signed', inventory: 4 }],
+      })
+      const sessionId = newSession()
+
+      await carts.addToCart({ productId: product.id, quantity: 2, sessionId })
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Boxed' })
+      let cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Signed' })
+      const maxima = (view: typeof cart) =>
+        view.items.map((line) => [line.variant?.name ?? 'none', line.quantity, line.maxQuantity])
+      // 5 − 1 Boxed leaves 4 for the plain line, 5 − 2 plain leaves 3 for Boxed.
+      expect(maxima(cart)).toEqual([
+        ['none', 2, 4],
+        ['Boxed', 1, 3],
+        ['Signed', 1, 4],
+      ])
+      // The product and the variant say what an empty cart could order.
+      expect(cart.items[1]).toMatchObject({ product: { maxQuantity: 5 }, variant: { maxQuantity: 5 } })
+
+      // One more than the plain line's maximum, and the two lines ask for 6 of the 5.
+      cart = await carts.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 5 })
+      expect(maxima(cart)).toEqual([
+        ['none', 5, 4],
+        ['Boxed', 1, 0],
+        ['Signed', 1, 4],
+      ])
+      expect((await checkout(cart.id)).rejection).toMatchObject({ type: 'stock', available: 5, requested: 6 })
+
+      // At the maximum of each line the order is accepted.
+      cart = await carts.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 4 })
+      cart = await carts.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 4, variant: 'Signed' })
+      expect(maxima(cart)).toEqual([
+        ['none', 4, 4],
+        ['Boxed', 1, 1],
+        ['Signed', 4, 4],
+      ])
+      const { order } = await checkout(cart.id)
+      expect(order?.items.map((line: any) => line.quantity)).toEqual([4, 1, 4])
+    })
+
+    test('a line that cannot be ordered reports 0 and takes nothing from the other lines', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      const product = await createProduct({
+        inventory: { quantity: 4, trackQuantity: true },
+        variants: [{ name: 'Old' }],
+      })
+      const archived = await createProduct({ inventory: { quantity: 4, trackQuantity: true } })
+      const sessionId = newSession()
+
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      await carts.addToCart({ productId: product.id, quantity: 3, sessionId, variant: 'Old' })
+      await carts.addToCart({ productId: archived.id, quantity: 1, sessionId })
+      await payload.update({ id: product.id, collection: 'products', data: { variants: [{ name: 'New' }] } })
+      await payload.update({ id: archived.id, collection: 'products', data: { status: 'archived' } })
+
+      const cart = await carts.getCart(undefined, sessionId)
+      expect(cart?.items).toMatchObject([
+        // The 3 units of the variant that no longer exists are not counted against this line.
+        { availability: 'available', maxQuantity: 4, product: { maxQuantity: 4 } },
+        { availability: 'unavailable', maxQuantity: 0, product: { maxQuantity: 4 }, variant: { maxQuantity: 0 } },
+        { availability: 'unavailable', maxQuantity: 0, product: { available: false, maxQuantity: 0 } },
+      ])
+    })
+
+    test('the cap is the maxQuantityCap option, and false leaves the field out', async () => {
+      const product = await createProduct({
+        inventory: { quantity: 8, trackQuantity: true },
+        variants: [{ name: 'Large', inventory: 2 }],
+      })
+      const archived = await createProduct()
+      const sessionId = newSession()
+      const { cart: carts } = getEcommerce(payload)
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
+      await carts.addToCart({ productId: archived.id, quantity: 1, sessionId })
+      await payload.update({ id: archived.id, collection: 'products', data: { status: 'archived' } })
+
+      const numbers = (cart: Awaited<ReturnType<typeof carts.getCart>>) =>
+        cart?.items.map((line) => [line.maxQuantity, line.product.maxQuantity, line.variant?.maxQuantity])
+      expect(numbers(await carts.getCart(undefined, sessionId))).toEqual([
+        [8, 8, undefined],
+        [2, 8, 2],
+        [0, 0, undefined],
+      ])
+      expect(numbers(await withCap(5).cart.getCart(undefined, sessionId))).toEqual([
+        [5, 5, undefined],
+        [2, 5, 2],
+        [0, 0, undefined],
+      ])
+
+      const without = await withCap(false).cart.getCart(undefined, sessionId)
+      expect(without?.items).toHaveLength(3)
+      expect(JSON.stringify(without)).not.toContain('maxQuantity')
+      for (const line of without?.items ?? []) {
+        expect('maxQuantity' in line).toBe(false)
+        expect('maxQuantity' in line.product).toBe(false)
+      }
+    })
+
+    test('the option is checked when the config is built', () => {
+      const recorded = (options: Parameters<typeof payloadEcommerce>[0]) =>
+        (payloadEcommerce(options)({} as any).custom as any)[ECOMMERCE_CUSTOM_KEY].maxQuantityCap
+
+      expect(recorded({})).toBe(10)
+      expect(recorded({ maxQuantityCap: undefined })).toBe(10)
+      expect(recorded({ maxQuantityCap: 1 })).toBe(1)
+      expect(recorded({ maxQuantityCap: 250 })).toBe(250)
+      expect(recorded({ maxQuantityCap: false })).toBe(false)
+      expect(recorded({ disabled: true, maxQuantityCap: 3 })).toBe(3)
+      expect(recorded({ allowFractionalQuantities: true, maxQuantityCap: 2.5 })).toBe(2.5)
+
+      for (const maxQuantityCap of [0, -1, 2.5, Number.NaN, Number.POSITIVE_INFINITY, '5', true, null]) {
+        expect(() => payloadEcommerce({ maxQuantityCap: maxQuantityCap as never })({} as any), String(maxQuantityCap)).toThrow(
+          /maxQuantityCap is .* has to be a whole number of at least 1, or false/,
+        )
+      }
+      expect(() =>
+        payloadEcommerce({ allowFractionalQuantities: true, maxQuantityCap: 0.0000001 })({} as any),
+      ).toThrow(/maxQuantityCap is .* a number above 0 with at most 6 decimals/)
+    })
+
+    test('isSameCartLine takes a line of the cart the helpers return', async () => {
+      const { cart: carts } = getEcommerce(payload)
+      const product = await createProduct({ variants: [{ name: 'Large' }, { name: 'Small' }] })
+      const sessionId = newSession()
+      await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
+      const cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+      const [large, plain] = cart.items
+
+      expect(isSameCartLine(large, product.id, 'Large')).toBe(true)
+      expect(isSameCartLine(large, String(product.id), large.variant?.name)).toBe(true)
+      expect(isSameCartLine(large, product.id, 'Small')).toBe(false)
+      expect(isSameCartLine(large, product.id)).toBe(false)
+      expect(isSameCartLine(plain, product.id)).toBe(true)
+      expect(isSameCartLine(plain, product.id, null)).toBe(true)
+      expect(isSameCartLine(plain, product.id, 'Large')).toBe(false)
+      expect(cart.items.find((line) => isSameCartLine(line, product.id, 'Large'))).toBe(large)
+
+      // The same line as the cart document holds it still matches.
+      expect(isSameCartLine({ product: { id: product.id }, variant: 'Large' }, product.id, 'Large')).toBe(true)
+      // A variant object without a usable name is a line without a variant.
+      expect(isSameCartLine({ product: product.id, variant: {} }, product.id)).toBe(true)
+      expect(isSameCartLine({ product: product.id, variant: { name: null } }, product.id, 'Large')).toBe(false)
+    })
+
+    test('an order result names the code of its coupon and nothing else of the coupon', async () => {
+      const ecommerce = getEcommerce(payload)
+      const product = await createProduct({ price: 50 })
+      const code = `MAXQ${run.replace(/\D/g, '')}`
+      const coupon = await payload.create({
+        collection: 'coupons',
+        data: {
+          code,
+          description: 'Internal remark on the max quantity coupon',
+          status: 'active',
+          type: 'percentage',
+          usageLimit: 77,
+          value: 10,
+        },
+      })
+      const customer = await payload.create({
+        collection: 'users',
+        data: { email: `max-quantity-${run}@example.com`, password: 'max-quantity-password', role: 'customer' },
+      })
+
+      const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, userId: customer.id })
+      const order = await ecommerce.orders.createOrderFromCart({
+        cartId: cart.id,
+        // Entered in lower case; the result has the code as the coupon stores it.
+        orderData: { couponCode: code.toLowerCase(), shippingAddress: address },
+      })
+      expect(order).toMatchObject({ coupon: coupon.id, couponCode: code, discount: 5 })
+
+      const plainCart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, userId: customer.id })
+      const plain = await ecommerce.orders.createOrderFromCart({
+        cartId: plainCart.id,
+        orderData: { shippingAddress: address },
+      })
+      expect('couponCode' in plain).toBe(false)
+
+      const asCustomer = getEcommerce(payload, { overrideAccess: false, user: { ...customer, collection: 'users' } })
+      const token = (await payload.findByID({ id: order.id, collection: 'orders', showHiddenFields: true })).accessToken
+      const results = [
+        await ecommerce.orders.getOrder(order.id),
+        // A customer cannot read the coupons collection and still sees the code of their own order.
+        await asCustomer.orders.getOrder(order.id),
+        await ecommerce.orders.getOrderByToken({ orderId: order.id, token }),
+        await ecommerce.orders.updateOrderStatus({ orderId: order.id, status: 'processing' }),
+        (await asCustomer.orders.getUserOrders(customer.id)).docs.find((doc) => doc.id === order.id),
+      ]
+      for (const result of results) {
+        expect(result).toMatchObject({ coupon: coupon.id, couponCode: code })
+        const text = JSON.stringify(result)
+        expect(text).not.toContain('Internal remark')
+        expect(text).not.toContain('usageLimit')
+      }
+      const listed = (await asCustomer.orders.getUserOrders(customer.id)).docs.find((doc) => doc.id === plain.id)
+      expect(listed && 'couponCode' in listed).toBe(false)
+
+      // A coupon that was deleted leaves the order without a code.
+      await payload.delete({ id: coupon.id, collection: 'coupons' })
+      const afterDelete = await ecommerce.orders.getOrder(order.id)
+      expect(afterDelete.couponCode).toBeUndefined()
+    })
+  })
+
   describe('product helpers', () => {
     const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
     let category: any
@@ -4923,16 +5259,36 @@ describe('Ecommerce Plugin integration tests', () => {
       const line = {
         id: expect.any(String),
         availability: 'available',
-        product: { id: product.id, available: true, categories: [], price: 25, slug: product.slug, title: product.title },
+        // The Large variant has 3 in stock and the product 7, both below the cap of 10.
+        maxQuantity: 3,
+        product: {
+          id: product.id,
+          available: true,
+          categories: [],
+          maxQuantity: 7,
+          price: 25,
+          slug: product.slug,
+          title: product.title,
+        },
         quantity: 2,
         total: 60,
         unitPrice: 30,
-        variant: { name: 'Large', available: true, price: 30 },
+        variant: { name: 'Large', available: true, maxQuantity: 3, price: 30 },
       }
       const otherLine = {
         id: expect.any(String),
         availability: 'available',
-        product: { id: other.id, available: true, categories: [], price: 5, slug: other.slug, title: other.title },
+        // Stock that is not tracked reports the cap.
+        maxQuantity: 10,
+        product: {
+          id: other.id,
+          available: true,
+          categories: [],
+          maxQuantity: 10,
+          price: 5,
+          slug: other.slug,
+          title: other.title,
+        },
         quantity: 1,
         total: 5,
         unitPrice: 5,
@@ -4980,11 +5336,12 @@ describe('Ecommerce Plugin integration tests', () => {
           {
             id: expect.any(String),
             availability: 'unavailable',
-            product: { id: product.id, available: false },
+            maxQuantity: 0,
+            product: { id: product.id, available: false, maxQuantity: 0 },
             quantity: 3,
             total: 0,
             unitPrice: 0,
-            variant: { name: 'Large', available: false },
+            variant: { name: 'Large', available: false, maxQuantity: 0 },
           },
         ],
         subtotal: 0,

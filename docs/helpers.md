@@ -33,9 +33,9 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 | `clearCart` | `(cartId: Id, owner?: CartOwner, { fullDocument }?)` | The cart, with no lines | `Cart not found` |
 | `deleteExpiredCarts` | `({ now?: Date, req? })` | `{ deleted: number }`. The same function as the exported `deleteExpiredCarts(payload, options?)`, bound to this `payload` | An error listing the carts that could not be deleted |
 
-`variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use.
+`variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use. `item` is a line of a cart document or a line of the `CartView` described below, so `cart.items.find((line) => isSameCartLine(line, productId, 'Large'))` works on what the helpers return. `variant` is always the variant's name.
 
-`addToCart` does not check stock. That happens when the order is created. The `availability` of each line in the returned cart tells you beforehand.
+`addToCart` does not check stock. That happens when the order is created. The `availability` of each line in the returned cart tells you beforehand, and its `maxQuantity` tells how many can be ordered.
 
 "The cart" in the table is a `CartView`, described next, or the cart document when the last argument is `{ fullDocument: true }`.
 
@@ -60,6 +60,7 @@ interface CartViewLine {
   unitPrice: number // one unit at the current price, the variant's own price included
   total: number // unitPrice × quantity, rounded with roundMoney
   availability: 'available' | 'insufficient_stock' | 'out_of_stock' | 'unavailable'
+  maxQuantity?: number // the highest quantity this line can be ordered in now, at most maxQuantityCap
 }
 
 interface CartViewProduct {
@@ -70,12 +71,14 @@ interface CartViewProduct {
   image?: OrderLineImage // the product's first picture, absent when it has none
   categories?: Id[] // ids, for validateCoupon's categoryIds
   available: boolean // for sale and, bought without a variant, not sold out
+  maxQuantity?: number // what an empty cart could order of the product without a variant
 }
 
 interface CartViewVariant {
   name: string
   price?: number // one unit in this variant: its own price, or the product's
   available: boolean // the product is for sale, has this variant, and the variant is not sold out
+  maxQuantity?: number // what an empty cart could order of this variant
 }
 ```
 
@@ -90,14 +93,37 @@ interface CartViewVariant {
 
 Stock is read when the result is built and is not reserved, so a line that is `available` can still be rejected when the order is created.
 
-An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, available: false }` and the variant `{ name, available: false }`: a visitor can no longer read that product, so the cart does not show its title or price either. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, available: false, maxQuantity: 0 }` and the variant `{ name, available: false, maxQuantity: 0 }`: a visitor can no longer read that product, so the cart does not show its title or price either. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+
+#### How many can be ordered
+
+`maxQuantity` is the number for the upper limit of a quantity selector and for a message such as "Only 3 left". The plugin option `maxQuantityCap` (default `10`) is the highest value it takes.
+
+| The line | `maxQuantity` |
+| --- | --- |
+| Draws from a stock number (see [Stock](https://github.com/xtr-dev/payload-ecommerce#stock)) | That stock, less the quantities of the other lines of this cart that draw from the same number, and at most the cap |
+| Draws from no stock number | The cap |
+| Is `out_of_stock` or `unavailable`, or the other lines take all there is | `0` |
+
+- The line's own quantity is not subtracted, so the number stays the same while the customer changes that line. A line with `quantity` 4 and `maxQuantity` 3 is `insufficient_stock`.
+- A line without a variant and a line in a variant that has no stock number of its own both draw from the product's `inventory.quantity`. With 5 in stock, 2 in the first line and 1 in the second, the first reports 4 and the second 3. A variant with its own number shares it with no other line.
+- Lines that are `unavailable` take nothing from the others. They have to be removed before the cart can be ordered.
+- Setting a line to its `maxQuantity`, with the other lines as they are, gives a cart whose order is not refused for stock. One unit more is refused. Stock is not reserved, so this holds until another order takes the units.
+- A `maxQuantity` equal to the cap says that at least that many can be ordered, not that the cap is all there is: with 25 in stock, a line for 25 is accepted. `availability` is what tells whether the line's own quantity can be ordered.
+- It is a quantity the shop sells in: a whole number, or with `allowFractionalQuantities` a number with at most six decimals. A stock that is not such a quantity is rounded down.
+- `product.maxQuantity` and `variant.maxQuantity` are the same number without the rest of the cart: what an empty cart could order of the product without a variant, and of the line's variant.
+
+A product with more stock than the cap and a product whose stock is not tracked report the same number, so the cart tells a customer the stock only when it is below the cap. Like `availability`, `maxQuantity` answers a question about the quantities in the customer's own cart, so a customer who fills a cart to find the point where a line turns `insufficient_stock` can still work out a higher stock. Neither field is meant to keep a stock number secret from someone who tries.
+
+With `maxQuantityCap: false` the cart has no `maxQuantity` on its lines, products or variants.
 
 `subtotal` is priced from the products when the result is built. The `subtotal` field of the cart document is the one computed at the cart's last save, which differs when a price changed since.
 
 The result is built by copying these fields by name. The following are never in it:
 
 - the cart's `sessionId`, `user`, `expiresAt` and `checkoutClaimedAt`. The session id is the only key to a guest cart and belongs in an `httpOnly` cookie, and the caller already knows whose cart it asked for
-- stock numbers, `sku`, `barcode`, `compareAtPrice`, `description`, `status`, the product's other variants and its other pictures
+- stock numbers, except that a `maxQuantity` below the plugin's `maxQuantityCap` is the stock left for that line
+- `sku`, `barcode`, `compareAtPrice`, `description`, `status`, the product's other variants and its other pictures
 - any field you added to the carts or products collection with a collection extender. To show one, read it yourself, or use `fullDocument`
 
 `{ fullDocument: true }` as the last argument returns the cart document instead, as the Local API returns it at its default depth: with `sessionId`, the whole `user` document and whole product documents.
@@ -175,6 +201,7 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 Every order these helpers return is an `OrderResult`, which is safe to send to the order's customer:
 
 - `user` and `coupon` are ids, never documents.
+- `couponCode` is the code of the order's coupon, to show on an order page without reading the coupons collection, which customers cannot read. It is the code the coupon has now. It is absent when the order has no coupon or the coupon was deleted. Nothing else of the coupon is returned. If your orders collection has a `couponCode` field of its own, the value stored there is returned.
 - Each line's `product` is `{ id, title, slug, sku, images }` (`OrderLineProduct`). Each image is `{ id, url, thumbnailURL, filename, mimeType, width, height, alt, sizes }` (`OrderLineImage`), without the fields that are empty. A product that no longer exists has only its `id`. The product's price, variants, stock and other fields are left out; the price that counts is the line's own `price`.
 - Every other field of the order is returned as stored. That includes `accessToken` unless the helpers were created with `overrideAccess: false`.
 - The products are read with full access, also for helpers that act as a user, so a customer's old order still shows the title of a product that is archived by now.
@@ -318,6 +345,8 @@ To find a product by slug, use `payload.find({ collection: 'products', where: { 
 
 The inventory helpers are for stock movements that are not orders. Orders move stock themselves.
 
+`getProduct` and `getProducts` return product documents, with `inventory` and the variants' numbers in them, so they have no `maxQuantity`. Pick what you send to a browser, for example `Math.min(10, product.inventory.quantity)` for a product that has `inventory.trackQuantity`.
+
 ## Typed results
 
 With [generated types](https://payloadcms.com/docs/typescript/generating-types) and the default collection slugs, the helpers return your generated document types:
@@ -339,7 +368,7 @@ const ecommerce = getEcommerce<{ carts: ShopCart; orders: ShopOrder }>(payload)
 
 Do the same when your config has an unrelated collection with one of those four slugs. Without generated types, and for a renamed collection without a type argument, documents are untyped (`JsonObject & TypeWithID`).
 
-The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams`, `GetOrderByTokenParams`, `CartOwner`, `OrderResult`, `OrderLineProduct` and `OrderLineImage` are exported too, as are the default results of the cart and coupon helpers (`CartView`, `CartViewLine`, `CartViewProduct`, `CartViewVariant`, `CartLineAvailability`, `CouponPreview`, `AcceptedCouponPreview`, `RefusedCouponPreview`, `CouponType`) and the option types `FullDocumentOptions` and `CustomerSafeOptions`.
+The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams`, `GetOrderByTokenParams`, `CartOwner`, `StoredCartLine`, `CartViewLineIdentity` (the two line shapes `isSameCartLine` takes), `OrderResult`, `OrderLineProduct` and `OrderLineImage` are exported too, as are the default results of the cart and coupon helpers (`CartView`, `CartViewLine`, `CartViewProduct`, `CartViewVariant`, `CartLineAvailability`, `CouponPreview`, `AcceptedCouponPreview`, `RefusedCouponPreview`, `CouponType`) and the option types `FullDocumentOptions` and `CustomerSafeOptions`.
 
 The return type of a cart helper and of `validateCoupon` follows the option: the document type with `{ fullDocument: true }`, the default result without it. The option has to be the literal `true` or `false` for that. A variable of type `boolean` does not compile, so branch on it and make two calls.
 
@@ -352,6 +381,7 @@ The return type of a cart helper and of `validateCoupon` follows the option: the
 | `toDocumentId(payload, collectionSlug, id)` | Converts an id to the type the collection stores, for your own Local API calls |
 | `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce#prices-tax-and-totals) |
 | `calculateOrderTotal(parts, roundMoney?)` | The function behind `orders.calculateTotal`. Without the second argument it only removes floating point noise |
+| `DEFAULT_MAX_QUANTITY_CAP` | `10`, the `maxQuantityCap` a shop has when it does not set the option |
 | `getRoundMoney(payload)`, `roundToTwoDecimals` | The configured rounding function, and the default |
 | `deleteExpiredCarts(payload, options?)`, `isCartExpired(cart)`, `CART_LIFETIME_DAYS` | See [Cart expiry and cleanup](#cart-expiry-and-cleanup) |
 | `getOrderRejection(error)`, `OrderRejectedError` | See [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md) |
