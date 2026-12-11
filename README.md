@@ -7,7 +7,7 @@
   <a href="https://www.npmjs.com/package/@xtr-dev/payload-ecommerce"><img src="https://img.shields.io/npm/v/@xtr-dev/payload-ecommerce" alt="npm version"></a>
   <a href="https://github.com/xtr-dev/payload-ecommerce/actions/workflows/ci.yml"><img src="https://github.com/xtr-dev/payload-ecommerce/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://payloadcms.com"><img src="https://img.shields.io/npm/dependency-version/@xtr-dev/payload-ecommerce/peer/payload" alt="Supported Payload versions"></a>
-  <a href="https://github.com/xtr-dev/payload-ecommerce#demo-contributing-and-license"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-ecommerce" alt="License"></a>
+  <a href="https://github.com/xtr-dev/payload-ecommerce/blob/main/LICENSE"><img src="https://img.shields.io/npm/l/@xtr-dev/payload-ecommerce" alt="License"></a>
   <a href="https://xtr-dev.github.io/payload-plugins/ecommerce/"><img src="https://img.shields.io/badge/docs-xtr--dev.github.io-informational" alt="Documentation"></a>
 </p>
 
