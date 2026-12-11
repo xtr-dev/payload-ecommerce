@@ -6,6 +6,9 @@ import type {
   CouponRefusalReason,
   DocumentId,
   EcommerceHelpers,
+  OrderLineImage,
+  OrderLineProduct,
+  OrderResult,
 } from '@xtr-dev/payload-ecommerce'
 import type { PaginatedDocs, Payload } from 'payload'
 
@@ -25,10 +28,10 @@ expectTrue<Equal<Result<typeof ecommerce.cart.addToCart>, Cart>>()
 expectTrue<Equal<Result<typeof ecommerce.cart.updateCartItem>, Cart>>()
 expectTrue<Equal<Result<typeof ecommerce.cart.removeFromCart>, Cart>>()
 expectTrue<Equal<Result<typeof ecommerce.cart.clearCart>, Cart>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.createOrderFromCart>, Order>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.updateOrderStatus>, Order>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.getOrder>, Order>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.getUserOrders>, PaginatedDocs<Order>>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.createOrderFromCart>, OrderResult<Order>>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.updateOrderStatus>, OrderResult<Order>>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.getOrder>, OrderResult<Order>>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.getUserOrders>, PaginatedDocs<OrderResult<Order>>>>()
 expectTrue<Equal<Result<typeof ecommerce.products.getProduct>, Product>>()
 expectTrue<Equal<Result<typeof ecommerce.products.getProducts>, PaginatedDocs<Product>>>()
 expectTrue<Equal<Result<typeof ecommerce.products.reduceInventory>, Product>>()
@@ -39,7 +42,7 @@ expectTrue<Equal<Result<typeof ecommerce.coupons.decrementCouponUsage>, Coupon>>
 // The lookups that can find nothing say so.
 expectTrue<Equal<Result<typeof ecommerce.cart.getCart>, Cart | null>>()
 expectTrue<Equal<Result<typeof ecommerce.coupons.findCouponByCode>, Coupon | null>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.getOrderByToken>, null | Order>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.getOrderByToken>, null | OrderResult<Order>>>()
 
 // The exported helper type and the deprecated alias carry the same types.
 expectTrue<Equal<typeof ecommerce, EcommerceHelpers>>()
@@ -70,8 +73,31 @@ interface ExtendedOrder extends Order {
   giftMessage: string
 }
 const extended = getEcommerce<{ orders: ExtendedOrder }>(payload)
-expectTrue<Equal<Result<typeof extended.orders.getOrder>, ExtendedOrder>>()
+expectTrue<Equal<Result<typeof extended.orders.getOrder>, OrderResult<ExtendedOrder>>>()
 expectTrue<Equal<Result<typeof extended.cart.getCart>, Cart | null>>()
+
+// An order from the helpers never holds the user, coupon or product documents: the
+// relationships are ids, and a line's product is the short form for an order page.
+export const orderResult = async (): Promise<void> => {
+  const order = await ecommerce.orders.getOrder(1)
+
+  expectTrue<Equal<typeof order.user, null | number | undefined>>()
+  expectTrue<Equal<typeof order.coupon, null | number | undefined>>()
+  expectTrue<Equal<(typeof order.items)[number]['product'], OrderLineProduct<number>>>()
+  expectTrue<Equal<(typeof order.items)[number]['product']['images'], OrderLineImage[] | undefined>>()
+  // The order's own fields and the rest of a line keep their generated types.
+  expectTrue<Equal<typeof order.total, number>>()
+  expectTrue<Equal<typeof order.status, Order['status']>>()
+  expectTrue<Equal<typeof order.shippingAddress, Order['shippingAddress']>>()
+  expectTrue<Equal<(typeof order.items)[number]['variant'], null | string | undefined>>()
+  expectTrue<Equal<typeof extendedOrder.giftMessage, string>>()
+
+  // @ts-expect-error -- the product's stock is not part of an order result.
+  void order.items[0].product.inventory
+  // @ts-expect-error -- the user is an id, not a document with an email.
+  void order.user?.email
+}
+declare const extendedOrder: Result<typeof extended.orders.getOrder>
 
 export const orderRejection = (error: unknown): void => {
   const rejection = getOrderRejection(error)

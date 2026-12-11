@@ -2923,7 +2923,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
         const byId = await orders.getOrderByToken({ orderId: guestOrder.id, token })
         expect(byId?.id).toBe(guestOrder.id)
-        // Relationships are populated, as getOrder does.
+        // Each line carries the product's title for the order page.
         expect(byId?.items[0].product.title).toBe(activeProduct.title)
 
         // The id as it arrives from a URL.
@@ -3053,6 +3053,330 @@ describe('Ecommerce Plugin integration tests', () => {
 
         const bobsCart = await payload.findByID({ id: bobCart.id, collection: 'carts' })
         expect(bobsCart.items).toHaveLength(1)
+      })
+    })
+
+    // Storefronts send what the order helpers return to the customer's browser, so the
+    // result holds the order's own fields, the ids of its user and coupon, and of each
+    // line's product only what an order page shows.
+    describe('order results hold customer-facing fields only', () => {
+      let dana: any
+      let stocked: any
+      let hidden: any
+      let limited: any
+      let picture: any
+      let placed: any
+
+      /** Everything that must not reach a customer, as it would appear in the JSON. */
+      const expectNothingInternal = (result: unknown) => {
+        const json = JSON.stringify(result)
+        for (const secret of [
+          dana.email,
+          '"sessions"',
+          '"role"',
+          '"usageLimit"',
+          '"usageCount"',
+          '"customerLimit"',
+          '"appliesToProducts"',
+          'Internal note about this coupon',
+          hidden.title,
+          '"inventory"',
+          '"trackQuantity"',
+          '"lowStockThreshold"',
+          '"variants"',
+          '"barcode"',
+          '"compareAtPrice"',
+          '"filesize"',
+        ]) {
+          expect(json).not.toContain(secret)
+        }
+      }
+
+      const expectCustomerFacing = (order: any) => {
+        // Ids, in the id type of the database, never documents.
+        expect(order.user).toBe(dana.id)
+        expect(order.coupon).toBe(limited.id)
+
+        expect(order.items).toHaveLength(1)
+        const [line] = order.items
+        expect(line).toMatchObject({ price: 30, quantity: 2, total: 60, variant: 'Large' })
+        expect(line.product).toEqual({
+          id: stocked.id,
+          images: [
+            {
+              id: picture.id,
+              filename: picture.filename,
+              height: picture.height,
+              mimeType: 'image/jpeg',
+              url: picture.url,
+              width: picture.width,
+              ...(picture.thumbnailURL ? { thumbnailURL: picture.thumbnailURL } : {}),
+            },
+          ],
+          sku: 'RESULT-SKU',
+          slug: stocked.slug,
+          title: stocked.title,
+        })
+        // The order's own fields are all still there.
+        expect(order).toMatchObject({
+          discount: 6,
+          orderNumber: placed.orderNumber,
+          shippingAddress: { city: 'Amsterdam' },
+          status: 'pending',
+          subtotal: 60,
+        })
+        expectNothingInternal(order)
+      }
+
+      beforeAll(async () => {
+        dana = await payload.create({
+          collection: 'users',
+          data: { email: `dana-${run}@example.com`, password, role: 'customer' },
+        })
+        // Signing in puts a session on the user document, which the old result carried.
+        await payload.login({ collection: 'users', data: { email: dana.email, password } })
+
+        const image = await createPlaceholderImage('Order Result Picture')
+        picture = await payload.create({
+          collection: 'media',
+          data: {},
+          file: {
+            name: `order-result-${run}.jpg`,
+            data: image,
+            mimetype: 'image/jpeg',
+            size: image.length,
+          },
+        })
+        stocked = await payload.create({
+          collection: 'products',
+          data: {
+            barcode: '8710000000000',
+            compareAtPrice: 45,
+            images: [picture.id],
+            inventory: { lowStockThreshold: 2, quantity: 40, trackQuantity: true },
+            price: 25,
+            sku: 'RESULT-SKU',
+            status: 'active',
+            title: `Result Stocked ${run}`,
+            variants: [{ name: 'Large', inventory: 7, price: 30, sku: 'RESULT-SKU-L' }],
+          },
+        })
+        hidden = await payload.create({
+          collection: 'products',
+          data: { price: 99, status: 'draft', title: `Result Unreleased ${run}` },
+        })
+        limited = await payload.create({
+          collection: 'coupons',
+          data: {
+            appliesToProducts: [stocked.id, hidden.id],
+            code: `RESULT${run.replace(/\D/g, '')}`,
+            customerLimit: 3,
+            description: 'Internal note about this coupon',
+            status: 'active',
+            type: 'percentage',
+            usageLimit: 50,
+            value: 10,
+          },
+        })
+
+        const ecommerce = getEcommerce(payload)
+        const cart = await ecommerce.cart.addToCart({
+          productId: stocked.id,
+          quantity: 2,
+          userId: dana.id,
+          variant: 'Large',
+        })
+        placed = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { couponCode: limited.code, shippingAddress: address },
+        })
+      })
+
+      afterAll(async () => {
+        // Deleting the document also removes the file from dev/media.
+        await payload.delete({ id: picture.id, collection: 'media' })
+      })
+
+      test('createOrderFromCart returns ids for user and coupon and a short product per line', () => {
+        expectCustomerFacing(placed)
+        // The caller placed the order and needs the token for the customer's link.
+        expect(placed.accessToken).toMatch(/^[\w-]{43}$/)
+      })
+
+      test('getOrderByToken returns the same shape, by id and by order number', async () => {
+        const { orders } = getEcommerce(payload)
+
+        expectCustomerFacing(await orders.getOrderByToken({ orderId: placed.id, token: placed.accessToken }))
+        expectCustomerFacing(
+          await orders.getOrderByToken({ orderNumber: placed.orderNumber, token: placed.accessToken }),
+        )
+      })
+
+      test('getOrder, getUserOrders and updateOrderStatus return the same shape', async () => {
+        const { orders } = getEcommerce(payload)
+
+        expectCustomerFacing(await orders.getOrder(placed.id))
+
+        const page = await orders.getUserOrders(dana.id)
+        expect(page.totalDocs).toBe(1)
+        expectCustomerFacing(page.docs[0])
+
+        const noted = await orders.updateOrderStatus({ orderId: placed.id, status: 'pending', trackingNumber: 'T-1' })
+        expect(noted.trackingNumber).toBe('T-1')
+        expectCustomerFacing(noted)
+      })
+
+      test('a customer reading their own order gets the same lines, without the token', async () => {
+        const asDana = getEcommerce(payload, { overrideAccess: false, user: { ...dana, collection: 'users' } })
+
+        const order = await asDana.orders.getOrder(placed.id)
+        expectCustomerFacing(order)
+        expect(order).not.toHaveProperty('accessToken')
+      })
+
+      test('a line keeps its title when the product was archived, and only its id when it was deleted', async () => {
+        const { orders } = getEcommerce(payload)
+        const gone = await payload.create({
+          collection: 'products',
+          data: { price: 5, status: 'active', title: `Result Gone ${run}` },
+        })
+        const retired = await payload.create({
+          collection: 'products',
+          data: { price: 5, status: 'active', title: `Result Retired ${run}` },
+        })
+        const order = await payload.create({
+          collection: 'orders',
+          data: {
+            items: [
+              { price: 5, product: gone.id, quantity: 1, total: 5 },
+              { price: 5, product: retired.id, quantity: 1, total: 5 },
+            ],
+            shippingAddress: address,
+            subtotal: 10,
+            user: dana.id,
+          },
+        })
+        await payload.update({ id: retired.id, collection: 'products', data: { status: 'archived' } })
+        // Only MongoDB lets a product go while an order line still points to it; the SQL
+        // databases refuse the delete, because the line's product is a required reference.
+        if (usesMongoDB) {
+          await payload.delete({ id: gone.id, collection: 'products' })
+        }
+
+        // Also for the customer, who can no longer read an archived product through the API.
+        const asDana = getEcommerce(payload, { overrideAccess: false, user: { ...dana, collection: 'users' } })
+        for (const result of [await orders.getOrder(order.id), await asDana.orders.getOrder(order.id)]) {
+          expect(result.items[0].product).toEqual(
+            usesMongoDB ? { id: gone.id } : { id: gone.id, images: [], slug: gone.slug, title: gone.title },
+          )
+          expect(result.items[1].product).toEqual({
+            id: retired.id,
+            images: [],
+            slug: retired.slug,
+            title: retired.title,
+          })
+        }
+      })
+
+      test('the full documents are one Local API read away for server code that needs them', async () => {
+        const full = await payload.findByID({ id: placed.id, collection: 'orders', depth: 2 })
+
+        expect(full.user.email).toBe(dana.email)
+        expect(full.coupon.usageLimit).toBe(50)
+        expect(full.items[0].product.variants[0].inventory).toBe(5)
+      })
+    })
+
+    // The cart helpers that take a cart id act on whatever id they are given. Passing the
+    // visitor's own user or session id as `owner` makes them refuse a cart of someone else.
+    describe('cart helpers check the owner when one is given', () => {
+      const sessionId = `owner-check-${run}`
+      let guestOwned: any
+      let erin: any
+      let erinCart: any
+
+      beforeAll(async () => {
+        const { cart } = getEcommerce(payload)
+        erin = await payload.create({
+          collection: 'users',
+          data: { email: `erin-${run}@example.com`, password, role: 'customer' },
+        })
+        guestOwned = await cart.addToCart({ productId: activeProduct.id, quantity: 3, sessionId })
+        erinCart = await cart.addToCart({ productId: activeProduct.id, quantity: 3, userId: erin.id })
+      })
+
+      test('a cart of another session or user is refused as if it did not exist', async () => {
+        const { cart, orders } = getEcommerce(payload)
+        const strangers = [
+          { sessionId: `${sessionId}-other` },
+          { userId: bob.id },
+          // An owner that names nobody, as when the visitor has no session cookie.
+          {},
+          { sessionId: undefined, userId: undefined },
+          { sessionId: '' },
+        ]
+
+        for (const target of [guestOwned, erinCart]) {
+          for (const owner of strangers) {
+            await expect(
+              cart.updateCartItem({ cartId: target.id, owner, productId: activeProduct.id, quantity: 1 }),
+            ).rejects.toThrow('Cart not found')
+            await expect(
+              cart.removeFromCart({ cartId: target.id, owner, productId: activeProduct.id }),
+            ).rejects.toThrow('Cart not found')
+            await expect(cart.clearCart(target.id, owner)).rejects.toThrow('Cart not found')
+            await expect(
+              orders.createOrderFromCart({ cartId: target.id, orderData: { shippingAddress: address }, owner }),
+            ).rejects.toThrow('Cart is empty or not found')
+          }
+
+          const kept = await payload.findByID({ id: target.id, collection: 'carts', depth: 0 })
+          expect(kept.items).toEqual([expect.objectContaining({ quantity: 3 })])
+        }
+
+        // A user's cart is not reached with a session id, nor a guest cart with a user id.
+        await expect(cart.clearCart(erinCart.id, { sessionId })).rejects.toThrow('Cart not found')
+        await expect(cart.clearCart(guestOwned.id, { userId: erin.id })).rejects.toThrow('Cart not found')
+      })
+
+      test('the owner reaches their cart, with the id as text too', async () => {
+        const { cart, orders } = getEcommerce(payload)
+
+        const guestUpdated = await cart.updateCartItem({
+          cartId: guestOwned.id,
+          owner: { sessionId },
+          productId: activeProduct.id,
+          quantity: 2,
+        })
+        expect(guestUpdated.items[0].quantity).toBe(2)
+
+        const erinUpdated = await cart.updateCartItem({
+          cartId: erinCart.id,
+          owner: { userId: String(erin.id) },
+          productId: activeProduct.id,
+          quantity: 2,
+        })
+        expect(erinUpdated.items[0].quantity).toBe(2)
+
+        const order = await orders.createOrderFromCart({
+          cartId: erinCart.id,
+          orderData: { shippingAddress: address },
+          owner: { userId: erin.id },
+        })
+        expect(order.user).toBe(erin.id)
+
+        expect(
+          (await cart.removeFromCart({ cartId: guestOwned.id, owner: { sessionId }, productId: activeProduct.id }))
+            .items,
+        ).toEqual([])
+        expect((await cart.clearCart(guestOwned.id, { sessionId })).items).toEqual([])
+      })
+
+      test('without an owner the helpers act on the cart id as before', async () => {
+        const { cart } = getEcommerce(payload)
+        const other = await cart.addToCart({ productId: activeProduct.id, quantity: 1, sessionId: `${sessionId}-free` })
+
+        expect((await cart.clearCart(other.id)).items).toEqual([])
       })
     })
 

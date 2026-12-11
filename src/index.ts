@@ -52,8 +52,9 @@ export type {
   StockOrderRejection,
 } from './lib/orderRejection.js'
 export type { EcommerceDocument, EcommerceDocumentTypes, UntypedDocument } from './lib/documents.js'
-export type { CartHelpers } from './lib/cart.js'
+export type { CartHelpers, CartOwner } from './lib/cart.js'
 export type { GetOrderByTokenParams, OrderHelpers } from './lib/orders.js'
+export type { OrderLineImage, OrderLineProduct, OrderResult } from './lib/orderResult.js'
 export { matchesOrderAccessToken } from './lib/orderAccessToken.js'
 export type { ProductHelpers } from './lib/products.js'
 export { isSameCartLine } from './lib/cart.js'

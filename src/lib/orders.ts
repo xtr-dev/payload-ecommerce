@@ -2,18 +2,22 @@ import type { PaginatedDocs, Payload } from 'payload'
 
 import type { HelperAccessOptions } from './access.js'
 import type { UntypedDocument } from './documents.js'
+import type { CartOwner } from './cart.js'
+import type { OrderResult } from './orderResult.js'
 import type { DocumentId } from './relationships.js'
 import type { EcommerceSlugs } from './slugs.js'
 import type { PricedProduct } from './pricing.js'
 import type { OrderTotalParts } from './totals.js'
 
 import { resolveLocalApiAccess } from './access.js'
+import { isCartOwnedBy } from './cart.js'
 import { isCartExpired } from './cartExpiry.js'
 import { createCouponHelpers } from './coupons.js'
 import { toDocumentId } from './ids.js'
 import { getRoundMoney } from './money.js'
 import { matchesOrderAccessToken } from './orderAccessToken.js'
 import { OrderRejectedError } from './orderRejection.js'
+import { toOrderResults } from './orderResult.js'
 import { resolveUnitPrice } from './pricing.js'
 import { findLineProblem } from './products.js'
 import { getRelationshipId } from './relationships.js'
@@ -36,6 +40,12 @@ export interface OrderAddress {
 
 export interface CreateOrderFromCartParams {
   cartId: DocumentId
+  /**
+   * Whose cart this must be. When given, a cart that belongs to another user or guest
+   * session is refused like a cart that does not exist (`Cart is empty or not found`).
+   * Pass it whenever `cartId` comes from a request. Without it the cart is not checked.
+   */
+  owner?: CartOwner
   /**
    * The order's address, amounts and statuses. Build it in server code. Only the lines
    * are protected against a wrong value: they are priced from the products, and a
@@ -110,7 +120,16 @@ export interface GetOrderByTokenParams {
   token: unknown
 }
 
-/** The helpers of `getEcommerce(payload).orders`. `TOrder` is the type of an order document. */
+/**
+ * The helpers of `getEcommerce(payload).orders`. `TOrder` is the type of an order document.
+ *
+ * Every helper that returns an order returns an `OrderResult`: the order's own fields,
+ * `user` and `coupon` as ids, and per line a short product (id, title, slug, SKU and
+ * pictures). The user document, the coupon document and the products' prices, variants
+ * and stock are never part of it, so the result can be sent to the order's customer. To
+ * get the full documents, read the order yourself:
+ * `payload.findByID({ collection: 'orders', id, depth: 2 })`.
+ */
 export interface OrderHelpers<TOrder = UntypedDocument> {
   /**
    * The total an order with these amounts will get: subtotal − discount + tax + shipping,
@@ -134,26 +153,27 @@ export interface OrderHelpers<TOrder = UntypedDocument> {
    * The returned order includes its `accessToken`, also when the helpers were created
    * with `overrideAccess: false`: the caller is the server code that just placed the
    * order, and needs the token to build the customer's link to it (see `getOrderByToken`).
+   * Leave the token out of anything you send to a browser other than that link.
    */
-  createOrderFromCart: (params: CreateOrderFromCartParams) => Promise<TOrder>
+  createOrderFromCart: (params: CreateOrderFromCartParams) => Promise<OrderResult<TOrder>>
   /**
-   * Returns the order with this id or order number when `token` is its `accessToken`, with
-   * relationships populated (depth 2), and `null` otherwise. A wrong token, an order that
-   * does not exist and an order without a token all give `null`, so ids and order numbers
-   * cannot be probed. The token is compared in constant time.
+   * Returns the order with this id or order number when `token` is its `accessToken`, and
+   * `null` otherwise. A wrong token, an order that does not exist and an order without a
+   * token all give `null`, so ids and order numbers cannot be probed. The token is
+   * compared in constant time.
    *
    * This is how a guest reaches their order: the token is on the order
    * `createOrderFromCart` returns, and goes into the link you give the customer. It always
    * reads with full access, also for helpers created with `overrideAccess: false`,
    * because presenting the token is the permission.
    */
-  getOrderByToken: (params: GetOrderByTokenParams) => Promise<null | TOrder>
-  /** Returns the order with its relationships populated (depth 2). Throws when it does not exist. */
-  getOrder: (orderId: DocumentId) => Promise<TOrder>
-  /** Returns a page of the customer's orders, newest first, with relationships populated (depth 2). */
-  getUserOrders: (userId: DocumentId) => Promise<PaginatedDocs<TOrder>>
+  getOrderByToken: (params: GetOrderByTokenParams) => Promise<null | OrderResult<TOrder>>
+  /** Returns the order. Throws when it does not exist. */
+  getOrder: (orderId: DocumentId) => Promise<OrderResult<TOrder>>
+  /** Returns a page of the customer's orders, newest first. */
+  getUserOrders: (userId: DocumentId) => Promise<PaginatedDocs<OrderResult<TOrder>>>
   /** Sets the order's status and, when given, its tracking number and URL. */
-  updateOrderStatus: (params: UpdateOrderStatusParams) => Promise<TOrder>
+  updateOrderStatus: (params: UpdateOrderStatusParams) => Promise<OrderResult<TOrder>>
 }
 
 export const createOrderHelpers = <TOrder = UntypedDocument>(
@@ -163,6 +183,12 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
 ): OrderHelpers<TOrder> => {
   const { carts: cartsSlug, orders: ordersSlug, products: productsSlug } = slugs
   const { caller, trusted } = resolveLocalApiAccess(accessOptions)
+
+  // Orders are read and written at depth 0 below and shaped here, so no helper returns a
+  // populated user, coupon or product (see toOrderResults).
+  const toResults = async (orders: UntypedDocument[]) =>
+    await toOrderResults(payload, productsSlug, trusted, orders)
+  const toResult = async (order: UntypedDocument) => (await toResults([order]))[0]
 
   /**
    * Creates an order from a cart and empties the cart.
@@ -203,7 +229,14 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       throw new Error('Cart has expired')
     }
 
-    if (!cart || !cart.items || cart.items.length === 0) {
+    // A cart of someone else is answered like a missing one, so a cart id cannot be
+    // probed for whether it exists.
+    if (
+      !cart ||
+      !cart.items ||
+      cart.items.length === 0 ||
+      (params.owner !== undefined && !isCartOwnedBy(payload, slugs, cart, params.owner))
+    ) {
       throw new Error('Cart is empty or not found')
     }
 
@@ -326,6 +359,7 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
     const order = await payload.create({
       ...trusted,
       collection: ordersSlug,
+      depth: 0,
       data: {
         user: getRelationshipId(cart.user),
         customerEmail: orderData.customerEmail,
@@ -351,7 +385,7 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       data: { items: [] },
     })
 
-    return order
+    return await toResult(order)
   }
 
   const updateOrderStatus = async ({
@@ -370,21 +404,26 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       updateData.trackingUrl = trackingUrl
     }
 
-    return await payload.update({
-      ...caller,
-      collection: ordersSlug,
-      id: toDocumentId(payload, ordersSlug, orderId),
-      data: updateData,
-    })
+    return await toResult(
+      await payload.update({
+        ...caller,
+        collection: ordersSlug,
+        id: toDocumentId(payload, ordersSlug, orderId),
+        data: updateData,
+        depth: 0,
+      }),
+    )
   }
 
   const getOrder = async (orderId: DocumentId) => {
-    return await payload.findByID({
-      ...caller,
-      collection: ordersSlug,
-      id: toDocumentId(payload, ordersSlug, orderId),
-      depth: 2,
-    })
+    return await toResult(
+      await payload.findByID({
+        ...caller,
+        collection: ordersSlug,
+        id: toDocumentId(payload, ordersSlug, orderId),
+        depth: 0,
+      }),
+    )
   }
 
   const getOrderByToken = async ({ orderId, orderNumber, token }: GetOrderByTokenParams) => {
@@ -401,7 +440,7 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       const { docs } = await payload.find({
         ...trusted,
         collection: ordersSlug,
-        depth: 2,
+        depth: 0,
         limit: 1,
         pagination: false,
         where: isKey(orderId)
@@ -416,11 +455,11 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       return null
     }
 
-    return matchesOrderAccessToken(order, token) ? order : null
+    return order && matchesOrderAccessToken(order, token) ? await toResult(order) : null
   }
 
   const getUserOrders = async (userId: DocumentId) => {
-    return await payload.find({
+    const page = await payload.find({
       ...caller,
       collection: ordersSlug,
       where: {
@@ -429,8 +468,10 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
         },
       },
       sort: '-createdAt',
-      depth: 2,
+      depth: 0,
     })
+
+    return { ...page, docs: await toResults(page.docs) }
   }
 
   /**

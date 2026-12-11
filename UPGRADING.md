@@ -13,6 +13,18 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 - **`createOrderFromCart` rejects an `orderData.subtotal` that is not the subtotal of the cart's lines.** Until 0.3.2 the value replaced the computed subtotal and was charged. Now the lines are priced from the products, both amounts are rounded with `roundMoney`, and a difference throws an `OrderRejectedError` with `{ type: 'amount', reason: 'subtotal_mismatch', expected, received }`, reported on `subtotal`. The usual cause is passing `cart.subtotal`, which is out of date when a price changed after the cart was last saved. Remove `subtotal` from `orderData`; the stored subtotal is always the computed one. `OrderRejection` has this fourth kind, so TypeScript code that treats every rejection that is not `stock` or `line` as a coupon rejection has to handle `amount`.
 - **A `discount` larger than the subtotal is lowered to the subtotal**, on orders made with `createOrderFromCart` and on orders created or updated through the Local API, REST or the admin panel. Until 0.3.2 it was stored as given and took the order's tax and shipping off the total as well. A coupon's discount was already bounded this way. A negative discount is refused as before.
 - `orderData.tax`, `shipping`, `status` and `paymentStatus` are still stored as your server code passes them. They must never be copied from a request. See [Security](README.md#security).
+- **The order helpers return customer-facing fields only.** `createOrderFromCart`, `getOrder`, `getOrderByToken`, `getUserOrders` and `updateOrderStatus` returned the order with its relationships populated two levels deep: the whole user document, the whole coupon document and whole products with their stock. They now return an `OrderResult`:
+  - `order.user` and `order.coupon` are ids. Code that read `order.user.email` or `order.coupon.code` has to load that document, or use `order.customerEmail`.
+  - `order.items[].product` is `{ id, title, slug, sku, images }`, and each image is `{ id, url, thumbnailURL, filename, mimeType, width, height, alt, sizes }`. Code that read `product.price`, `product.variants` or `product.inventory` from an order has to load the product. The price the customer paid is `items[].price`.
+  - The TypeScript result type changed with it, from your `Order` type to `OrderResult<Order>`, so these reads fail to compile.
+
+  To get the documents as before, read the order yourself in server code and keep the result on the server:
+
+  ```typescript
+  const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 2 })
+  ```
+
+- `updateCartItem`, `removeFromCart`, `clearCart` and `createOrderFromCart` take an optional `owner` (`{ userId }` or `{ sessionId }`) and refuse a cart that belongs to someone else. Nothing changes when it is not passed.
 - **`addToCart` and other cart writes can throw `OrderRejectedError`**, and `OrderRejection` has a third kind, `{ type: 'line', reason: 'unknown_variant' | 'product_unavailable' }`. TypeScript code that treats every rejection that is not `stock` as a coupon rejection stops compiling until it handles `line`.
 
 ## 0.3.0
