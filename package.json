@@ -49,6 +49,9 @@
     "test:types": "pnpm build:types && tsc -p dev/type-tests/default-slugs && tsc -p dev/type-tests/renamed-slugs",
     "typecheck": "tsc --noEmit && pnpm test:types"
   },
+  "dependencies": {
+    "@xtr-dev/payload-tx": "^0.1.1"
+  },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
     "@payloadcms/db-mongodb": "3.94.2",

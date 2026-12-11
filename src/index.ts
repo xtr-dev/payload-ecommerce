@@ -1,5 +1,7 @@
 import type { CollectionConfig, Config } from 'payload'
 
+import { warnIfNoTransactions } from '@xtr-dev/payload-tx'
+
 import type { IsAdmin } from './lib/access.js'
 import type { CartCleanupSchedule } from './lib/cartExpiry.js'
 import type { RoundMoney } from './lib/money.js'
@@ -10,6 +12,9 @@ import { createEcommerceAccess, defaultIsAdmin } from './lib/access.js'
 import { createDeleteExpiredCartsTask, DELETE_EXPIRED_CARTS_TASK_SLUG } from './lib/cartExpiry.js'
 import { roundToTwoDecimals } from './lib/money.js'
 import { DEFAULT_ECOMMERCE_SLUGS, ECOMMERCE_CUSTOM_KEY } from './lib/slugs.js'
+
+/** The name the startup warning about a database without transactions shows for this plugin. */
+const PLUGIN_PACKAGE_NAME = '@xtr-dev/payload-ecommerce'
 
 /**
  * Receives one of the plugin's collections, with its default access rules, and returns the
@@ -244,6 +249,24 @@ export const payloadEcommerce =
 
     if (disabled) {
       return config
+    }
+
+    // An order takes stock, counts a coupon use and stores the order: several writes that
+    // only a database transaction makes all-or-nothing. Payload's adapters run without one
+    // silently (SQLite by default, MongoDB that is not a replica set), so the host is told
+    // once at startup. The host's own onInit runs first, as it would without the plugin.
+    const hostOnInit = config.onInit
+    config.onInit = async (payload) => {
+      await hostOnInit?.(payload)
+      try {
+        await warnIfNoTransactions(payload, { plugin: PLUGIN_PACKAGE_NAME })
+      } catch (error) {
+        // The check opens a transaction and can fail with the database. A warning that
+        // could not be worked out must not keep Payload from starting.
+        payload.logger.debug(
+          `[payload-ecommerce] Could not check whether the database has transactions: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
     }
 
     if (pluginOptions.cartCleanupTask) {

@@ -15,15 +15,17 @@ package_tarball="$(pnpm pack --pack-destination "$consumer_directory" | tail -n 
 cd "$consumer_directory"
 node --input-type=module --eval \
   "import { writeFileSync } from 'node:fs'; writeFileSync('package.json', JSON.stringify({ name: 'payload-ecommerce-esm-consumer', private: true, type: 'module' }))"
+# The install fetches the package's own dependencies from the registry, as a host's install
+# does, so a dependency that is missing from package.json or cannot be imported as
+# published fails here too.
 npm_config_cache="$consumer_directory/npm-cache" npm install \
-  --offline \
   --ignore-scripts \
   --legacy-peer-deps \
   "$package_tarball"
 
 # The main entry point imports Payload at runtime (for its error classes). The install
-# above is offline and skips peer dependencies, so the consumer borrows the repository's
-# own copy, the same way a host application would provide it.
+# above skips peer dependencies, so the consumer borrows the repository's own copy, the
+# same way a host application would provide it.
 ln -s "$repository_directory/node_modules/payload" node_modules/payload
 
 node --input-type=module --eval '

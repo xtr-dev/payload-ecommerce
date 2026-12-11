@@ -1,13 +1,11 @@
 import type { CollectionConfig, SanitizedConfig } from 'payload'
 
-import { mongooseAdapter } from '@payloadcms/db-mongodb'
-import { postgresAdapter } from '@payloadcms/db-postgres'
-import { sqliteAdapter } from '@payloadcms/db-sqlite'
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import path from 'path'
 import { buildConfig } from 'payload'
 import { payloadEcommerce } from 'payload-ecommerce'
 import { fileURLToPath } from 'url'
+import { testAdapterName, testDatabaseAdapter } from '@xtr-dev/payload-tx/testing'
 
 /**
  * A third Payload config, used only by dev/textIds.spec.ts: products, coupons and orders
@@ -20,15 +18,11 @@ import { fileURLToPath } from 'url'
  * ordinary string literal as an escape character. It was the default before Postgres 9.1
  * and a server, a role or a connection can still have it.
  *
- * It uses its own database next to the one of dev/payload.config.ts, derived from the same
- * DATABASE_URI, so the test files can run at the same time. Both Postgres variants use that
- * one database: Payload creates the tables of a schema once per process, so a second
- * database with the same schema would stay empty.
+ * It has an empty database of its own on the database DATABASE_ADAPTER selects, so the
+ * test files can run at the same time. Both Postgres variants are given the same name and
+ * therefore share that one database; the test file empties the collections between them.
  */
 const dirname = path.dirname(fileURLToPath(import.meta.url))
-
-/** A MongoDB or Postgres connection string for the same server with a suffix added to the database name (the path segment before the query string). */
-const withDatabaseSuffix = (uri: string, suffix: string): string => uri.replace(/\/([^/?]+)(\?|$)/, `/$1${suffix}$2`)
 
 /** Puts a required text field `id` in front of a collection's fields, which makes Payload use it as the document id. */
 const withTextId = (base: CollectionConfig): CollectionConfig => ({
@@ -39,25 +33,9 @@ const withTextId = (base: CollectionConfig): CollectionConfig => ({
 export const buildTextIdsConfig = ({
   nonStandardStrings = false,
 }: { nonStandardStrings?: boolean } = {}): Promise<SanitizedConfig> => {
-  const adapterName = process.env.DATABASE_ADAPTER || 'sqlite'
-  const baseUri = process.env.DATABASE_URI || `file:${path.resolve(dirname, 'payload.db')}`
-  if (nonStandardStrings && adapterName !== 'postgres') {
+  if (nonStandardStrings && testAdapterName() !== 'postgres') {
     throw new Error('nonStandardStrings is a Postgres setting')
   }
-
-  const databaseAdapter =
-    adapterName === 'mongodb'
-      ? mongooseAdapter({ ensureIndexes: true, url: withDatabaseSuffix(baseUri, '-textids') })
-      : adapterName === 'postgres'
-        ? // `pnpm test:postgres` creates this database (see dev/helpers/postgresGlobalSetup.ts).
-          postgresAdapter({
-            pool: {
-              connectionString: withDatabaseSuffix(baseUri, '_textids'),
-              // Startup options the server applies to each connection the pool opens.
-              ...(nonStandardStrings ? { options: '-c standard_conforming_strings=off' } : {}),
-            },
-          })
-        : sqliteAdapter({ client: { url: baseUri.replace(/\.db$/, '-textids.db') } })
 
   return buildConfig({
     collections: [
@@ -68,7 +46,14 @@ export const buildTextIdsConfig = ({
       },
       { slug: 'media', fields: [], upload: { staticDir: path.resolve(dirname, 'media') } },
     ],
-    db: databaseAdapter,
+    db: testDatabaseAdapter({
+      name: 'textIds',
+      // Startup options the server applies to each connection the pool opens. They
+      // replace the ones `testDatabaseAdapter` gives, so its lock timeout is repeated.
+      ...(nonStandardStrings
+        ? { postgres: { pool: { options: '-c lock_timeout=5000 -c standard_conforming_strings=off' } } }
+        : {}),
+    }),
     editor: lexicalEditor(),
     plugins: [
       payloadEcommerce({
