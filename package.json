@@ -1,6 +1,6 @@
 {
   "name": "@xtr-dev/payload-ecommerce",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "PayloadCMS plugin for e-commerce functionality - products, orders, carts, and checkout",
   "license": "MIT",
   "author": "xtr.dev <dev@xtr.dev>",

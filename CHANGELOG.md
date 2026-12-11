@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.6.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.5.0...v0.6.0) - 2026-12-11
+
+### Breaking
+- cart lines store the product's title, shown when the product is no longer for sale ([#55](https://github.com/xtr-dev/payload-ecommerce/issues/55)) ([33c6830](https://github.com/xtr-dev/payload-ecommerce/commit/33c683084e69074610edf131e3acdca41f824407))
+
+### Features
+- tell how many of a cart line can be ordered (maxQuantity) ([#54](https://github.com/xtr-dev/payload-ecommerce/issues/54)) ([1472169](https://github.com/xtr-dev/payload-ecommerce/commit/14721694b5410c02b5372ea4c0a8228a9323f833))
+
+### Fixes
+- **dev:** keep Tailwind out of the admin, seed Lexical descriptions and repair the demo storefront ([#52](https://github.com/xtr-dev/payload-ecommerce/issues/52)) ([5dce653](https://github.com/xtr-dev/payload-ecommerce/commit/5dce65352da2ae21ff776cff999ee24a9d376b8f))
+
+### Other
+- name the 0.6.0 section in the upgrade guide ([#56](https://github.com/xtr-dev/payload-ecommerce/issues/56)) ([1c02dc8](https://github.com/xtr-dev/payload-ecommerce/commit/1c02dc88d37abaddf6fa9a86c35e09fe70d102e4))
+- link the docs badge to plugins.xtr.dev ([#53](https://github.com/xtr-dev/payload-ecommerce/issues/53)) ([01d0b8a](https://github.com/xtr-dev/payload-ecommerce/commit/01d0b8ae607010cf665371adcd76cf8af11bf0c0))
+- name the package author xtr.dev ([#51](https://github.com/xtr-dev/payload-ecommerce/issues/51)) ([bc71481](https://github.com/xtr-dev/payload-ecommerce/commit/bc71481d288abf2786c14400c376c8e33caa84de))
+- add the MIT LICENSE file, copyright xtr.dev ([#50](https://github.com/xtr-dev/payload-ecommerce/issues/50)) ([58a7f3d](https://github.com/xtr-dev/payload-ecommerce/commit/58a7f3d440c8c75fcbdd37c3db00ea76ab2230a8))
+
 ## [0.5.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.4.0...v0.5.0) - 2026-12-11
 
 ### Breaking
