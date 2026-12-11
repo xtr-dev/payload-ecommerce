@@ -1,0 +1,219 @@
+import type { Payload } from 'payload'
+
+import { getPayload } from 'payload'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+
+import { getEcommerce, getOrderRejection, isValidQuantity, QUANTITY_DECIMALS } from '../src/index.js'
+import config from './payload.fractions.config.js'
+
+/**
+ * Runs the plugin with `allowFractionalQuantities: true` (see payload.fractions.config.ts):
+ * a shop that sells by weight or length.
+ */
+
+let payload: Payload
+let seq = 0
+
+const address = {
+  address1: '1 Main Street',
+  city: 'Amsterdam',
+  country: 'NL',
+  firstName: 'Test',
+  lastName: 'Customer',
+}
+
+/** Cheese by the kilo: 0.3 kg in stock, and a "Wheel" variant with 0.3 of its own. */
+const createProduct = async (extra: Record<string, unknown> = {}) =>
+  await payload.create({
+    collection: 'products',
+    data: {
+      inventory: { quantity: 0.3, trackQuantity: true },
+      price: 19.99,
+      status: 'active',
+      title: `Fractions ${Date.now()} ${(seq += 1)}`,
+      variants: [{ name: 'Wheel', inventory: 0.3 }, { name: 'Slice' }],
+      ...extra,
+    },
+  })
+
+const stockOf = async (product: { id: number | string }) => {
+  const stored = await payload.findByID({ id: product.id, collection: 'products', depth: 0 })
+  return {
+    quantity: stored.inventory?.quantity,
+    ...Object.fromEntries((stored.variants || []).map((variant: any) => [variant.name, variant.inventory ?? null])),
+  }
+}
+
+const orderFor = (product: { id: number | string }, lines: Array<{ quantity: number; variant?: string }>) => ({
+  items: lines.map((line) => ({ price: 10, product: product.id, total: 10, ...line })),
+  shippingAddress: address,
+  subtotal: 10 * lines.length,
+})
+
+beforeAll(async () => {
+  payload = await getPayload({ config })
+})
+
+afterAll(async () => {
+  // Payload 3.37 has no payload.destroy(); closing the database adapter is what releases
+  // the SQLite file handle so the vitest worker can exit.
+  if (typeof payload.db.destroy === 'function') {
+    await payload.db.destroy()
+  }
+})
+
+describe('the plugin with allowFractionalQuantities: true', () => {
+  test('a quantity is a number above 0 with at most six decimals', () => {
+    expect(QUANTITY_DECIMALS).toBe(6)
+    for (const quantity of [1, 2, 0.5, 0.25, 1.005, 0.000001, 12.345678]) {
+      expect(isValidQuantity(quantity, true), String(quantity)).toBe(true)
+    }
+    for (const quantity of [0, -0.5, 0.0000001, 1 / 3, Number.NaN, Number.POSITIVE_INFINITY, '0.5', null, 2 ** 60]) {
+      expect(isValidQuantity(quantity, true), String(quantity)).toBe(false)
+    }
+    // The default rule, for comparison.
+    expect(isValidQuantity(0.5, false)).toBe(false)
+    expect(isValidQuantity(2, false)).toBe(true)
+  })
+
+  test('a cart takes fractions, prices each line rounded, and the order made from it matches', async () => {
+    const ecommerce = getEcommerce(payload)
+    const product = await createProduct({ inventory: { quantity: 5, trackQuantity: true } })
+    const sessionId = `fractions-cart-${Date.now()}`
+
+    await ecommerce.cart.addToCart({ productId: product.id, quantity: 0.1, sessionId })
+    // 0.1 + 0.2 is 0.30000000000000004 in floating point; the line holds 0.3.
+    let cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 0.2, sessionId })
+    expect(cart.items[0].quantity).toBe(0.3)
+    // 19.99 × 0.3 = 5.997
+    expect(cart.subtotal).toBe(6)
+
+    cart = await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 1.255 })
+    // 19.99 × 1.255 = 25.08745
+    expect(cart.subtotal).toBe(25.09)
+    cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: '0.5' as any, sessionId, variant: 'Slice' })
+    // 19.99 × 0.5 = 9.995, which is 10.00 for this line. Binary floating point holds the
+    // product as 9.994999999999999, which would round down to 9.99.
+    expect(cart.subtotal).toBe(35.09)
+
+    const order = await ecommerce.orders.createOrderFromCart({
+      cartId: cart.id,
+      orderData: { shippingAddress: address },
+    })
+    expect(order.items.map((item: any) => [item.quantity, item.price, item.total])).toEqual([
+      [1.255, 19.99, 25.09],
+      [0.5, 19.99, 10],
+    ])
+    expect(order).toMatchObject({ subtotal: 35.09, total: 35.09 })
+    // Both lines draw from the product's 5: 5 − 1.755.
+    expect((await stockOf(product)).quantity).toBe(3.245)
+  })
+
+  test('quantities that are no amount at all are still refused, on every route', async () => {
+    const ecommerce = getEcommerce(payload)
+    const product = await createProduct()
+    const sessionId = `fractions-refused-${Date.now()}`
+
+    for (const quantity of [0, -0.5, 0.0000001, 1 / 3, Number.NaN, Number.POSITIVE_INFINITY, 'half']) {
+      const added = await ecommerce.cart
+        .addToCart({ productId: product.id, quantity: quantity as number, sessionId })
+        .catch((thrown) => thrown)
+      expect(getOrderRejection(added), String(quantity)).toMatchObject({ type: 'line', reason: 'invalid_quantity' })
+      expect(added.message).toContain('a number above 0 with at most 6 decimals')
+    }
+    expect(await ecommerce.cart.getCart(undefined, sessionId)).toBeNull()
+
+    for (const quantity of [0, 0.0000001, Number.NaN]) {
+      const cart = await payload
+        .create({ collection: 'carts', data: { items: [{ product: product.id, quantity }], sessionId } })
+        .catch((thrown) => thrown)
+      expect(cart.status, String(quantity)).toBe(400)
+
+      const order = await payload
+        .create({ collection: 'orders', data: orderFor(product, [{ quantity }]) as any })
+        .catch((thrown) => thrown)
+      expect(order.status, String(quantity)).toBe(400)
+      expect(getOrderRejection(order), String(quantity)).toMatchObject({ reason: 'invalid_quantity' })
+    }
+    expect(await stockOf(product)).toEqual({ quantity: 0.3, Slice: null, Wheel: 0.3 })
+  })
+
+  // In binary floating point 0.3 − 0.1 − 0.1 − 0.1 is 5.5e-17 or −2.7e-17 and never 0.
+  test('stock that is taken in fractions ends at exactly 0, and comes back exactly', async () => {
+    const product = await createProduct()
+    const orders = []
+
+    for (const expected of [0.2, 0.1, 0]) {
+      orders.push(await payload.create({ collection: 'orders', data: orderFor(product, [{ quantity: 0.1 }]) as any }))
+      orders.push(
+        await payload.create({
+          collection: 'orders',
+          data: orderFor(product, [{ quantity: 0.1, variant: 'Wheel' }]) as any,
+        }),
+      )
+      expect(await stockOf(product)).toEqual({ quantity: expected, Slice: null, Wheel: expected })
+    }
+
+    // Nothing is left, of either.
+    for (const variant of [undefined, 'Wheel']) {
+      const refused = await payload
+        .create({ collection: 'orders', data: orderFor(product, [{ quantity: 0.1, variant }]) as any })
+        .catch((thrown) => thrown)
+      expect(getOrderRejection(refused)).toMatchObject({ reason: 'out_of_stock', requested: 0.1, available: 0 })
+    }
+
+    // The product with stock 0 can still be saved: no negative remainder was stored.
+    await payload.update({ id: product.id, collection: 'products', data: { title: `${product.title} saved` } })
+
+    for (const order of orders) {
+      await payload.update({ id: order.id, collection: 'orders', data: { status: 'cancelled' } })
+    }
+    expect(await stockOf(product)).toEqual({ quantity: 0.3, Slice: null, Wheel: 0.3 })
+  })
+
+  test('lines that draw from one stock number are added up without floating point noise', async () => {
+    const product = await createProduct()
+
+    // No variant and "Slice" both draw from the product's 0.3: 0.1 + 0.2.
+    const order = await payload.create({
+      collection: 'orders',
+      data: orderFor(product, [{ quantity: 0.1 }, { quantity: 0.2, variant: 'Slice' }]) as any,
+    })
+    expect(order.inventoryReduced).toBe(true)
+    expect(await stockOf(product)).toEqual({ quantity: 0, Slice: null, Wheel: 0.3 })
+
+    const refused = await payload
+      .create({
+        collection: 'orders',
+        data: orderFor(product, [{ quantity: 0.1, variant: 'Wheel' }, { quantity: 0.2, variant: 'Wheel' }, { quantity: 0.1, variant: 'Wheel' }]) as any,
+      })
+      .catch((thrown) => thrown)
+    expect(getOrderRejection(refused)).toMatchObject({ reason: 'out_of_stock', requested: 0.4, available: 0.3, variant: 'Wheel' })
+  })
+
+  test('the inventory helpers move fractions and keep the stock exact', async () => {
+    const { products } = getEcommerce(payload)
+    const product = await createProduct()
+
+    await products.reduceInventory(product.id, 0.1)
+    await products.reduceInventory(product.id, 0.1, 'Wheel')
+    await products.reduceInventory(product.id, 0.2)
+    expect(await stockOf(product)).toEqual({ quantity: 0, Slice: null, Wheel: 0.2 })
+    await expect(products.reduceInventory(product.id, 0.000001)).rejects.toThrow(/Not enough stock/)
+    await expect(products.reduceInventory(product.id, 0.0000001)).rejects.toThrow(/at most 6 decimals/)
+
+    await products.restoreInventory(product.id, 0.7)
+    await products.restoreInventory(product.id, 0.1, 'Wheel')
+    expect(await stockOf(product)).toEqual({ quantity: 0.7, Slice: null, Wheel: 0.3 })
+  })
+
+  test('whole quantities work as before', async () => {
+    const ecommerce = getEcommerce(payload)
+    const product = await createProduct({ inventory: { quantity: 4, trackQuantity: true }, price: 10 })
+    const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 3, sessionId: `fractions-whole-${Date.now()}` })
+
+    const order = await ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+    expect(order.items[0]).toMatchObject({ quantity: 3, total: 30 })
+    expect((await stockOf(product)).quantity).toBe(1)
+  })
+})

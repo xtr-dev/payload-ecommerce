@@ -14,16 +14,19 @@ import {
   hasSameCartLines,
 } from '../lib/cartCheckout.js'
 import { cartExpiryFrom } from '../lib/cartExpiry.js'
-import { getRoundMoney } from '../lib/money.js'
+import { calculateLineTotal, getRoundMoney } from '../lib/money.js'
 import { OrderRejectedError } from '../lib/orderRejection.js'
 import { resolveUnitPrice } from '../lib/pricing.js'
 import { findLineProblem } from '../lib/products.js'
+import { findQuantityProblem, getAllowFractionalQuantities } from '../lib/quantity.js'
 import { getRelationshipId } from '../lib/relationships.js'
 import { dropForeignRowIds } from '../lib/rowIds.js'
+import { quantityField } from './quantityField.js'
 
 export const createCarts = (
   slugs: EcommerceSlugs,
   ownerFieldAccess: EcommerceAccess['cartOwnerField'],
+  { allowFractionalQuantities = false }: { allowFractionalQuantities?: boolean } = {},
 ): CollectionConfig => ({
   slug: slugs.carts,
   admin: {
@@ -63,12 +66,7 @@ export const createCarts = (
           name: 'variant',
           type: 'text',
         },
-        {
-          name: 'quantity',
-          type: 'number',
-          required: true,
-          min: 1,
-        },
+        quantityField(allowFractionalQuantities),
       ],
     },
     {
@@ -215,6 +213,7 @@ export const createCarts = (
           // soon as one product in it is archived or has a variant renamed.
           // createOrderFromCart checks every line when the cart is ordered.
           const storedLines: unknown[] = operation === 'update' ? originalDoc?.items || [] : []
+          const allowFractions = getAllowFractionalQuantities(req.payload)
 
           let subtotal = 0
           for (const item of data.items) {
@@ -249,12 +248,37 @@ export const createCarts = (
               })
             }
 
+            // The quantity is checked for a line that is new or whose quantity this save
+            // changes. A stored line that is saved back as it was is left alone for the
+            // reason given above: a cart that holds 1.5 units from before the shop sold
+            // whole units only must still take other changes, among them the one that
+            // corrects that line.
+            const keepsStoredQuantity = storedLines.some(
+              (line) =>
+                isSameCartLine(line as Parameters<typeof isSameCartLine>[0], productId, item.variant) &&
+                (line as { quantity?: unknown }).quantity === item.quantity,
+            )
+            // A missing quantity is left to the field, which is required.
+            const quantityProblem =
+              keepsStoredQuantity || item.quantity === undefined || item.quantity === null
+                ? undefined
+                : findQuantityProblem(productId, item.variant, item.quantity, allowFractions)
+            if (quantityProblem) {
+              throw new OrderRejectedError({
+                collection: slugs.carts,
+                message: quantityProblem.message,
+                path: 'items',
+                rejection: quantityProblem.rejection,
+                req,
+              })
+            }
+
             // A stored line whose product was deleted since adds nothing to the subtotal.
             if (!product) {
               continue
             }
 
-            subtotal += roundMoney(resolveUnitPrice(product, item.variant) * item.quantity)
+            subtotal += calculateLineTotal(resolveUnitPrice(product, item.variant), item.quantity, roundMoney)
           }
           data.subtotal = roundMoney(subtotal)
         }

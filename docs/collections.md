@@ -14,7 +14,7 @@ Field names are what you use in the Local API, REST and generated types. "Set by
 | `price` | number, required, min 0 | |
 | `compareAtPrice` | number, min 0 | A former price to show next to `price`. A value lower than `price` is not saved: a new product gets no `compareAtPrice` and an existing one keeps the value it had |
 | `sku`, `barcode` | text | |
-| `inventory.trackQuantity` | checkbox, default `false` | Turns stock tracking on for this product |
+| `inventory.trackQuantity` | checkbox, default `false` | Makes `inventory.quantity` the stock of the product and of every variant without a number of its own. A variant's own `inventory` number counts whether this is on or off |
 | `inventory.quantity` | number, min 0 | Units in stock |
 | `inventory.lowStockThreshold` | number, min 0 | For your own use. The plugin sends no low-stock alerts |
 | `images` | relationship to `mediaCollection`, many | |
@@ -23,7 +23,7 @@ Field names are what you use in the Local API, REST and generated types. "Set by
 | `variants[].name` | text, required | Identifies the variant on cart and order lines, matched exactly |
 | `variants[].sku` | text | |
 | `variants[].price` | number, min 0 | Replaces the product's price for this variant. Leave empty to use the product's price; `0` is a real price |
-| `variants[].inventory` | number, min 0 | Own stock number of the variant. Leave empty to draw from `inventory.quantity` |
+| `variants[].inventory` | number, min 0 | Own stock number of the variant. When filled in, orders for the variant are checked against it and take from it, also when `inventory.trackQuantity` is off, and `0` means sold out. Leave empty to follow the product: `inventory.quantity` when `trackQuantity` is on, no limit otherwise. See [Stock](https://github.com/xtr-dev/payload-ecommerce#stock) |
 | `status` | `draft` \| `active` \| `archived`, default `draft` | Visitors read `active` products only |
 
 No field is localized. Add `localized: true` to the fields you need through a collection extender.
@@ -45,7 +45,7 @@ No field is localized. Add `localized: true` to the fields you need through a co
 | `sessionId` | text, indexed | The guest session |
 | `items[].product` | relationship to products, required | |
 | `items[].variant` | text | Exactly the `name` of one of the product's variants, or empty. See [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused) |
-| `items[].quantity` | number, required, min 1 | Fractions are accepted, so check for a whole number in your own code |
+| `items[].quantity` | number, required, min 1 | A whole number. With the `allowFractionalQuantities` option: a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities) |
 | `subtotal` | number | Set by the plugin on every save that includes `items` |
 | `expiresAt` | date | 30 days after the last change. See [Cart expiry and cleanup](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#cart-expiry-and-cleanup) |
 | `checkoutClaimedAt` | date, hidden in the admin panel | Set by `createOrderFromCart` while it makes an order from the cart, and to the moment of the order afterwards. Nobody can write it through REST, GraphQL or the admin panel. See [Double submits and a failed cart update](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#double-submits-and-a-failed-cart-update) |
@@ -62,7 +62,7 @@ A cart holds one line per product and variant combination, so two variants of on
 | `customerEmail` | email | Where to reach the customer of a guest order |
 | `items[].product` | relationship to products, required | |
 | `items[].variant` | text | |
-| `items[].quantity` | number, required, min 1 | |
+| `items[].quantity` | number, required, min 1 | The same rule as a cart line's quantity |
 | `items[].price` | number, required, min 0 | Unit price at the time of the order |
 | `items[].total` | number, required, min 0 | |
 | `subtotal` | number, required, min 0 | Sum of the line totals |
@@ -160,4 +160,4 @@ The atomic stock and coupon statements need the default column names. A custom `
 
 `disabled: true` keeps the five collections with their fields and access rules, so the database schema and existing documents stay as they are. It removes the plugin's collection hooks and does not register the cart cleanup task or the [startup check](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#startup-warning-on-databases-without-transactions). Without the hooks, slugs are not generated, cart subtotals and expiry dates are not set, and order totals, tax, coupons and stock are not handled. Use it to switch the shop's behaviour off without a schema change.
 
-The helpers still read and write the collections in that state. `createOrderFromCart` prices the lines, computes the `total` from the amounts you pass and stores the order, but the order gets no `orderNumber` and no `accessToken`, a coupon is stored without being checked or applied, and no stock is taken.
+The helpers still read and write the collections in that state. `createOrderFromCart` prices the lines, computes the `total` from the amounts you pass and stores the order, but the order gets no `orderNumber` and no `accessToken`, a coupon is stored without being checked or applied, and no stock is taken. The helpers still refuse a quantity that is not valid (`addToCart`, `updateCartItem`, `createOrderFromCart`), but a cart or an order saved directly is only held to the field's own minimum: at least 1, or above 0 with `allowFractionalQuantities`.

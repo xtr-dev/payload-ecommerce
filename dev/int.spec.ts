@@ -9,6 +9,7 @@ import { expectTransactions } from '@xtr-dev/payload-tx/testing'
 
 import { createOrders as createOrdersCollection } from '../src/collections/Orders.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
+import { claimCartForCheckout } from '../src/lib/cartCheckout.js'
 import { isOrderNumberCollision } from '../src/lib/orderNumber.js'
 import { toCouponPreview } from './lib/couponPreview.js'
 import {
@@ -3482,6 +3483,433 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     })
 
+    describe('quantities are whole numbers', () => {
+      let quantitySeq = 0
+
+      const createStockedProduct = async (extra: Record<string, unknown> = {}) =>
+        await payload.create({
+          collection: 'products',
+          data: {
+            inventory: { quantity: 8, trackQuantity: true },
+            price: 10,
+            status: 'active',
+            title: `Quantity ${run} ${(quantitySeq += 1)}`,
+            ...extra,
+          },
+        })
+
+      const quantityOf = async (product: { id: number | string }) =>
+        (await payload.findByID({ id: product.id, collection: 'products', depth: 0 })).inventory?.quantity
+
+      const sessionOf = (name: string) => `quantity-${name}-${run}`
+
+      /**
+       * Runs `write` as a shop that accepts fractions, which is how a cart or an order
+       * comes to hold 1.5 units in a shop that sells whole units only: it was stored
+       * before the shop did, or while the option was on.
+       */
+      const whileFractionsWereAllowed = async <T>(write: () => Promise<T>): Promise<T> => {
+        const custom = payload.config.custom['payload-ecommerce']
+        custom.allowFractionalQuantities = true
+        try {
+          return await write()
+        } finally {
+          custom.allowFractionalQuantities = false
+        }
+      }
+
+      // What a route does that forwards the quantity of a form or a JSON body.
+      const notWhole: unknown[] = [1.5, 0.5, Number.NaN, Number.POSITIVE_INFINITY, '1.5', '2 units', '', null, {}]
+
+      test('addToCart refuses a quantity that is not a whole number of at least 1, and stores nothing', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createStockedProduct()
+
+        for (const quantity of [...notWhole, 0, -1]) {
+          const sessionId = sessionOf(`add-${String(quantity)}`)
+          const refused = await ecommerce.cart
+            .addToCart({ productId: product.id, quantity: quantity as number, sessionId })
+            .catch((thrown) => thrown)
+
+          expect(refused, String(quantity)).toBeInstanceOf(OrderRejectedError)
+          expect(getOrderRejection(refused), String(quantity)).toMatchObject({
+            type: 'line',
+            reason: 'invalid_quantity',
+            product: product.id,
+          })
+          expect(refused.message).toContain('a whole number of at least 1')
+          expect(await ecommerce.cart.getCart(undefined, sessionId), String(quantity)).toBeNull()
+        }
+
+        // The rejection names the quantity when it is a number.
+        const refused = await ecommerce.cart
+          .addToCart({ productId: product.id, quantity: 1.5, sessionId: sessionOf('add-named') })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(refused)).toEqual({
+          type: 'line',
+          reason: 'invalid_quantity',
+          product: product.id,
+          quantity: 1.5,
+        })
+      })
+
+      test('addToCart adds a whole number that arrives as text as a number', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createStockedProduct()
+        const sessionId = sessionOf('text')
+
+        await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId })
+        const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: '2' as any, sessionId })
+
+        // Joined as text this would be '12'.
+        expect(cart.items).toHaveLength(1)
+        expect(cart.items[0].quantity).toBe(3)
+      })
+
+      test('updateCartItem refuses a fraction and leaves the line, and still removes it for 0', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createStockedProduct()
+        const sessionId = sessionOf('update')
+        const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId })
+
+        for (const quantity of [2.5, Number.NaN, '1.5']) {
+          const refused = await ecommerce.cart
+            .updateCartItem({ cartId: cart.id, productId: product.id, quantity: quantity as number })
+            .catch((thrown) => thrown)
+          expect(getOrderRejection(refused), String(quantity)).toMatchObject({
+            type: 'line',
+            reason: 'invalid_quantity',
+            product: product.id,
+          })
+        }
+        expect((await ecommerce.cart.getCart(undefined, sessionId)).items[0].quantity).toBe(2)
+
+        expect(
+          (await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 3 })).items[0]
+            .quantity,
+        ).toBe(3)
+        expect(
+          (await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 0 })).items,
+        ).toEqual([])
+      })
+
+      test('a cart saved through the Local API or REST with a fraction is refused with 400', async () => {
+        const product = await createStockedProduct()
+
+        const created = await payload
+          .create({ collection: 'carts', data: { items: [{ product: product.id, quantity: 1.5 }], sessionId: sessionOf('local') } })
+          .catch((thrown) => thrown)
+        expect(created.status).toBe(400)
+        expect(getOrderRejection(created)).toEqual({
+          type: 'line',
+          reason: 'invalid_quantity',
+          product: product.id,
+          quantity: 1.5,
+        })
+
+        const cart = await payload.create({
+          collection: 'carts',
+          data: { items: [{ product: product.id, quantity: 2 }], user: alice.id },
+        })
+        const updated = await payload
+          .update({ id: cart.id, collection: 'carts', data: { items: [{ product: product.id, quantity: 2.5 }] } })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(updated)).toMatchObject({ reason: 'invalid_quantity', quantity: 2.5 })
+
+        // A signed-in customer reaches their own cart over REST, past any route of the host.
+        for (const quantity of [1.5, '1.5', 'abc']) {
+          const response = await rest('PATCH', `carts/${cart.id}`, {
+            body: { items: [{ product: product.id, quantity }] },
+            user: alice,
+          })
+          expect(response.status, String(quantity)).toBe(400)
+          expect(getOrderRejection(response.json.errors[0]), String(quantity)).toMatchObject({
+            type: 'line',
+            reason: 'invalid_quantity',
+          })
+        }
+        const posted = await rest('POST', 'carts', {
+          body: { items: [{ product: product.id, quantity: 1.5 }], user: alice.id },
+          user: alice,
+        })
+        expect(posted.status).toBe(400)
+        expect(getOrderRejection(posted.json.errors[0])).toMatchObject({ reason: 'invalid_quantity', quantity: 1.5 })
+
+        const stored = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+        expect(stored.items.map((item: any) => item.quantity)).toEqual([2])
+        // Whole numbers still go through, also as text, which Payload reads as a number.
+        const whole = await rest('PATCH', `carts/${cart.id}`, {
+          body: { items: [{ product: product.id, quantity: '4' }] },
+          user: alice,
+        })
+        expect(whole.status).toBe(200)
+        expect(whole.json.doc.items[0].quantity).toBe(4)
+      })
+
+      test('an order created or updated directly with a fraction is refused with 400 and takes no stock', async () => {
+        const product = await createStockedProduct()
+        const orderWith = (quantity: unknown) => ({
+          items: [{ price: 10, product: product.id, quantity, total: 10 }],
+          shippingAddress: address,
+          subtotal: 10,
+        })
+
+        for (const quantity of [1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+          const refused = await payload
+            .create({ collection: 'orders', data: orderWith(quantity) as any })
+            .catch((thrown) => thrown)
+          expect(refused.status, String(quantity)).toBe(400)
+          expect(getOrderRejection(refused), String(quantity)).toMatchObject({
+            type: 'line',
+            reason: 'invalid_quantity',
+            product: product.id,
+          })
+        }
+
+        for (const quantity of [1.5, '1.5']) {
+          const response = await rest('POST', 'orders', { body: orderWith(quantity), user: admin })
+          expect(response.status, String(quantity)).toBe(400)
+          expect(getOrderRejection(response.json.errors[0])).toEqual({
+            type: 'line',
+            reason: 'invalid_quantity',
+            product: product.id,
+            quantity: 1.5,
+          })
+        }
+        expect(await quantityOf(product)).toBe(8)
+
+        const order = await payload.create({ collection: 'orders', data: orderWith(2) as any })
+        const updated = await payload
+          .update({
+            id: order.id,
+            collection: 'orders',
+            data: { items: [{ price: 10, product: product.id, quantity: 2.5, total: 25 }] },
+          })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(updated)).toMatchObject({ reason: 'invalid_quantity', quantity: 2.5 })
+        expect((await payload.findByID({ id: order.id, collection: 'orders', depth: 0 })).items[0].quantity).toBe(2)
+      })
+
+      test('a cart that already holds a fraction keeps working, and checkout rejects that line until it is corrected', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createStockedProduct()
+        const other = await createStockedProduct()
+        const sessionId = sessionOf('stored')
+        const cart = await whileFractionsWereAllowed(
+          async () => await ecommerce.cart.addToCart({ productId: product.id, quantity: 1.5, sessionId }),
+        )
+        expect(cart.items[0].quantity).toBe(1.5)
+
+        // Other changes to the cart are still saved, with the stored line as it is.
+        const withOther = await ecommerce.cart.addToCart({ productId: other.id, quantity: 1, sessionId })
+        expect(withOther.items.map((item: any) => item.quantity)).toEqual([1.5, 1])
+        await ecommerce.cart.removeFromCart({ cartId: cart.id, productId: other.id })
+
+        // Adding to the stored line makes 2.5, which is refused like any new fraction.
+        const added = await ecommerce.cart
+          .addToCart({ productId: product.id, quantity: 1, sessionId })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(added)).toMatchObject({ reason: 'invalid_quantity', quantity: 2.5 })
+
+        const ordersBefore = (await payload.count({ collection: 'orders' })).totalDocs
+        const refused = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+          .catch((thrown) => thrown)
+        expect(refused).toBeInstanceOf(OrderRejectedError)
+        expect(getOrderRejection(refused)).toEqual({
+          type: 'line',
+          reason: 'invalid_quantity',
+          product: product.id,
+          quantity: 1.5,
+        })
+        expect((await payload.count({ collection: 'orders' })).totalDocs).toBe(ordersBefore)
+        expect(await quantityOf(product)).toBe(8)
+        // The cart is given back, with its lines, for the customer to correct.
+        const stored = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+        expect(stored.checkoutClaimedAt ?? null).toBeNull()
+        expect(stored.items.map((item: any) => item.quantity)).toEqual([1.5])
+
+        await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 2 })
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { shippingAddress: address },
+        })
+        expect(order.items[0]).toMatchObject({ quantity: 2, total: 20 })
+        expect(await quantityOf(product)).toBe(6)
+      })
+
+      test('an order stored with a fraction can still be updated and cancelled, and gives its units back', async () => {
+        const product = await createStockedProduct()
+        const order = await whileFractionsWereAllowed(
+          async () =>
+            await payload.create({
+              collection: 'orders',
+              data: {
+                items: [{ price: 10, product: product.id, quantity: 1.5, total: 15 }],
+                shippingAddress: address,
+                subtotal: 15,
+              },
+            }),
+        )
+        expect(await quantityOf(product)).toBe(6.5)
+
+        const shipped = await payload.update({ id: order.id, collection: 'orders', data: { status: 'shipped' } })
+        expect(shipped.items[0].quantity).toBe(1.5)
+
+        await payload.update({ id: order.id, collection: 'orders', data: { status: 'cancelled' } })
+        expect(await quantityOf(product)).toBe(8)
+      })
+
+      test('reduceInventory and restoreInventory refuse a fraction', async () => {
+        const { products } = getEcommerce(payload)
+        const product = await createStockedProduct()
+
+        await expect(products.reduceInventory(product.id, 1.5)).rejects.toThrow(/a whole number of at least 1/)
+        await expect(products.restoreInventory(product.id, 0.5)).rejects.toThrow(/a whole number of at least 1/)
+        await expect(products.reduceInventory(product.id, Number.NaN)).rejects.toThrow(/not valid/)
+        expect(await quantityOf(product)).toBe(8)
+
+        await products.reduceInventory(product.id, 2)
+        expect(await quantityOf(product)).toBe(6)
+      })
+    })
+
+    describe("a variant's own stock number always counts", () => {
+      let variantStockSeq = 0
+
+      // The product does not track its quantity. "Small" has one unit of its own, "Gone"
+      // is sold out, and "Open" has no number and follows the product: no limit.
+      const createUntrackedProduct = async () =>
+        await payload.create({
+          collection: 'products',
+          data: {
+            inventory: { trackQuantity: false },
+            price: 20,
+            status: 'active',
+            title: `Variant Stock ${run} ${(variantStockSeq += 1)}`,
+            variants: [{ name: 'Small', inventory: 1 }, { name: 'Gone', inventory: 0 }, { name: 'Open' }],
+          },
+        })
+
+      const variantStock = async (product: { id: number | string }) => {
+        const stored = await payload.findByID({ id: product.id, collection: 'products', depth: 0 })
+        return Object.fromEntries((stored.variants || []).map((variant: any) => [variant.name, variant.inventory ?? null]))
+      }
+
+      const orderFor = (product: { id: number | string }, variant: string | undefined, quantity: number) => ({
+        items: [{ price: 20, product: product.id, quantity, total: 20 * quantity, ...(variant ? { variant } : {}) }],
+        shippingAddress: address,
+        subtotal: 20 * quantity,
+      })
+
+      test('an order for more than the variant has is rejected, though the product does not track its quantity', async () => {
+        const product = await createUntrackedProduct()
+
+        const refused = await payload
+          .create({ collection: 'orders', data: orderFor(product, 'Small', 5) as any })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(refused)).toEqual({
+          type: 'stock',
+          reason: 'out_of_stock',
+          product: product.id,
+          variant: 'Small',
+          requested: 5,
+          available: 1,
+        })
+
+        const soldOut = await payload
+          .create({ collection: 'orders', data: orderFor(product, 'Gone', 1) as any })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(soldOut)).toMatchObject({ reason: 'out_of_stock', variant: 'Gone', available: 0 })
+        expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 1 })
+      })
+
+      test('an order takes the units from the variant, and cancelling or refunding puts them back', async () => {
+        const product = await createUntrackedProduct()
+
+        for (const released of ['cancelled', 'refunded'] as const) {
+          const order = await payload.create({ collection: 'orders', data: orderFor(product, 'Small', 1) as any })
+          expect(order.inventoryReduced).toBe(true)
+          expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 0 })
+
+          const after = await payload.update({ id: order.id, collection: 'orders', data: { status: released } })
+          expect(after.inventoryReduced).toBe(false)
+          expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 1 })
+        }
+      })
+
+      test('a variant without a number, and a line without a variant, follow the product and stay unlimited', async () => {
+        const product = await createUntrackedProduct()
+
+        const open = await payload.create({ collection: 'orders', data: orderFor(product, 'Open', 50) as any })
+        expect(open.inventoryReduced).toBe(false)
+        const plain = await payload.create({ collection: 'orders', data: orderFor(product, undefined, 50) as any })
+        expect(plain.inventoryReduced).toBe(false)
+
+        const stored = await payload.findByID({ id: product.id, collection: 'products', depth: 0 })
+        expect(stored.inventory?.quantity ?? null).toBeNull()
+        expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 1 })
+      })
+
+      test('createOrderFromCart rejects a cart that asks for more than the variant has', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createUntrackedProduct()
+        const cart = await ecommerce.cart.addToCart({
+          productId: product.id,
+          quantity: 5,
+          sessionId: `variant-stock-${run}`,
+          variant: 'Small',
+        })
+
+        const refused = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(refused)).toMatchObject({
+          type: 'stock',
+          product: product.id,
+          variant: 'Small',
+          requested: 5,
+          available: 1,
+        })
+
+        await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 1, variant: 'Small' })
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { shippingAddress: address },
+        })
+        expect(order.inventoryReduced).toBe(true)
+        expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 0 })
+      })
+
+      test('the inventory helpers read and move the variant number of a product that does not track its quantity', async () => {
+        const { products } = getEcommerce(payload)
+        const product = await createUntrackedProduct()
+
+        expect(await products.checkInventory(product.id, 5, 'Small')).toEqual({ available: false, quantity: 1 })
+        expect(await products.checkInventory(product.id, 1, 'Small')).toEqual({ available: true, quantity: 1 })
+        expect(await products.checkInventory(product.id, 5, 'Open')).toEqual({ available: true, quantity: Infinity })
+        expect(await products.checkInventory(product.id, 5)).toEqual({ available: true, quantity: Infinity })
+
+        await expect(products.reduceInventory(product.id, 2, 'Small')).rejects.toThrow(/Not enough stock/)
+        await products.reduceInventory(product.id, 1, 'Small')
+        expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 0 })
+        await products.restoreInventory(product.id, 3, 'Small')
+        expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 3 })
+
+        // Nothing to move for a variant without a number.
+        await products.reduceInventory(product.id, 4, 'Open')
+        expect(await variantStock(product)).toEqual({ Gone: 0, Open: null, Small: 3 })
+      })
+
+      test('the variant stock field tells the admin that its number always counts', () => {
+        const variants = payload.collections.products.config.fields.find((field: any) => field.name === 'variants') as any
+        const inventory = variants.fields.find((field: any) => field.name === 'inventory')
+
+        expect(inventory.admin.description).toContain('also when "Track Quantity" is off')
+        expect(inventory.admin.description).toContain('Leave empty to follow the product')
+      })
+    })
+
     describe('cart and order lines are checked against the product', () => {
       let carol: any
       let variantSeq = 0
@@ -6250,31 +6678,6 @@ describe('Ecommerce Plugin integration tests', () => {
       }
     })
 
-    // The checkout claim is written straight to the cart's row, which a collection with
-    // drafts does not read from, so a host that turns drafts on for carts is told.
-    test('drafts on the carts collection are reported at startup', async () => {
-      const silenced = process.env[SILENCE]
-      process.env[SILENCE] = 'true'
-      try {
-        const withDrafts = fakePayload(async () => 'transaction')
-        await initWith(withDrafts, {
-          collections: { carts: (cart) => ({ ...cart, versions: { drafts: true } }) },
-        })
-        expect(withDrafts.logger.warn).toHaveBeenCalledTimes(1)
-        expect(withDrafts.logger.warn.mock.calls[0][0]).toContain('Collection "carts" has drafts enabled')
-
-        const withVersions = fakePayload(async () => 'transaction')
-        await initWith(withVersions, { collections: { carts: (cart) => ({ ...cart, versions: true }) } })
-        expect(withVersions.logger.warn).not.toHaveBeenCalled()
-      } finally {
-        if (silenced === undefined) {
-          delete process.env[SILENCE]
-        } else {
-          process.env[SILENCE] = silenced
-        }
-      }
-    })
-
     test('the environment variable silences the report', async () => {
       const silenced = process.env[SILENCE]
       process.env[SILENCE] = 'true'
@@ -6317,6 +6720,128 @@ describe('Ecommerce Plugin integration tests', () => {
 
       expect(hostOnInit).toHaveBeenCalled()
       expect(instance.logger.warn).not.toHaveBeenCalled()
+    })
+  })
+
+  // The checkout claim on a cart and the release of a cancelled order are statements
+  // written straight to the document's row (claimUpdate), which a collection with drafts
+  // does not read from, and claimUpdate refuses such a collection on every call.
+  describe('collections the plugin claims on must not have drafts', () => {
+    const build = (options: Parameters<typeof payloadEcommerce>[0]) =>
+      payloadEcommerce(options)({ collections: [] } as any)
+
+    const withDrafts =
+      (versions: unknown) =>
+      (collection: any): any => ({ ...collection, versions })
+
+    test.each([
+      ['versions: { drafts: true }', { drafts: true }],
+      ['versions: { drafts: { autosave: true } }', { drafts: { autosave: true } }],
+    ])('the config is refused when carts or orders have %s', (_label, versions) => {
+      expect(() => build({ collections: { carts: withDrafts(versions) } })).toThrow(
+        /@xtr-dev\/payload-ecommerce: collection "carts" has drafts enabled \(versions\.drafts\).*createOrderFromCart claims a cart.*Remove `versions\.drafts` from "carts"/s,
+      )
+      expect(() => build({ collections: { orders: withDrafts(versions) } })).toThrow(
+        /collection "orders" has drafts enabled \(versions\.drafts\).*gives its stock and coupon use back exactly once.*Remove `versions\.drafts` from "orders"/s,
+      )
+    })
+
+    test('the error names a renamed collection by its own slug', () => {
+      expect(() =>
+        build({ collections: { carts: (cart) => ({ ...cart, slug: 'baskets', versions: { drafts: true } }) } }),
+      ).toThrow(/collection "baskets" has drafts enabled/)
+    })
+
+    test.each([
+      ['versions: true', true],
+      ['versions: { drafts: false }', { drafts: false }],
+      ['versions: { maxPerDoc: 5 }', { maxPerDoc: 5 }],
+    ])('%s, which keeps versions without drafts, is accepted', (_label, versions) => {
+      expect(() =>
+        build({ collections: { carts: withDrafts(versions), orders: withDrafts(versions) } }),
+      ).not.toThrow()
+    })
+
+    test('drafts on products, categories and coupons are accepted: nothing is claimed there', () => {
+      const drafts = withDrafts({ drafts: true })
+      expect(() => build({ collections: { categories: drafts, coupons: drafts, products: drafts } })).not.toThrow()
+    })
+
+    test('a disabled plugin still refuses drafts on carts, which createOrderFromCart claims, and accepts them on orders', () => {
+      const drafts = withDrafts({ drafts: true })
+      expect(() => build({ collections: { carts: drafts }, disabled: true })).toThrow(
+        /collection "carts" has drafts enabled/,
+      )
+      expect(() => build({ collections: { orders: drafts }, disabled: true })).not.toThrow()
+    })
+
+    // A plugin listed after this one sees the collections and can still turn drafts on.
+    test.each([
+      ['carts', false],
+      ['orders', false],
+      ['carts', true],
+    ])('startup is refused when %s got drafts after the plugin was applied (disabled: %s), before the host onInit runs', async (slug, disabled) => {
+      const hostOnInit = vi.fn(async () => undefined)
+      const built = payloadEcommerce({ disabled })({ collections: [], onInit: hostOnInit } as any)
+      const instance = {
+        collections: { [slug]: { config: { versions: { drafts: { autosave: false }, maxPerDoc: 100 } } } },
+        db: { name: 'sqlite', beginTransaction: async () => 'transaction', rollbackTransaction: async () => undefined },
+        logger: { debug: vi.fn(), warn: vi.fn() },
+      }
+
+      await expect(built.onInit?.(instance as any)).rejects.toThrow(
+        new RegExp(`collection "${slug}" has drafts enabled \\(versions\\.drafts\\)`),
+      )
+      expect(hostOnInit).not.toHaveBeenCalled()
+    })
+
+    // claimUpdate's refusal is a plain Error. Taken for "no atomic statement for this
+    // database", it would send the claim down the read-then-write path, which is the
+    // one thing that must not happen silently on a collection where it cannot work.
+    test('a refused claim is thrown as it is, not answered with the read-then-write fallback', async () => {
+      const product = await payload.create({
+        collection: 'products',
+        data: { inventory: { quantity: 3, trackQuantity: true }, price: 5, status: 'active', title: `Drafts ${Date.now()}` },
+      })
+      const cart = await getEcommerce(payload).cart.addToCart({
+        productId: product.id,
+        quantity: 1,
+        sessionId: `drafts-${Date.now()}`,
+      })
+      const order = await payload.create({
+        collection: 'orders',
+        data: {
+          items: [{ price: 5, product: product.id, quantity: 1, total: 5 }],
+          shippingAddress: { address1: '1 Main Street', city: 'Amsterdam', country: 'NL', firstName: 'A', lastName: 'B' },
+          subtotal: 5,
+        },
+      })
+      const warn = vi.spyOn(payload.logger, 'warn').mockImplementation(() => undefined)
+      const configs = [payload.collections.carts.config, payload.collections.orders.config] as any[]
+      const stored = configs.map((collection) => collection.versions)
+
+      try {
+        for (const collection of configs) {
+          collection.versions = { drafts: { autosave: false }, maxPerDoc: 100 }
+        }
+
+        await expect(claimCartForCheckout(payload, { cartId: cart.id, cartsSlug: 'carts' })).rejects.toThrow(
+          /collection "carts" has drafts enabled/,
+        )
+        await expect(
+          claimOrderRelease(payload, { flag: 'inventoryReduced', orderId: order.id, ordersSlug: 'orders' }),
+        ).rejects.toThrow(/collection "orders" has drafts enabled/)
+        expect(warn.mock.calls.map(([message]) => String(message)).filter((message) => message.includes('No atomic'))).toEqual([])
+      } finally {
+        configs.forEach((collection, index) => {
+          collection.versions = stored[index]
+        })
+        warn.mockRestore()
+      }
+
+      // Nothing was written by either refused claim.
+      expect((await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).checkoutClaimedAt ?? null).toBeNull()
+      expect((await payload.findByID({ id: order.id, collection: 'orders', depth: 0 })).inventoryReduced).toBe(true)
     })
   })
 })

@@ -11,6 +11,7 @@ import type { EcommerceSlugs } from './slugs.js'
 import { resolveLocalApiAccess } from './access.js'
 import { adjustStock } from './atomic.js'
 import { toDocumentId } from './ids.js'
+import { describeQuantityRule, getAllowFractionalQuantities, isValidQuantity, toQuantity } from './quantity.js'
 
 /**
  * Lets `getProduct` and `getProducts` return products that are not for sale.
@@ -55,7 +56,7 @@ export interface InventoryOptions {
 }
 
 export interface StockTarget {
-  /** False when the product does not track its quantity; stock is then unlimited. */
+  /** False when the line draws from no stock number; stock is then unlimited. */
   tracked: boolean
   /** Set when the stock is the named variant's own `inventory` number. */
   variant?: string
@@ -65,10 +66,15 @@ export interface StockTarget {
 
 /**
  * Decides which stock number an order line for `product` (optionally in `variant`) draws
- * from. Only products with `inventory.trackQuantity` have stock at all. For those, a
- * variant that has its own `inventory` number is tracked on its own; a line without a
- * variant, with an unknown variant name, or with a variant whose `inventory` is left empty
- * draws from the product's `inventory.quantity`.
+ * from.
+ *
+ * - A variant that has its own `inventory` number always draws from that number, whether
+ *   or not the product has `inventory.trackQuantity`. Someone who fills in "3" for a
+ *   variant means that three can be sold, and the product's switch is about the product's
+ *   own quantity. An explicit 0 is a number too: that variant is sold out.
+ * - Every other line (no variant, an unknown variant name, or a variant whose `inventory`
+ *   is left empty) follows the product: its `inventory.quantity` when the product has
+ *   `inventory.trackQuantity`, and no stock at all (unlimited) when it does not.
  *
  * New carts and orders never hold an unknown variant name (see `findLineProblem`). The
  * fallback for one remains for orders stored before that was checked and for products
@@ -76,17 +82,17 @@ export interface StockTarget {
  * back where they were taken from.
  */
 export const resolveStockTarget = (product: any, variant?: null | string): StockTarget => {
-  if (!product?.inventory?.trackQuantity) {
-    return { available: Infinity, tracked: false }
-  }
-
   if (variant) {
-    const variantData = (product.variants || []).find(
-      (candidate: { name?: string }) => candidate.name === variant,
+    const variantData = (product?.variants || []).find(
+      (candidate: { name?: string }) => candidate?.name === variant,
     )
     if (variantData && typeof variantData.inventory === 'number') {
       return { available: variantData.inventory, tracked: true, variant }
     }
+  }
+
+  if (!product?.inventory?.trackQuantity) {
+    return { available: Infinity, tracked: false }
   }
 
   return { available: product.inventory.quantity || 0, tracked: true }
@@ -167,9 +173,11 @@ export const describeStockShortage = (
 /** The helpers of `getEcommerce(payload).products`. `TProduct` is the type of a product document. */
 export interface ProductHelpers<TProduct = UntypedDocument> {
   /**
-   * Tells whether `quantity` units can be ordered, and how many are in stock (`Infinity`
-   * for a product that does not track its quantity). This is a read, so two concurrent
-   * callers can both be told "available" for the last unit; `reduceInventory` decides.
+   * Tells whether `quantity` units can be ordered, and how many are in stock: of the
+   * variant when it has a stock number of its own, of the product otherwise, and
+   * `Infinity` when neither is tracked (see `resolveStockTarget`). This is a read, so two
+   * concurrent callers can both be told "available" for the last unit; `reduceInventory`
+   * decides. The quantity is compared as given and not checked against the quantity rule.
    */
   checkInventory: (
     productId: DocumentId,
@@ -190,8 +198,10 @@ export interface ProductHelpers<TProduct = UntypedDocument> {
   getProducts: (params?: GetProductsParams) => Promise<PaginatedDocs<TProduct>>
   /**
    * Takes `quantity` units out of stock in one atomic step and returns the product.
-   * Throws when fewer units are left, leaving the stock untouched. Does nothing for a
-   * product that does not track its quantity.
+   * Throws when fewer units are left, leaving the stock untouched, and for a quantity
+   * that is not a whole number of at least 1 (or, with `allowFractionalQuantities`, not
+   * above 0 with at most six decimals). Does nothing when the line draws from no stock
+   * number: the product does not track its quantity and the variant has no number.
    */
   reduceInventory: (
     productId: DocumentId,
@@ -200,8 +210,9 @@ export interface ProductHelpers<TProduct = UntypedDocument> {
     options?: InventoryOptions,
   ) => Promise<TProduct>
   /**
-   * Puts `quantity` units back in stock in one atomic step and returns the product. Does
-   * nothing for a product that does not track its quantity.
+   * Puts `quantity` units back in stock in one atomic step and returns the product.
+   * Throws for a quantity `reduceInventory` would refuse. Does nothing when the line
+   * draws from no stock number.
    */
   restoreInventory: (
     productId: DocumentId,
@@ -313,9 +324,23 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
   }
 
   /**
-   * Tells whether `quantity` units can be ordered. A product that does not track its
-   * quantity is always available. This is a read, so two concurrent callers can both be
-   * told "available" for the last unit; `reduceInventory` is what decides.
+   * The quantity of a stock change as a number, or an error when it is not one the shop
+   * sells in. Stock that is moved by hand follows the same rule as an order line, so the
+   * helpers cannot leave half a unit behind in a shop that sells whole ones.
+   */
+  const stockQuantity = (helper: string, given: unknown): number => {
+    const quantity = toQuantity(given)
+    const allowFractions = getAllowFractionalQuantities(payload)
+    if (!isValidQuantity(quantity, allowFractions)) {
+      throw new Error(`${helper}: quantity ${String(given)} is not valid, it has to be ${describeQuantityRule(allowFractions)}`)
+    }
+    return quantity
+  }
+
+  /**
+   * Tells whether `quantity` units can be ordered. A line that draws from no stock number
+   * is always available. This is a read, so two concurrent callers can both be told
+   * "available" for the last unit; `reduceInventory` is what decides.
    */
   const checkInventory = async (
     productId: DocumentId,
@@ -331,14 +356,15 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
   /**
    * Takes `quantity` units out of stock in one atomic step (see `adjustStock`) and returns
    * the product. Throws when fewer units are left, leaving the stock untouched. Does
-   * nothing for a product that does not track its quantity.
+   * nothing for a line that draws from no stock number.
    */
   const reduceInventory = async (
     productId: DocumentId,
-    quantity: number,
+    givenQuantity: number,
     variant?: string,
     options: InventoryOptions = {},
   ) => {
+    const quantity = stockQuantity('reduceInventory', givenQuantity)
     const product = await loadProduct(productId, options.req)
     const target = resolveStockTarget(product, variant)
 
@@ -363,14 +389,15 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
 
   /**
    * Puts `quantity` units back in stock in one atomic step and returns the product. Does
-   * nothing for a product that does not track its quantity.
+   * nothing for a line that draws from no stock number.
    */
   const restoreInventory = async (
     productId: DocumentId,
-    quantity: number,
+    givenQuantity: number,
     variant?: string,
     options: InventoryOptions = {},
   ) => {
+    const quantity = stockQuantity('restoreInventory', givenQuantity)
     const product = await loadProduct(productId, options.req)
     const target = resolveStockTarget(product, variant)
 

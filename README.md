@@ -41,7 +41,7 @@ const order = await ecommerce.orders.createOrderFromCart({
 
 - Setup: [Requirements](#requirements) · [Quick start](#quick-start) · [Concepts](#concepts) · [Helpers](#helpers) · [Security](#security)
 - Tasks: [Checkout](#checkout) · [Connecting payments](#connecting-payments) · [Guest checkout and order links](#guest-checkout-and-order-links) · [Showing products](#showing-products) · [Coupons](#coupons)
-- Reference: [Access control](#access-control) · [Options](#options) · [Prices, tax and totals](#prices-tax-and-totals) · [Stock](#stock) · [When an order is rejected](#when-an-order-is-rejected) · [Database support](#database-support) · [Limits and what is not included](#limits-and-what-is-not-included) · [Compared with `@payloadcms/plugin-ecommerce`](#compared-with-payloadcmsplugin-ecommerce) · [Demo, contributing and license](#demo-contributing-and-license)
+- Reference: [Access control](#access-control) · [Options](#options) · [Prices, tax and totals](#prices-tax-and-totals) · [Quantities](#quantities) · [Stock](#stock) · [When an order is rejected](#when-an-order-is-rejected) · [Database support](#database-support) · [Limits and what is not included](#limits-and-what-is-not-included) · [Compared with `@payloadcms/plugin-ecommerce`](#compared-with-payloadcmsplugin-ecommerce) · [Demo, contributing and license](#demo-contributing-and-license)
 - Other pages: [collections and fields](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md) · [helpers, options and exports](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md) · [order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md) · [database details](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)
 
 ## Requirements
@@ -170,8 +170,8 @@ When the order cannot be created (not enough stock, an invalid coupon, a product
 ## Concepts
 
 - **Customer, guest, shop admin.** A customer is whoever shops. A signed-in customer is a user of the auth collection named by the `userCollection` option (default `users`). A guest is a customer who is not signed in. A shop admin is a user for whom the `isAdmin` option returns `true`.
-- **Line.** One entry of the `items` array of a cart or an order: a product, a quantity and optionally a variant. A cart holds one line per product and variant.
-- **Variant.** One row of a product's `variants` array: `{ name, sku?, price?, inventory? }`. A line names a variant by its `name`, matched exactly. A variant without a `price` costs the product's `price`. A variant's `inventory` is a number, its own stock, unlike the product's `inventory`, which is the group `{ trackQuantity, quantity }`. A variant without the number draws from the product's `inventory.quantity`. Stock is only tracked when the product's `inventory.trackQuantity` is on, also for a variant with a number. There are no option dimensions such as size and colour.
+- **Line.** One entry of the `items` array of a cart or an order: a product, a quantity and optionally a variant. A cart holds one line per product and variant. A quantity is a whole number of at least 1, unless the shop [sells fractions](#quantities).
+- **Variant.** One row of a product's `variants` array: `{ name, sku?, price?, inventory? }`. A line names a variant by its `name`, matched exactly. A variant without a `price` costs the product's `price`. A variant's `inventory` is a number, its own stock, unlike the product's `inventory`, which is the group `{ trackQuantity, quantity }`. A variant with the number can be ordered up to that number, whether or not the product's `inventory.trackQuantity` is on, and `0` means sold out. A variant without the number follows the product: it draws from `inventory.quantity` when `trackQuantity` is on and has no limit otherwise. See [Stock](#stock). There are no option dimensions such as size and colour.
 - **Money.** Amounts are plain numbers, and there is no currency field. Use major units (`19.99`) or integer minor units (`1999` cents, with the option `roundMoney: Math.round`), and the same one for prices, shipping, tax and discounts. See [Prices, tax and totals](#prices-tax-and-totals).
 - **Guest session.** A cart belongs to a signed-in customer (`userId`) or to a guest session (`sessionId`). You create the `sessionId`, keep it in a cookie and pass it to the helpers. The plugin sets and reads no cookies.
 - **Order status and payment status.** An order's `status` is `pending`, `processing`, `shipped`, `delivered`, `cancelled` or `refunded`. Stock and coupon use follow it: `cancelled` and `refunded` release them. Its `paymentStatus` is `pending`, `paid`, `failed` or `refunded`. That one is yours to set, and the plugin never reads or changes it. Both start as `pending`.
@@ -212,21 +212,8 @@ Read this before you connect the helpers to a browser. [Checkout](#checkout) app
 - **A guest `sessionId` is the only key to a guest cart.** Make it an unguessable random value, such as `crypto.randomUUID()`, and keep it in an `httpOnly` cookie.
 - **Build `orderData` in server code.** `createOrderFromCart` prices the lines from the products and computes the subtotal itself. It stores `tax`, `shipping`, `discount`, `status` and `paymentStatus` as given, so values copied from a request body let a customer order with free shipping or as `paid`. Passing `overrideAccess: false` does not change this: the order is still created with full access.
 - **Pick the fields you send to a browser.** An order from an order helper is safe to send to the customer who placed it. A cart from a cart helper contains whole product documents, also of a product that was archived after it was added, and the result of `validateCoupon` contains the whole coupon. Every field of an `active` product is public through REST anyway, stock numbers included (see [Showing products](#showing-products)).
-- **A line without a variant is accepted, also for a product that has variants.** It is priced at the product's `price` and draws from the product's stock. A signed-in customer can save such a line to their own cart through Payload's REST API, so a check in your own route does not cover it. Give the product a `price` you are willing to sell at, or reject those lines in a hook on the carts collection, like the one below.
-- **Quantities can be fractions.** The carts collection only requires a quantity of at least 1. A cart with a quantity of `1.5` is saved, also through REST by a signed-in customer, and `createOrderFromCart` creates the order and takes 1.5 units of stock. A check in your own route does not cover the REST path. This hook on the carts collection, added with a collection extender, covers every way a cart is saved:
-
-  ```typescript
-  // Used as `payloadEcommerce({ collections: { carts: wholeQuantities } })`. `ValidationError` is
-  // exported by 'payload' and the `CollectionExtender` type by this plugin.
-  const wholeQuantities: CollectionExtender = (base) => ({
-    ...base,
-    hooks: { ...base.hooks, beforeValidate: [...(base.hooks?.beforeValidate ?? []), ({ data }) => {
-      const isWhole = (data?.items ?? []).every((line: { quantity?: unknown }) => Number.isInteger(line.quantity))
-      if (!isWhole) throw new ValidationError({ errors: [{ message: 'Quantities must be whole numbers', path: 'items' }] })
-      return data
-    }] },
-  })
-  ```
+- **A line without a variant is accepted, also for a product that has variants.** It is priced at the product's `price` and draws from the product's stock. A signed-in customer can save such a line to their own cart through Payload's REST API, so a check in your own route does not cover it. Give the product a `price` you are willing to sell at, or reject those lines in a `beforeValidate` hook that you add to the carts collection with a [collection extender](#concepts).
+- **Quantities are whole numbers.** A quantity that is not a whole number of at least 1 is rejected with `{ type: 'line', reason: 'invalid_quantity' }` wherever a cart or an order is saved: the helpers, the Local API, REST, GraphQL and the admin panel. A shop that sells by weight or length sets the option `allowFractionalQuantities: true`. See [Quantities](#quantities).
 - **Keep order creation closed.** The access rules let only shop admins create orders through REST or GraphQL, because the caller of a create decides the prices. Keep it that way if you change the rules.
 - **The default `isAdmin` trusts the fields `role` and `roles`.** It accepts a user of any auth collection, not only of `userCollection`, whose `role` is `'admin'` or whose `roles` array contains `'admin'`. Every auth collection that has one of these two fields needs field access on it, such as the one in the [quick start](#2-add-the-plugin-and-say-who-the-shop-admin-is), to keep customers from setting it.
 
@@ -246,7 +233,7 @@ export async function POST(request: NextRequest) {
   const { productId, quantity, variant } = await request.json()
   const isId = typeof productId === 'string' || typeof productId === 'number'
   const isVariant = variant === undefined || typeof variant === 'string'
-  // The carts collection accepts fractions (see Security), so whole numbers are checked here.
+  // The plugin rejects any other quantity as well. Checking here answers before the database is read.
   const isQuantity = Number.isInteger(quantity) && quantity >= 1
   if (!isId || !isVariant || !isQuantity) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
 
@@ -446,6 +433,7 @@ Every option is optional. The options type is exported as `PayloadEcommerceConfi
 | `mediaCollection` | `string` | `'media'` | The upload collection that product `images` relate to |
 | `collections.products`, `.categories`, `.orders`, `.carts`, `.coupons` | `string \| CollectionExtender` | `'products'`, `'categories'`, `'orders'`, `'carts'`, `'coupons'` | A string renames the collection, a function is a [collection extender](#concepts). The helpers follow a rename. Your own calls, such as `payload.update({ collection: 'orders' })`, have to use the new slug |
 | `roundMoney` | `(amount: number) => number` | two decimals | Rounds every amount the plugin calculates. Pass `Math.round` for prices in integer cents |
+| `allowFractionalQuantities` | `boolean` | `false` | With `true`, a cart or order line can have a quantity that is not a whole number, such as 0.25 or 1.5, for a shop that sells by weight or length. See [Quantities](#quantities) |
 | `hooks.calculateTax` | `(orderData) => number \| Promise<number>` | none | Returns the tax of an order. See [Prices, tax and totals](#prices-tax-and-totals) |
 | `hooks.beforeCreateOrder` | `(order) => Promise<order>` | none | Receives the data of a new order, with the fields of the orders collection, before its total is computed. Returns the data to save, for example with a handling fee added to `shipping`. A throw fails the create before anything is written |
 | `hooks.afterCreateOrder` | `(order) => Promise<void>` | none | Runs after the order's stock was taken and its coupon use counted. A throw undoes the create: no order is stored, and the stock and the coupon use are released. Do not send emails here: a mailer that throws cancels the order, and on a database with transactions the email can go out for an order that is rolled back afterwards |
@@ -485,9 +473,36 @@ To show the discount before the order exists, run the same checks with `ecommerc
 
 It returns `{ valid, discount, freeShipping, reason?, coupon? }`. `reason` says why a coupon is not valid, and is one of the `coupon` reasons under [When an order is rejected](#when-an-order-is-rejected). `coupon` is the whole coupon document, which is not for the browser.
 
+## Quantities
+
+The quantity of a cart or order line is a whole number of at least 1. Anything else is rejected with `{ type: 'line', reason: 'invalid_quantity' }`: a fraction, `NaN`, `Infinity`, and text that is not a whole number. This holds for `addToCart` and `updateCartItem`, for a cart or an order saved through the Local API, REST, GraphQL or the admin panel, and for `createOrderFromCart`. `updateCartItem` still removes the line for a quantity of 0 or less.
+
+A shop that sells by weight or length turns fractions on for all of its products:
+
+```typescript
+payloadEcommerce({ allowFractionalQuantities: true })
+```
+
+- A quantity is then a number above 0 with at most six decimals, so `0.25` and `1.005` are accepted and `0` and `1/3` are not. Round a computed quantity before you pass it.
+- A line's total is the unit price times the quantity, rounded with `roundMoney`. Half of the smallest unit rounds up: 0.5 at 19.99 is 10.00. The exported `calculateLineTotal(price, quantity, roundMoney)` is the function the plugin uses.
+- Stock numbers can be fractions too. The plugin rounds a stock number to six decimals whenever an order changes it, so three orders of 0.1 take a stock of 0.3 to exactly 0.
+- The option is for the whole shop. To sell some products per piece, check their quantities in your own route or in a hook on the carts collection.
+
+A cart that already holds a quantity the shop no longer accepts, for example 1.5 from before the option was turned off, keeps working: other lines can be added and removed. `createOrderFromCart` rejects the order with `invalid_quantity` and the product of that line until the customer sets the line to a valid quantity with `updateCartItem` or removes it. An order that was stored with such a quantity can still be updated, cancelled and refunded, and gives back the units it took.
+
 ## Stock
 
-Products with `inventory.trackQuantity` have stock, and a tracked product cannot be ordered beyond it. When an order is created with any status except `cancelled` or `refunded`, the plugin checks the stock, rejects an order that asks for more than is available, and takes the stock. When the order's `status` changes to `cancelled` or `refunded`, its stock and coupon use are released, once, also when it is cancelled twice by a double submit. The read-only order fields `inventoryReduced` and `couponUsageCounted` record what an order still holds.
+A line draws from one stock number, or from none:
+
+| The line | `inventory.trackQuantity` on | `inventory.trackQuantity` off |
+| --- | --- | --- |
+| Names a variant that has an `inventory` number | The variant's number | The variant's number |
+| Names a variant whose `inventory` is empty | The product's `inventory.quantity` | No stock: any quantity can be ordered |
+| Names no variant | The product's `inventory.quantity` | No stock: any quantity can be ordered |
+
+A variant's own number always counts. `trackQuantity` only decides whether the product's `inventory.quantity` is used, and a variant number of `0` means that variant is sold out. To sell a variant without a limit, leave its `inventory` empty on a product with `trackQuantity` off. `inventory.lowStockThreshold` is a field for your own use and changes nothing here. There are no backorders: a line cannot be ordered beyond its stock number.
+
+When an order is created with any status except `cancelled` or `refunded`, the plugin checks the stock of every line, rejects an order that asks for more than is available, and takes the stock. When the order's `status` changes to `cancelled` or `refunded`, its stock and coupon use are released, once, also when it is cancelled twice by a double submit. The read-only order fields `inventoryReduced` and `couponUsageCounted` record what an order still holds.
 
 ## When an order is rejected
 
@@ -496,12 +511,12 @@ A rejected order fails with an `OrderRejectedError`, whether it was created with
 | `type` | `reason` | Also on the object |
 | --- | --- | --- |
 | `stock` | `out_of_stock` | `product`, `variant?`, `requested`, `available?` |
-| `line` | `unknown_variant`, `product_unavailable` (the product is not `active` or does not exist) | `product`, `variant?` |
+| `line` | `unknown_variant`, `product_unavailable` (the product is not `active` or does not exist), `invalid_quantity` (see [Quantities](#quantities)) | `product`, `variant?`, `quantity?` |
 | `coupon` | `not_found`, `inactive`, `not_yet_valid`, `expired`, `usage_limit`, `customer_required`, `customer_limit`, `min_purchase`, `not_applicable` | `minPurchase?` |
 | `amount` | `subtotal_mismatch`: your server code passed an `orderData.subtotal` that differs from the cart's lines. Leave `subtotal` out | `expected`, `received` |
 | `cart` | `checkout_in_progress` (another `createOrderFromCart` call holds the cart), `already_ordered` (an order was made from the cart and it has not changed since) | |
 
-A cart rejects a new line with the same error when the product does not have the variant named, does not exist or is not `active`. It also rejects a change to its lines while it is being checked out. `getOrderRejection` therefore reads the reason from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
+A cart rejects a new line with the same error when the product does not have the variant named, does not exist or is not `active`, and a new or changed line whose quantity is not valid. It also rejects a change to its lines while it is being checked out. `getOrderRejection` therefore reads the reason from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
 
 ## Database support
 
@@ -531,6 +546,7 @@ Behaviour to plan for:
 
 - **A second checkout of the same cart is rejected**, with `checkout_in_progress` or `already_ordered`. A checkout that stopped halfway, for example because the process died, holds its cart for 15 minutes.
 - **Unpaid orders keep their stock** until you cancel them. See [Connecting payments](#connecting-payments).
+- **Carts and orders cannot have drafts.** The plugin claims a cart for checkout, and an order for the release of its stock, with a statement that Payload's drafts would undo. A config that turns `versions.drafts` on for the carts or the orders collection throws at startup with an error that names the collection. Versions without drafts work, and so do drafts on products, categories and coupons.
 - **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected.
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
 - **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and [create a new one](#connecting-payments) instead.

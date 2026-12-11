@@ -1,4 +1,4 @@
-import type { CollectionConfig, Config } from 'payload'
+import type { CollectionConfig, Config, Payload } from 'payload'
 
 import { warnIfNoTransactions } from '@xtr-dev/payload-tx'
 
@@ -17,6 +17,43 @@ import { DEFAULT_ECOMMERCE_SLUGS, ECOMMERCE_CUSTOM_KEY } from './lib/slugs.js'
 const PLUGIN_PACKAGE_NAME = '@xtr-dev/payload-ecommerce'
 
 /**
+ * Throws when a collection the plugin claims documents in has drafts (`versions.drafts`).
+ *
+ * The checkout claim on a cart and the release of a cancelled order's stock and coupon
+ * use are each one conditional statement sent straight to the document's row
+ * (`claimUpdate` of `@xtr-dev/payload-tx`). With drafts, Payload reads a document at the
+ * start of every update from its latest version, which that statement does not change,
+ * and writes the old value back. `claimUpdate` therefore refuses such a collection with
+ * an error, on every call. Without this check a shop would start normally and then fail
+ * every checkout or every cancellation, so the configuration is refused at startup with
+ * the collection, the reason and the fix in one message.
+ *
+ * Versions without drafts are accepted: Payload then reads the collection's own row.
+ * `versions` is taken as written in a collection config and as Payload sanitized it:
+ * `true` or an object without `drafts` means versions only.
+ */
+const assertNoDrafts = (slug: string, versions: unknown, consequence: string): void => {
+  const hasDrafts =
+    typeof versions === 'object' && versions !== null && Boolean((versions as { drafts?: unknown }).drafts)
+  if (!hasDrafts) {
+    return
+  }
+
+  throw new Error(
+    `${PLUGIN_PACKAGE_NAME}: collection "${slug}" has drafts enabled (versions.drafts), which is not supported. ` +
+      `${consequence} by one statement written straight to the database, and with drafts Payload reads and updates ` +
+      'a document through its latest version, so the next save would undo that statement. ' +
+      `Remove \`versions.drafts\` from "${slug}" (the function passed as the plugin's \`collections\` option, ` +
+      'or the plugin that adds it). Versions without drafts are supported.',
+  )
+}
+
+/** What the plugin claims on a cart, for the message of `assertNoDrafts`. */
+const CART_CLAIM = 'createOrderFromCart claims a cart for one checkout'
+/** What the plugin claims on an order, for the message of `assertNoDrafts`. */
+const ORDER_CLAIM = 'A cancelled or refunded order gives its stock and coupon use back exactly once'
+
+/**
  * Receives one of the plugin's collections, with its default access rules, and returns the
  * collection to use: add fields or hooks, replace `access`, or return another `slug` to
  * rename it. It is called twice while the config is built (once to learn the slug, once
@@ -32,7 +69,8 @@ export type { EcommerceAccess, IsAdmin } from './lib/access.js'
 export { ECOMMERCE_CUSTOM_KEY, getEcommerceSlugs } from './lib/slugs.js'
 export type { EcommerceSlugs } from './lib/slugs.js'
 export { toDocumentId } from './lib/ids.js'
-export { getRoundMoney, roundToTwoDecimals } from './lib/money.js'
+export { calculateLineTotal, getRoundMoney, roundToTwoDecimals } from './lib/money.js'
+export { isValidQuantity, QUANTITY_DECIMALS } from './lib/quantity.js'
 export type { RoundMoney } from './lib/money.js'
 export type { OrderAddress } from './lib/orders.js'
 export type {
@@ -131,6 +169,19 @@ export type PayloadEcommerceConfig = {
    */
   mediaCollection?: string
 
+  /**
+   * Lets cart and order lines have a quantity that is not a whole number, for a shop
+   * that sells by weight or length (0.25 kg, 1.5 m). Default: `false`, where every
+   * quantity has to be a whole number of at least 1 and anything else is refused with
+   * `{ type: 'line', reason: 'invalid_quantity' }`.
+   *
+   * With `true`, a quantity is any number above 0 with at most six decimals. It applies
+   * to the whole shop, not per product. Line totals are `roundMoney(price × quantity)`,
+   * and stock numbers are rounded to six decimals when an order changes them, so that
+   * 0.3 − 0.1 − 0.1 − 0.1 leaves exactly 0. Only the boolean `true` switches it on.
+   */
+  allowFractionalQuantities?: boolean
+
   hooks?: {
     /**
      * Called with the data of a new order after the coupon and tax were applied and before
@@ -194,6 +245,8 @@ export const payloadEcommerce =
       userCollection = DEFAULT_ECOMMERCE_SLUGS.users,
     } = pluginOptions
 
+    const allowFractionalQuantities = pluginOptions.allowFractionalQuantities === true
+
     const access = createEcommerceAccess(isAdmin, userCollection)
 
     /**
@@ -204,10 +257,16 @@ export const payloadEcommerce =
      */
     const buildCollections = (slugs: EcommerceSlugs): Record<keyof typeof collectionOptions, CollectionConfig> => {
       const base = {
-        carts: { ...createCarts(slugs, access.cartOwnerField), access: access.carts },
+        carts: {
+          ...createCarts(slugs, access.cartOwnerField, { allowFractionalQuantities }),
+          access: access.carts,
+        },
         categories: { ...createCategories(slugs), access: access.categories },
         coupons: { ...createCoupons(slugs), access: access.coupons },
-        orders: { ...createOrders(pluginOptions, slugs), access: access.orders },
+        orders: {
+          ...createOrders({ allowFractionalQuantities, hooks: pluginOptions.hooks }, slugs),
+          access: access.orders,
+        },
         products: { ...createProducts(slugs), access: access.products },
       }
 
@@ -240,6 +299,14 @@ export const payloadEcommerce =
     }
     const collections = buildCollections(slugs)
 
+    // Checked here for what this plugin's own options turn on, and again in onInit for
+    // what a plugin listed later adds. `createOrderFromCart` claims the cart also when
+    // the plugin is disabled; orders are only claimed by the hooks a disabled plugin lacks.
+    assertNoDrafts(slugs.carts, collections.carts.versions, CART_CLAIM)
+    if (!disabled) {
+      assertNoDrafts(slugs.orders, collections.orders.versions, ORDER_CLAIM)
+    }
+
     config.collections = [
       ...(config.collections ?? []),
       collections.products,
@@ -253,10 +320,29 @@ export const payloadEcommerce =
     // and hooks and helpers the money rounding. Recorded also when the plugin is disabled,
     // because the collections still exist. `custom` is never sent to the browser, so it
     // can hold a function.
-    const customConfig: EcommerceCustomConfig = { roundMoney, slugs }
+    const customConfig: EcommerceCustomConfig = { allowFractionalQuantities, roundMoney, slugs }
     config.custom = { ...config.custom, [ECOMMERCE_CUSTOM_KEY]: customConfig }
 
+    /**
+     * The same check as at config time, on the collections as Payload runs them: a plugin
+     * listed after this one, or the host's own code, can still have turned drafts on.
+     * It runs before the host's onInit, so nothing is seeded or served by a shop that
+     * cannot check out. An instance that has no such collection is left alone.
+     */
+    const assertNoDraftsAtStartup = (payload: Payload): void => {
+      assertNoDrafts(slugs.carts, payload.collections?.[slugs.carts]?.config?.versions, CART_CLAIM)
+      if (!disabled) {
+        assertNoDrafts(slugs.orders, payload.collections?.[slugs.orders]?.config?.versions, ORDER_CLAIM)
+      }
+    }
+
     if (disabled) {
+      const hostOnInit = config.onInit
+      config.onInit = async (payload) => {
+        assertNoDraftsAtStartup(payload)
+        await hostOnInit?.(payload)
+      }
+
       return config
     }
 
@@ -266,6 +352,7 @@ export const payloadEcommerce =
     // once at startup. The host's own onInit runs first, as it would without the plugin.
     const hostOnInit = config.onInit
     config.onInit = async (payload) => {
+      assertNoDraftsAtStartup(payload)
       await hostOnInit?.(payload)
       try {
         await warnIfNoTransactions(payload, { plugin: PLUGIN_PACKAGE_NAME })
@@ -274,19 +361,6 @@ export const payloadEcommerce =
         // could not be worked out must not keep Payload from starting.
         payload.logger.debug(
           `[payload-ecommerce] Could not check whether the database has transactions: ${error instanceof Error ? error.message : String(error)}`,
-        )
-      }
-
-      // The checkout claim on a cart is one statement sent straight to the cart's row.
-      // A collection with drafts is read from and written through its versions, which
-      // that statement does not touch, so the next save of the cart would put the old
-      // value back and the claim would protect nothing. Only a host's extender can turn
-      // drafts on for carts, and it is told here rather than after a double order.
-      const cartVersions = collections.carts.versions
-      if (typeof cartVersions === 'object' && cartVersions.drafts) {
-        payload.logger.warn(
-          `[payload-ecommerce] Collection "${slugs.carts}" has drafts enabled. createOrderFromCart cannot reliably claim such a cart, ` +
-            'so two simultaneous checkouts of one cart can both create an order. Turn drafts off for carts.',
         )
       }
     }

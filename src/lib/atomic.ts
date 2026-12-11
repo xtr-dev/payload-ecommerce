@@ -14,6 +14,8 @@ import {
 
 import type { DocumentId } from './relationships.js'
 
+import { getAllowFractionalQuantities, QUANTITY_DECIMALS, roundQuantity } from './quantity.js'
+
 /**
  * Atomic counter updates for stock and coupon usage.
  *
@@ -52,7 +54,7 @@ interface MongooseInternals {
     {
       updateOne: (
         filter: Record<string, unknown>,
-        update: Record<string, unknown>,
+        update: Array<Record<string, unknown>> | Record<string, unknown>,
         options: Record<string, unknown>,
       ) => Promise<{ matchedCount?: number }>
     }
@@ -104,7 +106,8 @@ const runMongoUpdate = async (
   payload: Payload,
   collection: string,
   filter: Record<string, unknown>,
-  update: Record<string, unknown>,
+  /** An update document, or an aggregation pipeline when the new value is computed. */
+  update: Array<Record<string, unknown>> | Record<string, unknown>,
   req?: PayloadRequest,
 ): Promise<boolean> => {
   const model = (payload.db as unknown as MongooseInternals).collections?.[collection]
@@ -141,14 +144,69 @@ export interface AdjustStockParams {
  * Adds `delta` units to a product's (or variant's) stock in one atomic step. Returns
  * `false`, leaving the stock untouched, when units are being removed and fewer are left
  * than requested, or when the product or variant does not exist.
+ *
+ * Whole units are added as they are. When `delta` has decimals, or the shop sells
+ * fractions (`allowFractionalQuantities`) and the stock may therefore have them, the new
+ * stock is rounded to `QUANTITY_DECIMALS` in the same statement. SQLite and MongoDB keep
+ * these numbers in binary floating point, where 0.3 − 0.1 − 0.1 − 0.1 is not 0 but
+ * 5.5e-17 or −2.7e-17: the first refuses the next order for what should be left, and the
+ * second is a negative stock that the products collection refuses to save.
  */
 export const adjustStock = async (
   payload: Payload,
   { productsSlug, productId, variant, delta, req }: AdjustStockParams,
 ): Promise<boolean> => {
   const needed = delta < 0 ? -delta : 0
+  const rounds = !Number.isInteger(delta) || getAllowFractionalQuantities(payload)
 
   if (usesMongoose(payload)) {
+    if (variant !== undefined && rounds) {
+      // A computed value needs a pipeline, and a pipeline cannot address "the array
+      // element the filter matched", so the variants are mapped and the one meant is
+      // replaced. Its condition repeats the filter's, which keeps a variant that is
+      // short from being changed when another row carries the same name.
+      const isTarget = {
+        $and: [
+          { $eq: ['$$row.name', variant] },
+          { $isNumber: '$$row.inventory' },
+          ...(needed > 0 ? [{ $gte: ['$$row.inventory', needed] }] : []),
+        ],
+      }
+      return await runMongoUpdate(
+        payload,
+        productsSlug,
+        {
+          _id: productId,
+          variants: { $elemMatch: { name: variant, inventory: needed > 0 ? { $gte: needed } : { $type: 'number' } } },
+        },
+        [
+          {
+            $set: {
+              variants: {
+                $map: {
+                  as: 'row',
+                  in: {
+                    $cond: [
+                      isTarget,
+                      {
+                        $mergeObjects: [
+                          '$$row',
+                          { inventory: { $round: [{ $add: ['$$row.inventory', delta] }, QUANTITY_DECIMALS] } },
+                        ],
+                      },
+                      '$$row',
+                    ],
+                  },
+                  input: '$variants',
+                },
+              },
+            },
+          },
+        ],
+        req,
+      )
+    }
+
     if (variant !== undefined) {
       // $inc fails on a null value, so the variant must hold a number; callers only target
       // a variant whose inventory is numeric (see resolveStockTarget).
@@ -168,7 +226,15 @@ export const adjustStock = async (
       payload,
       productsSlug,
       { _id: productId, 'inventory.quantity': needed > 0 ? { $gte: needed } : { $type: 'number' } },
-      { $inc: { 'inventory.quantity': delta } },
+      rounds
+        ? [
+            {
+              $set: {
+                'inventory.quantity': { $round: [{ $add: ['$inventory.quantity', delta] }, QUANTITY_DECIMALS] },
+              },
+            },
+          ]
+        : { $inc: { 'inventory.quantity': delta } },
       req,
     )
     if (adjusted || needed > 0) {
@@ -207,11 +273,13 @@ export const adjustStock = async (
         ? `"_parent_id" = ${sqlIdLiteral(payload, productId)} AND "name" = ${sqlLiteral(payload, variant)}`
         : `"id" = ${sqlIdLiteral(payload, productId)}`
     const enough = needed > 0 ? ` AND COALESCE(${column}, 0) >= ${sqlLiteral(payload, needed)}` : ''
+    const sum = `COALESCE(${column}, 0) + ${sqlLiteral(payload, delta)}`
+    const next = rounds ? `ROUND(${sum}, ${sqlLiteral(payload, QUANTITY_DECIMALS)})` : sum
 
     return await executeSqlUpdate(
       payload,
       req,
-      `UPDATE ${table} SET ${column} = COALESCE(${column}, 0) + ${sqlLiteral(payload, delta)} WHERE ${row}${enough} RETURNING "id"`,
+      `UPDATE ${table} SET ${column} = ${next} WHERE ${row}${enough} RETURNING "id"`,
     )
   }
 
@@ -235,7 +303,7 @@ export const adjustStock = async (
     if (index === -1 || (variants[index].inventory || 0) < needed) {
       return false
     }
-    variants[index] = { ...variants[index], inventory: (variants[index].inventory || 0) + delta }
+    variants[index] = { ...variants[index], inventory: roundQuantity((variants[index].inventory || 0) + delta) }
     await payload.update({ id: productId, collection: productsSlug, data: { variants }, overrideAccess: true, req })
     return true
   }
@@ -247,7 +315,7 @@ export const adjustStock = async (
   await payload.update({
     id: productId,
     collection: productsSlug,
-    data: { inventory: { ...product.inventory, quantity: quantity + delta } },
+    data: { inventory: { ...product.inventory, quantity: roundQuantity(quantity + delta) } },
     overrideAccess: true,
     req,
   })
