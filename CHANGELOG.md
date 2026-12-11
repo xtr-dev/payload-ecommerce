@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.3.2](https://github.com/xtr-dev/payload-ecommerce/compare/v0.3.1...v0.3.2) - 2026-12-11
+
+### Fixes
+- **atomic:** keep variant names and text ids inside their SQL literals, and a refused statement from ending its transaction ([#34](https://github.com/xtr-dev/payload-ecommerce/issues/34)) ([4e70302](https://github.com/xtr-dev/payload-ecommerce/commit/4e70302ac57b2bedad739f8f50145273f45d761d))
+
 ## [0.3.1](https://github.com/xtr-dev/payload-ecommerce/compare/v0.3.0...v0.3.1) - 2026-12-10
 
 ### Fixes
