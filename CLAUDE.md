@@ -11,7 +11,7 @@ This file provides guidance to Claude Code when working in the @xtr-dev/payload-
 - **Framework**: PayloadCMS plugin, peer range `^3.37.0`. The dev environment and lockfile use Payload 3.94.2 / Next 16 / vitest 4; the CI jobs "Test (oldest supported Payload)" and "Test (Postgres, oldest supported Payload)" reinstall 3.37.0 and run the suites, so do not use a Payload API newer than 3.37 without a guard (see the schedule test in `dev/renamed.spec.ts`)
 - **Build**: SWC for fast transpilation
 - **Package Manager**: pnpm
-- **Dependencies**: none at runtime. @xtr-dev/payload-billing is a dev dependency used by the demo in `dev/` (payment integration)
+- **Dependencies**: `@xtr-dev/payload-tx` at runtime (transaction lookup, atomic statements, startup warning). @xtr-dev/payload-billing is a dev dependency used by the demo in `dev/` (payment integration)
 
 ## Development Commands
 
