@@ -68,6 +68,14 @@ export const couponResult = async (): Promise<void> => {
   }
 }
 
+// Products that are not for sale are asked for with a boolean, which text from a request is not.
+export const productStatus = async (): Promise<void> => {
+  await ecommerce.products.getProduct(1, { allowAnyStatus: true })
+  await ecommerce.products.getProducts({ allowAnyStatus: true, status: 'draft' })
+  // @ts-expect-error -- the option is a boolean, so a value from a query string does not compile.
+  await ecommerce.products.getProducts({ allowAnyStatus: 'true', status: 'draft' })
+}
+
 // A named document type wins over the generated one, per collection.
 interface ExtendedOrder extends Order {
   giftMessage: string
