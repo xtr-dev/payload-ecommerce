@@ -2919,6 +2919,350 @@ describe('Ecommerce Plugin integration tests', () => {
         expect(bobsCart.items).toHaveLength(1)
       })
     })
+
+    describe('cart and order lines are checked against the product', () => {
+      let carol: any
+      let variantSeq = 0
+
+      // Base price 100 with 5 in stock. "Large" costs more and is sold out; "Small" has
+      // the product's price and its own stock. A line that names neither must not be
+      // sold at 100 from the product's 5.
+      const createVariantProduct = async (extra: Record<string, unknown> = {}) =>
+        await payload.create({
+          collection: 'products',
+          data: {
+            inventory: { quantity: 5, trackQuantity: true },
+            price: 100,
+            status: 'active',
+            title: `Line Check ${run} ${(variantSeq += 1)}`,
+            variants: [
+              { name: 'Large', inventory: 0, price: 150 },
+              { name: 'Small', inventory: 3 },
+            ],
+            ...extra,
+          },
+        })
+
+      const stockOf = async (product: { id: number | string }) => {
+        const stored = await payload.findByID({ id: product.id, collection: 'products', depth: 0 })
+        return {
+          quantity: stored.inventory?.quantity,
+          ...Object.fromEntries((stored.variants || []).map((variant: any) => [variant.name, variant.inventory])),
+        }
+      }
+
+      const ordersContaining = async (product: { id: number | string }) =>
+        (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } }))
+          .totalDocs
+
+      /** A cart of its own for every test, so one test's lines never reach another. */
+      const sessionOf = (name: string) => `line-check-${name}-${run}`
+
+      const unknownNames = ['large', 'Large ', ' Large', 'XXL-does-not-exist']
+
+      beforeAll(async () => {
+        carol = await payload.create({
+          collection: 'users',
+          data: { email: `carol-${run}@example.com`, password, role: 'customer' },
+        })
+      })
+
+      test('a customer cannot save a cart line over REST with a variant name the product does not have', async () => {
+        const product = await createVariantProduct()
+
+        for (const variant of unknownNames) {
+          const created = await rest('POST', 'carts', {
+            body: { items: [{ product: product.id, quantity: 1, variant }], user: carol.id },
+            user: carol,
+          })
+          expect(created.status, variant).toBe(400)
+          expect(created.json.errors[0].name).toBe('ValidationError')
+          expect(getOrderRejection(created.json.errors[0]), variant).toEqual({
+            type: 'line',
+            reason: 'unknown_variant',
+            product: product.id,
+            variant,
+          })
+        }
+        expect((await payload.count({ collection: 'carts', where: { user: { equals: carol.id } } })).totalDocs).toBe(0)
+
+        // The exact name is accepted and priced as that variant; so is no variant at all.
+        const cart = await rest('POST', 'carts', {
+          body: {
+            items: [
+              { product: product.id, quantity: 1, variant: 'Large' },
+              { product: product.id, quantity: 1 },
+            ],
+            user: carol.id,
+          },
+          user: carol,
+        })
+        expect(cart.status).toBe(201)
+        expect(cart.json.doc.subtotal).toBe(250)
+
+        // Adding a line to the cart that exists is refused the same way and changes nothing.
+        for (const variant of unknownNames) {
+          const patched = await rest('PATCH', `carts/${cart.json.doc.id}`, {
+            body: {
+              items: [
+                { product: product.id, quantity: 1, variant: 'Large' },
+                { product: product.id, quantity: 1 },
+                { product: product.id, quantity: 1, variant },
+              ],
+            },
+            user: carol,
+          })
+          expect(patched.status, variant).toBe(400)
+          expect(getOrderRejection(patched.json.errors[0]), variant).toMatchObject({ reason: 'unknown_variant' })
+        }
+        const stored = await payload.findByID({ id: cart.json.doc.id, collection: 'carts', depth: 0 })
+        expect(stored.items).toHaveLength(2)
+        expect(stored.subtotal).toBe(250)
+      })
+
+      test('addToCart refuses a variant name the product does not have', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createVariantProduct()
+        const sessionId = sessionOf('helper-variant')
+
+        for (const variant of unknownNames) {
+          const rejection = await ecommerce.cart
+            .addToCart({ productId: product.id, quantity: 1, sessionId, variant })
+            .catch((thrown) => thrown)
+          expect(rejection, variant).toBeInstanceOf(OrderRejectedError)
+          expect(rejection.message).toBe(`"${product.title}" has no variant "${variant}"`)
+          expect(getOrderRejection(rejection)).toEqual({
+            type: 'line',
+            reason: 'unknown_variant',
+            product: product.id,
+            variant,
+          })
+        }
+        expect(await ecommerce.cart.getCart(undefined, sessionId)).toBeNull()
+
+        // The same goes for a second line in a cart that already exists.
+        const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Small' })
+        await expect(
+          ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'small' }),
+        ).rejects.toThrow('has no variant "small"')
+        expect((await ecommerce.cart.getCart(undefined, sessionId)).items).toHaveLength(1)
+        expect(cart.subtotal).toBe(100)
+      })
+
+      test('a line that names a variant of a product without variants is refused', async () => {
+        const ecommerce = getEcommerce(payload)
+        const plain = await createVariantProduct({ variants: [] })
+
+        const viaRest = await rest('POST', 'carts', {
+          body: { items: [{ product: plain.id, quantity: 1, variant: 'Large' }], user: carol.id },
+          user: carol,
+        })
+        expect(viaRest.status).toBe(400)
+        expect(getOrderRejection(viaRest.json.errors[0])).toEqual({
+          type: 'line',
+          reason: 'unknown_variant',
+          product: plain.id,
+          variant: 'Large',
+        })
+
+        await expect(
+          ecommerce.cart.addToCart({ productId: plain.id, quantity: 1, sessionId: sessionOf('plain'), variant: 'Large' }),
+        ).rejects.toThrow('has no variant "Large"')
+
+        // An empty variant is no variant, as it is when cart lines are compared.
+        const cart = await payload.create({
+          collection: 'carts',
+          data: {
+            items: [{ product: plain.id, quantity: 2, variant: '' }],
+            sessionId: sessionOf('plain-empty'),
+          },
+        })
+        expect(cart.subtotal).toBe(200)
+      })
+
+      test('an order is refused for a variant name the product does not have and takes no stock', async () => {
+        const product = await createVariantProduct()
+        const before = await stockOf(product)
+        const orderBody = (variant: string) => ({
+          items: [{ price: 100, product: product.id, quantity: 1, total: 100, variant }],
+          shippingAddress: address,
+          subtotal: 100,
+        })
+
+        for (const variant of unknownNames) {
+          const rejection = await payload
+            .create({ collection: 'orders', data: orderBody(variant) })
+            .catch((thrown) => thrown)
+          expect(rejection, variant).toBeInstanceOf(OrderRejectedError)
+          expect(getOrderRejection(rejection)).toEqual({
+            type: 'line',
+            reason: 'unknown_variant',
+            product: product.id,
+            variant,
+          })
+
+          const viaRest = await rest('POST', 'orders', { body: orderBody(variant), user: admin })
+          expect(viaRest.status, variant).toBe(400)
+          expect(getOrderRejection(viaRest.json.errors[0])).toMatchObject({ reason: 'unknown_variant', variant })
+        }
+
+        // An order that is created as cancelled holds no stock, and is checked all the same.
+        await expect(
+          payload.create({ collection: 'orders', data: { ...orderBody('large'), status: 'cancelled' } }),
+        ).rejects.toThrow('has no variant "large"')
+
+        expect(await ordersContaining(product)).toBe(0)
+        expect(await stockOf(product)).toEqual(before)
+
+        // The real names still work: "Large" is sold out, "Small" takes its own stock.
+        await expect(payload.create({ collection: 'orders', data: orderBody('Large') })).rejects.toThrow(
+          'Not enough stock',
+        )
+        await payload.create({ collection: 'orders', data: orderBody('Small') })
+        expect(await stockOf(product)).toEqual({ ...before, Small: 2 })
+      })
+
+      test('a customer cannot put a draft or archived product in a cart', async () => {
+        const ecommerce = getEcommerce(payload)
+
+        for (const status of ['draft', 'archived']) {
+          const hidden = await createVariantProduct({ price: 777, status, variants: [] })
+
+          const created = await rest('POST', 'carts', {
+            body: { items: [{ product: hidden.id, quantity: 1 }], user: carol.id },
+            user: carol,
+          })
+          expect(created.status, status).toBe(400)
+          expect(getOrderRejection(created.json.errors[0]), status).toEqual({
+            type: 'line',
+            reason: 'product_unavailable',
+            product: hidden.id,
+          })
+          // Neither the price nor the title of a product the customer cannot read leaks.
+          expect(JSON.stringify(created.json)).not.toContain('777')
+          expect(JSON.stringify(created.json)).not.toContain(hidden.title)
+
+          const patched = await rest('PATCH', `carts/${aliceCart.id}`, {
+            body: { items: [{ product: hidden.id, quantity: 1 }] },
+            user: alice,
+          })
+          expect(patched.status, status).toBe(400)
+          expect(JSON.stringify(patched.json)).not.toContain('777')
+
+          const rejection = await ecommerce.cart
+            .addToCart({ productId: hidden.id, quantity: 1, sessionId: sessionOf(`hidden-${status}`) })
+            .catch((thrown) => thrown)
+          expect(rejection.message).toBe(`Product ${hidden.id} is not available`)
+          expect(getOrderRejection(rejection)).toEqual({
+            type: 'line',
+            reason: 'product_unavailable',
+            product: hidden.id,
+          })
+          expect(await ecommerce.cart.getCart(undefined, sessionOf(`hidden-${status}`))).toBeNull()
+        }
+      })
+
+      test('a cart that holds a product which is no longer active stays usable and is refused at checkout', async () => {
+        const ecommerce = getEcommerce(payload)
+        const withdrawn = await createVariantProduct()
+        const staying = await createVariantProduct()
+        const sessionId = sessionOf('withdrawn')
+
+        await ecommerce.cart.addToCart({ productId: withdrawn.id, quantity: 1, sessionId, variant: 'Small' })
+        let cart = await ecommerce.cart.addToCart({ productId: staying.id, quantity: 1, sessionId, variant: 'Small' })
+        await payload.update({ id: withdrawn.id, collection: 'products', data: { status: 'archived' } })
+        const before = await stockOf(withdrawn)
+
+        const rejection = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+          .catch((thrown) => thrown)
+        expect(rejection).toBeInstanceOf(OrderRejectedError)
+        expect(rejection.message).toBe(`Product ${withdrawn.id} is not available`)
+        expect(getOrderRejection(rejection)).toEqual({
+          type: 'line',
+          reason: 'product_unavailable',
+          product: withdrawn.id,
+        })
+        expect(await ordersContaining(withdrawn)).toBe(0)
+        expect(await ordersContaining(staying)).toBe(0)
+        expect(await stockOf(withdrawn)).toEqual(before)
+        expect((await ecommerce.cart.getCart(undefined, sessionId)).items).toHaveLength(2)
+
+        // The line that was saved while the product was for sale does not block the cart:
+        // other lines can be changed, and removing it makes the cart orderable again.
+        cart = await ecommerce.cart.updateCartItem({
+          cartId: cart.id,
+          productId: staying.id,
+          quantity: 2,
+          variant: 'Small',
+        })
+        expect(cart.items).toHaveLength(2)
+        // But it cannot be added again once it is gone, nor as another line.
+        await expect(
+          ecommerce.cart.addToCart({ productId: withdrawn.id, quantity: 1, sessionId }),
+        ).rejects.toThrow(`Product ${withdrawn.id} is not available`)
+
+        cart = await ecommerce.cart.removeFromCart({ cartId: cart.id, productId: withdrawn.id, variant: 'Small' })
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { shippingAddress: address },
+        })
+        expect(order.items).toHaveLength(1)
+        expect(order.subtotal).toBe(200)
+      })
+
+      test('a cart line whose variant was renamed on the product afterwards is refused at checkout', async () => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createVariantProduct()
+        const sessionId = sessionOf('renamed')
+
+        let cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
+        expect(cart.subtotal).toBe(150)
+        await payload.update({
+          id: product.id,
+          collection: 'products',
+          data: { variants: [{ name: 'Extra Large', inventory: 0, price: 150 }, { name: 'Small', inventory: 3 }] },
+        })
+
+        // The stored line is left alone when the cart is saved for another reason.
+        cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Small' })
+        expect(cart.items).toHaveLength(2)
+
+        const rejection = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(rejection)).toEqual({
+          type: 'line',
+          reason: 'unknown_variant',
+          product: product.id,
+          variant: 'Large',
+        })
+        expect(await ordersContaining(product)).toBe(0)
+        expect(await stockOf(product)).toEqual({ quantity: 5, 'Extra Large': 0, Small: 3 })
+      })
+
+      test('an order whose variant was renamed on the product afterwards can still be updated and cancelled', async () => {
+        const product = await createVariantProduct()
+        const order = await payload.create({
+          collection: 'orders',
+          data: {
+            items: [{ price: 100, product: product.id, quantity: 1, total: 100, variant: 'Small' }],
+            shippingAddress: address,
+            subtotal: 100,
+          },
+        })
+        await payload.update({
+          id: product.id,
+          collection: 'products',
+          data: { variants: [{ name: 'S', inventory: 2 }] },
+        })
+
+        const shipped = await payload.update({ id: order.id, collection: 'orders', data: { status: 'shipped' } })
+        expect(shipped.status).toBe('shipped')
+        const cancelled = await payload.update({ id: order.id, collection: 'orders', data: { status: 'cancelled' } })
+        expect(cancelled).toMatchObject({ inventoryReduced: false, status: 'cancelled' })
+      })
+    })
   })
 
   describe('product helpers', () => {

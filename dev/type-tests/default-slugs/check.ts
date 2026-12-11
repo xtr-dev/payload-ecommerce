@@ -80,11 +80,17 @@ export const orderRejection = (error: unknown): void => {
   }
 
   // `reason` can be switched on without looking at `type` first.
-  expectTrue<Equal<typeof rejection.reason, 'out_of_stock' | CouponRefusalReason>>()
+  expectTrue<
+    Equal<typeof rejection.reason, 'out_of_stock' | 'product_unavailable' | 'unknown_variant' | CouponRefusalReason>
+  >()
 
   if (rejection.type === 'stock') {
     expectTrue<Equal<typeof rejection.product, DocumentId>>()
     expectTrue<Equal<typeof rejection.available, number | undefined>>()
+    expectTrue<Equal<typeof rejection.variant, string | undefined>>()
+  } else if (rejection.type === 'line') {
+    expectTrue<Equal<typeof rejection.reason, 'product_unavailable' | 'unknown_variant'>>()
+    expectTrue<Equal<typeof rejection.product, DocumentId>>()
     expectTrue<Equal<typeof rejection.variant, string | undefined>>()
   } else {
     expectTrue<Equal<typeof rejection.reason, CouponRefusalReason>>()

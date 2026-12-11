@@ -165,7 +165,7 @@ What happened:
 - The cart still exists and is empty (`items: []`, `subtotal: 0`). The next `addToCart` for the same `sessionId` reuses it.
 - The order is visible in the admin panel under Orders. It has an `accessToken` for a link that lets the guest see it. See [Guest checkout and order links](#guest-checkout-and-order-links).
 
-When the order cannot be created (not enough stock, an invalid coupon), `createOrderFromCart` throws and the cart keeps its items. See [When an order is rejected](#when-an-order-is-rejected).
+When the order cannot be created (not enough stock, an invalid coupon, a product that is no longer `active`), `createOrderFromCart` throws and the cart keeps its items. See [When an order is rejected](#when-an-order-is-rejected).
 
 ## Security
 
@@ -428,7 +428,7 @@ No field is localized. Add `localized: true` to the fields you need through a co
 | `user` | relationship to `userCollection` | The signed-in owner |
 | `sessionId` | text, indexed | The guest session |
 | `items[].product` | relationship to products, required | |
-| `items[].variant` | text | A variant `name` |
+| `items[].variant` | text | Exactly the `name` of one of the product's variants, or empty. See [Lines that are refused](#lines-that-are-refused) |
 | `items[].quantity` | number, required, min 1 | Fractions are accepted |
 | `subtotal` | number | Set by the plugin on every save that includes `items` |
 | `expiresAt` | date | 30 days after the last change. See [Cart expiry and cleanup](#cart-expiry-and-cleanup) |
@@ -499,7 +499,7 @@ Errors are plain `Error` objects with the quoted message unless the table names 
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `ValidationError` for a quantity below 1 |
+| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `ValidationError` for a quantity below 1; `OrderRejectedError` for a variant the product does not have or a product that is not `active` (see [Lines that are refused](#lines-that-are-refused)) |
 | `getCart` | `(userId?: Id, sessionId?: string)` | The owner's most recently changed cart that has not expired, or `null`. For a guest: `getCart(undefined, sessionId)` | `Either userId or sessionId is required` |
 | `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string }` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing or expired), `Item not found in cart` |
 | `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string }` | The cart. Does nothing when the cart has no such line | `Cart not found` |
@@ -508,13 +508,13 @@ Errors are plain `Error` objects with the quoted message unless the table names 
 
 `variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use.
 
-`addToCart` does not check stock, the product's status, or whether the product has a variant with that name. Stock is checked when the order is created. See [Limits and known caveats](#limits-and-known-caveats).
+`addToCart` does not check stock; that happens when the order is created. See [Limits and known caveats](#limits-and-known-caveats).
 
 ### Order helpers
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `createOrderFromCart` | `{ cartId: Id, orderData }`, see below | The new order, relationships populated, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock or coupon (see [When an order is rejected](#when-an-order-is-rejected)), a tax error (see [Tax](#tax)), Payload validation errors for missing address fields |
+| `createOrderFromCart` | `{ cartId: Id, orderData }`, see below | The new order, relationships populated, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon or a refused line (see [When an order is rejected](#when-an-order-is-rejected)), a tax error (see [Tax](#tax)), Payload validation errors for missing address fields |
 | `getOrder` | `(orderId: Id)` | The order, depth 2 | `NotFound` |
 | `getOrderByToken` | `{ orderId?: unknown, orderNumber?: unknown, token: unknown }`, exactly one of the first two | The order, depth 2, or `null` | Nothing |
 | `getUserOrders` | `(userId: Id)` | A page of that user's orders, newest first, depth 2. Payload's default page size of 10; there are no paging arguments | |
@@ -616,7 +616,7 @@ resolveUnitPrice(product)          // product.price
 resolveUnitPrice(product, 'Large') // the variant's own price when it has one, else product.price
 ```
 
-A variant price of `0` is a real price (a free variant). Leave the field empty to use the product's price. A variant name the product does not have is priced at the product's price. Use the same function wherever your storefront shows a line price, so that it matches the subtotal. The function has no server-only imports.
+A variant price of `0` is a real price (a free variant). Leave the field empty to use the product's price. `resolveUnitPrice` only prices: for a variant name the product does not have it still returns the product's price, but carts and orders refuse such a line before it is priced (see [Lines that are refused](#lines-that-are-refused)). Use the same function wherever your storefront shows a line price, so that it matches the subtotal. The function has no server-only imports.
 
 ### Money
 
@@ -730,7 +730,7 @@ The result type is exported as `ApplyCouponResult`, and the reasons as `CouponRe
 
 ## Stock
 
-Products with `inventory.trackQuantity` have stock. A variant with its own `inventory` number is tracked separately. An order line without a variant, for a variant whose `inventory` is empty, or with a variant name the product does not have draws from the product's `inventory.quantity`. There is no backorder option: a tracked product cannot be ordered beyond its stock.
+Products with `inventory.trackQuantity` have stock. A variant with its own `inventory` number is tracked separately. An order line without a variant, or for a variant whose `inventory` is empty, draws from the product's `inventory.quantity`. So does a line of an order stored before variant names were checked, or whose variant was renamed since, when its stock is given back. There is no backorder option: a tracked product cannot be ordered beyond its stock.
 
 When an order is created with any status except `cancelled` or `refunded`:
 
@@ -744,7 +744,7 @@ The order records what it holds in two read-only fields, `inventoryReduced` and 
 
 ## When an order is rejected
 
-An order that is refused for its stock or its coupon fails with an `OrderRejectedError`, whether it was created with `createOrderFromCart`, the Local API, REST or the admin panel. It is a Payload `ValidationError` (HTTP 400, reported on `items` or `coupon`) whose `message` is the English reason. It carries the cause as data, so you do not have to match on the text. `getOrderRejection(error)` returns that cause, or `undefined` for any other error:
+An order that is refused for its stock, its coupon or one of its lines fails with an `OrderRejectedError`, whether it was created with `createOrderFromCart`, the Local API, REST or the admin panel. It is a Payload `ValidationError` (HTTP 400, reported on `items` or `coupon`) whose `message` is the English reason. It carries the cause as data, so you do not have to match on the text. `getOrderRejection(error)` returns that cause, or `undefined` for any other error:
 
 ```typescript
 import { getOrderRejection } from '@xtr-dev/payload-ecommerce'
@@ -760,6 +760,10 @@ try {
     return { error: 'Some items in your cart are sold out', product: rejection.product }
   }
   // { type: 'coupon', reason: CouponRefusalReason, minPurchase? }
+  if (rejection.type === 'line') {
+    // { type: 'line', reason: 'unknown_variant' | 'product_unavailable', product, variant? }
+    return { error: 'An item in your cart is no longer available', product: rejection.product }
+  }
   return { error: 'This coupon cannot be used', reason: rejection.reason }
 }
 ```
@@ -767,14 +771,28 @@ try {
 | `type` | `reason` | Other fields |
 | --- | --- | --- |
 | `stock` | `out_of_stock` | `product`: id of the product that is short. `variant`: the variant's name, when the variant has its own stock number and that is what is short. `requested`: units the order asks for, added up over its lines for that stock. `available`: units in stock when the order was checked |
+| `line` | `unknown_variant` | `product`: id of the line's product. `variant`: the name the line gave, which is not the name of one of that product's variants |
+| `line` | `product_unavailable` | `product`: id of a product that is not `active`. Only from carts and `createOrderFromCart` |
 | `coupon` | a `CouponRefusalReason`, the same value [`validateCoupon`](#previewing-a-coupon) gives | `minPurchase` when the reason is `min_purchase` |
 
 - `available` is absent when the order passed the stock check and then lost the last units to a simultaneous order. Read the product again if you want to show a number. A coupon whose last use was taken the same way is rejected with `usage_limit`.
 - The same object is on the error as `error.rejection` and `error.data.rejection`. Payload sends `data` in REST and GraphQL error responses, so a client of those can pass `errors[0]` of the response body to `getOrderRejection`.
 - Prefer `getOrderRejection` to `instanceof OrderRejectedError`, which fails when a bundler ends up with two copies of the plugin.
-- The types are exported as `OrderRejection`, `StockOrderRejection` and `CouponOrderRejection`.
+- The types are exported as `OrderRejection`, `StockOrderRejection`, `LineOrderRejection` and `CouponOrderRejection`.
 
 The cart helpers do not have structured errors. They throw plain `Error` objects with the messages listed under [Helpers](#helpers).
+
+### Lines that are refused
+
+The `variant` of a cart or order line has to be exactly the `name` of one of the product's variants: `large` or `Large ` is not `Large`. Price and stock are both looked up by that name, so a near miss would be sold at the product's price from the product's stock while the order still reads as the variant. A product without variants accepts no variant name at all. Carts also refuse a product whose `status` is not `active`, so a customer cannot put a draft or archived product in a cart by its id.
+
+| Where | Unknown variant name | Product not `active` |
+| --- | --- | --- |
+| Saving a cart (`addToCart`, Local API, REST, GraphQL) | refused for a line that is new to the cart | refused for a line that is new to the cart |
+| `createOrderFromCart` | refused | refused |
+| Creating an order directly (Local API, REST, admin panel) | refused | accepted, so that an admin can record such an order |
+
+A line that is already stored in a cart is not checked again when the cart is saved. A cart therefore keeps working after one of its products is archived or has a variant renamed, and `createOrderFromCart` refuses the order until that line is removed. Existing orders are never checked again. The refusal from a cart is the same `OrderRejectedError`, so `getOrderRejection` reads it from a failed `addToCart` too.
 
 ## Cart expiry and cleanup
 
@@ -856,9 +874,7 @@ Without transactions nothing is rolled back. The update fails with the database'
 - **Editing the items of an existing order does not adjust stock.** This is reachable from the admin panel. Cancel the order and create a new one instead.
 - **Reopening a cancelled or refunded order does not take stock again**, and does not count the coupon again.
 - **Changing the coupon of an existing order does not recalculate it.**
-- **An unknown variant name is accepted.** `variant` on cart and order lines is free text and is not checked against the product. A name the product does not have, including one that differs only in case or spacing, is priced at the product's price and draws from the product's stock, and the name is stored on the line as typed. Check the name against `product.variants` in your own route before you call `addToCart`.
-- **A product that is not `active` can be put in a cart and ordered** by anyone who knows its id. A customer can do this to their own cart over REST, and the cart's subtotal then shows the product's price. Check `product.status` in your own route.
-- **Quantities can be fractions.** The fields only require a number of at least 1.
+- **A line without a variant is accepted for a product that has variants.** It is priced at the product's price and draws from the product's stock. If every variant costs more than the product, require a variant in your own route.
 - **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected.
 - **A restricted coupon discounts the whole subtotal**, not only the matching lines.
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.

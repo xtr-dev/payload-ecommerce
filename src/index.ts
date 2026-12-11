@@ -44,7 +44,12 @@ export type {
   ValidateCouponParams,
 } from './lib/coupons.js'
 export { getOrderRejection, OrderRejectedError } from './lib/orderRejection.js'
-export type { CouponOrderRejection, OrderRejection, StockOrderRejection } from './lib/orderRejection.js'
+export type {
+  CouponOrderRejection,
+  LineOrderRejection,
+  OrderRejection,
+  StockOrderRejection,
+} from './lib/orderRejection.js'
 export type { EcommerceDocument, EcommerceDocumentTypes, UntypedDocument } from './lib/documents.js'
 export type { CartHelpers } from './lib/cart.js'
 export type { GetOrderByTokenParams, OrderHelpers } from './lib/orders.js'

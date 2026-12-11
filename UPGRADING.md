@@ -8,6 +8,9 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 
 - The plugin depends on [`@xtr-dev/payload-tx`](https://github.com/xtr-dev/payload-tx), which your package manager installs with it.
 - When Payload starts on a database without transactions (SQLite by default, MongoDB without a replica set in the connection URL), the plugin logs one warning. Set `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true` if you run that way on purpose. See [Database support](README.md#database-support).
+- **A cart or order line with a variant name the product does not have is refused.** Until 0.3.2 such a line was priced at the product's price and took the product's stock. The name has to match a variant's `name` exactly, and a product without variants accepts no variant name. A line without a variant is still accepted. See [Lines that are refused](README.md#lines-that-are-refused).
+- **A product that is not `active` cannot be added to a cart**, and `createOrderFromCart` refuses a cart that holds one. Carts stored before the upgrade keep their lines and can still be changed; the refusal comes at checkout. Creating an order directly (Local API, admin panel) does not check the status.
+- **`addToCart` and other cart writes can throw `OrderRejectedError`**, and `OrderRejection` has a third kind, `{ type: 'line', reason: 'unknown_variant' | 'product_unavailable' }`. TypeScript code that treats every rejection that is not `stock` as a coupon rejection stops compiling until it handles `line`.
 
 ## 0.3.0
 

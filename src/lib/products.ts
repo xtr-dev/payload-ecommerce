@@ -2,6 +2,7 @@ import type { PaginatedDocs, Payload, PayloadRequest } from 'payload'
 
 import type { HelperAccessOptions } from './access.js'
 import type { UntypedDocument } from './documents.js'
+import type { LineOrderRejection } from './orderRejection.js'
 import type { DocumentId } from './relationships.js'
 import type { EcommerceSlugs } from './slugs.js'
 
@@ -44,6 +45,11 @@ export interface StockTarget {
  * variant that has its own `inventory` number is tracked on its own; a line without a
  * variant, with an unknown variant name, or with a variant whose `inventory` is left empty
  * draws from the product's `inventory.quantity`.
+ *
+ * New carts and orders never hold an unknown variant name (see `findLineProblem`). The
+ * fallback for one remains for orders stored before that was checked and for products
+ * whose variants were renamed afterwards: cancelling such an order has to put its units
+ * back where they were taken from.
  */
 export const resolveStockTarget = (product: any, variant?: null | string): StockTarget => {
   if (!product?.inventory?.trackQuantity) {
@@ -60,6 +66,60 @@ export const resolveStockTarget = (product: any, variant?: null | string): Stock
   }
 
   return { available: product.inventory.quantity || 0, tracked: true }
+}
+
+export interface LineProblem {
+  /** English description for the error message. */
+  message: string
+  rejection: LineOrderRejection
+}
+
+/**
+ * Tells what is wrong with a cart or order line for `product` in `variant`, or returns
+ * `undefined` when the line can be priced and stocked as written.
+ *
+ * A variant name has to be exactly the `name` of one of the product's variants. Price and
+ * stock are both looked up by that name and fall back to the product's own price and
+ * stock when nothing matches, so a line with a misspelt name ("large" for "Large") would
+ * otherwise be sold at the product's price and leave the real variant's stock untouched,
+ * while the order still reads as that variant to whoever ships it. A product without
+ * variants has no names to match, so every variant name on a line for it is refused.
+ *
+ * A line without a variant (missing, null or empty) is always accepted, also for a
+ * product that has variants: it is the product itself, at the product's price and from
+ * the product's stock.
+ *
+ * With `requireActive`, a product whose `status` is not `active` is refused first, so
+ * that customers cannot buy drafts and archived products they know the id of. The message
+ * for it names the product by id only: the caller may not be allowed to read its title.
+ */
+export const findLineProblem = (
+  product: any,
+  productId: DocumentId,
+  variant: null | string | undefined,
+  { requireActive = false }: { requireActive?: boolean } = {},
+): LineProblem | undefined => {
+  if (requireActive && product?.status !== 'active') {
+    return {
+      message: `Product ${productId} is not available`,
+      rejection: { type: 'line', reason: 'product_unavailable', product: productId },
+    }
+  }
+
+  if (!variant) {
+    return undefined
+  }
+
+  const names: unknown[] = (product?.variants || []).map((candidate: { name?: unknown }) => candidate?.name)
+  if (names.includes(variant)) {
+    return undefined
+  }
+
+  const name = product?.title ? `"${product.title}"` : `Product ${productId}`
+  return {
+    message: `${name} has no variant "${variant}"`,
+    rejection: { type: 'line', reason: 'unknown_variant', product: productId, variant },
+  }
 }
 
 /**

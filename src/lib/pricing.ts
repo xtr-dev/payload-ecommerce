@@ -15,6 +15,10 @@ export interface PricedProduct {
  * A product without a numeric price costs 0. Variants are matched by `name`, the same way
  * stock is (see `resolveStockTarget`).
  *
+ * This function does not judge the line: the carts and orders collections refuse a
+ * variant name the product does not have before anything is priced, so the product-price
+ * result for such a name is only ever seen by code that calls this function directly.
+ *
  * This file has no imports so that client components can use it without bundling
  * server-only code.
  */
