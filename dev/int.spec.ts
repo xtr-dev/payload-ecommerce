@@ -4718,7 +4718,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const { GET: readCart } = await import('./app/api/cart/me/route.js')
       const { POST: validateCoupon } = await import('./app/api/coupons/validate/route.js')
       const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
-      const { call } = createVisitor()
+      const { call, cookies } = createVisitor()
 
       const product = await payload.create({
         collection: 'products',
@@ -4793,6 +4793,30 @@ describe('Ecommerce Plugin integration tests', () => {
       )
       const { orders } = getEcommerce(payload)
       expect((await orders.getOrderByToken({ orderId: String(order.id), token: order.accessToken }))?.id).toBe(order.id)
+
+      // The order history pages show the orders named in the visitor's httpOnly cookie:
+      // the checkout adds the new order and its token to it, and to nobody else's.
+      const { GUEST_ORDERS_COOKIE, parseGuestOrders } = await import('./lib/guestOrders.js')
+      const orderCookie = checkout.setCookie.find((cookie) => cookie.startsWith(`${GUEST_ORDERS_COOKIE}=`))
+      expect(orderCookie).toContain('HttpOnly')
+      expect(parseGuestOrders(cookies.get(GUEST_ORDERS_COOKIE))).toEqual([
+        { id: String(order.id), token: order.accessToken },
+      ])
+      expect(createVisitor().cookies.has(GUEST_ORDERS_COOKIE)).toBe(false)
+      expect(parseGuestOrders(`${order.id}:`)).toEqual([])
+    })
+
+    test('the seed stores the product descriptions as Lexical documents, which the admin editor can open', async () => {
+      const { docs } = await payload.find({
+        collection: 'products',
+        limit: 1,
+        where: { slug: { equals: 'hooded-sweatshirt' } },
+      })
+
+      expect(docs[0].description.root.children[0]).toMatchObject({
+        type: 'paragraph',
+        children: [{ type: 'text', text: 'Comfortable hoodie perfect for casual wear.' }],
+      })
     })
 
     test('checkout answers 409 with the cause when the stock ran out after the cart was filled', async () => {

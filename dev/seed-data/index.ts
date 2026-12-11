@@ -3,6 +3,7 @@ import { categoriesSeedData } from './categories';
 import { productsSeedData } from './products';
 import { couponsSeedData } from './coupons';
 import { createPlaceholderImage } from './placeholderImage';
+import { plainTextToLexical } from '../lib/richText';
 
 export async function seedDatabase(payload: Payload) {
   console.log('Starting database seed...');
@@ -98,7 +99,8 @@ export async function seedDatabase(payload: Payload) {
         data: {
           title: product.title,
           slug: product.slug,
-          description: product.description,
+          // The Description field is rich text: it stores a Lexical document, not a string.
+          description: plainTextToLexical(product.description),
           price: product.price,
           compareAtPrice: product.compareAtPrice,
           sku: product.sku,

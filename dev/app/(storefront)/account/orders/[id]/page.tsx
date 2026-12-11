@@ -1,13 +1,15 @@
 import React from 'react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { cookies } from 'next/headers';
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
+import { getEcommerce } from 'payload-ecommerce';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { OrderStatusBadge } from '@/components/storefront/OrderStatusBadge';
 import { formatPrice, formatDateTime } from '@/lib/formatters';
-import type { Order } from '@/payload-types';
+import { GUEST_ORDERS_COOKIE, parseGuestOrders } from '@/lib/guestOrders';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,17 +23,15 @@ export default async function OrderDetailPage({ params }: PageProps) {
   const { id } = await params;
   const payload = await getPayload({ config: configPromise });
 
-  // Fetch order
-  let order: Order;
-  try {
-    order = await payload.findByID({
-      collection: 'orders',
-      id: id,
-      depth: 2,
-    });
-  } catch (error) {
-    notFound();
-  }
+  // Order ids are easy to guess, so the id in the address opens nothing by itself: the
+  // order is shown only when this browser's cookie holds the access token that belongs to
+  // it (the checkout stores it there). Any other order is treated as not existing.
+  const ref = parseGuestOrders((await cookies()).get(GUEST_ORDERS_COOKIE)?.value).find(
+    (candidate) => candidate.id === id,
+  );
+  const order = ref
+    ? await getEcommerce(payload).orders.getOrderByToken({ orderId: ref.id, token: ref.token })
+    : null;
 
   if (!order) {
     notFound();

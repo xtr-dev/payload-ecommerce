@@ -3,6 +3,7 @@ import configPromise from '@payload-config';
 import { getOrderRejection, getEcommerce } from 'payload-ecommerce';
 import {NextResponse} from "next/server"
 import { readCartSession } from '../../../../lib/cartSession';
+import { rememberGuestOrder } from '../../../../lib/guestOrders';
 
 export async function POST(request: Request) {
   try {
@@ -136,7 +137,7 @@ export async function POST(request: Request) {
     // Only what the checkout page needs goes to the browser. The order document itself
     // holds more than a customer should see, and its access token travels in the two
     // links, which are meant for this visitor.
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       orderId: order.id,
       orderNumber: order.orderNumber,
@@ -149,6 +150,14 @@ export async function POST(request: Request) {
         provider: payment.provider,
       } : null,
     });
+
+    // The order history pages show a guest the orders this cookie names, and no others.
+    response.headers.append(
+      'Set-Cookie',
+      rememberGuestOrder(request, { id: String(order.id), token: String(order.accessToken) }),
+    );
+
+    return response;
   } catch (error: any) {
     // Stock that sold out or a coupon that ran out since the cart page was shown is the
     // customer's to resolve, so it is answered with the cause instead of a server error.

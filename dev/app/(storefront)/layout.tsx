@@ -1,12 +1,25 @@
 import React from 'react';
+import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
 import { Navigation } from '../../components/storefront/Navigation';
 import { Footer } from '../../components/storefront/Footer';
 import { CART_SESSION_COOKIE, toCartSessionId } from '../../lib/cartSession';
+// Tailwind (with its CSS reset) is imported here and not in a layout shared with
+// app/(payload): the reset overrides Payload's admin styles when it loads on /admin.
+import '../globals.css';
 import '../../styles/storefront.css';
 
+export const metadata: Metadata = {
+  title: 'ShopDemo - Ecommerce Store',
+  description: 'A demo ecommerce store built with Payload CMS and Next.js',
+};
+
+/**
+ * Root layout of the storefront routes. The app has no app/layout.tsx: this route group and
+ * app/(payload) each render their own <html>, so neither one's styles reach the other.
+ */
 export default async function StorefrontLayout({ children }: { children: React.ReactNode }) {
   const payload = await getPayload({ config: configPromise });
 
@@ -37,10 +50,14 @@ export default async function StorefrontLayout({ children }: { children: React.R
   }
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <Navigation cartItemCount={cartItemCount} />
-      <main className="flex-grow">{children}</main>
-      <Footer />
-    </div>
+    <html lang="en">
+      <body>
+        <div className="min-h-screen flex flex-col">
+          <Navigation cartItemCount={cartItemCount} />
+          <main className="flex-grow">{children}</main>
+          <Footer />
+        </div>
+      </body>
+    </html>
   );
 }

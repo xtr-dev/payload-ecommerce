@@ -4,11 +4,14 @@ import { notFound } from 'next/navigation';
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
 import { getRelationshipId } from 'payload-ecommerce';
+import { RichText } from '@payloadcms/richtext-lexical/react';
+import type { SerializedEditorState } from '@payloadcms/richtext-lexical/lexical';
 import { PriceDisplay } from '../../../../components/storefront/PriceDisplay';
 import { InventoryBadge } from '../../../../components/storefront/InventoryBadge';
 import { AddToCartForm } from '../../../../components/storefront/AddToCartForm';
 import { ProductGrid } from '../../../../components/storefront/ProductGrid';
 import { serializeProducts } from '../../../../lib/serialize';
+import { isLexicalState } from '../../../../lib/richText';
 import type { Product } from '@/payload-types';
 
 export const dynamic = 'force-dynamic';
@@ -73,11 +76,12 @@ export default async function ProductDetailPage({ params }: PageProps) {
     relatedProducts = serializeProducts(related);
   }
 
-  // Properly handle inventory values from database
-  const trackQuantity = Boolean(product.trackQuantity);
-  const quantity = product.quantity ?? 0;
+  // The product's own stock lives in its `inventory` group.
+  const trackQuantity = Boolean(product.inventory?.trackQuantity);
+  const quantity = product.inventory?.quantity ?? 0;
   const isOutOfStock = trackQuantity && quantity === 0;
   const mainImage = product.images?.[0];
+  const description: unknown = product.description;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -142,7 +146,7 @@ export default async function ProductDetailPage({ params }: PageProps) {
             <div>
               <InventoryBadge
                 quantity={quantity}
-                lowStockThreshold={product.lowStockThreshold ?? 10}
+                lowStockThreshold={product.inventory?.lowStockThreshold ?? 10}
                 trackQuantity={trackQuantity}
                 showCount={true}
               />
@@ -150,10 +154,16 @@ export default async function ProductDetailPage({ params }: PageProps) {
           </div>
 
           {/* Description */}
-          {product.description && (
+          {/* Description: a Lexical document. A plain string, which earlier versions of the
+              seed stored in this field, is still shown as text. */}
+          {Boolean(description) && (
             <div className="mb-6">
               <h2 className="text-lg font-semibold text-gray-900 mb-2">Description</h2>
-              <p className="text-gray-700">{product.description}</p>
+              {isLexicalState(description) ? (
+                <RichText data={description as SerializedEditorState} className="text-gray-700 space-y-2" />
+              ) : (
+                typeof description === 'string' && <p className="text-gray-700">{description}</p>
+              )}
             </div>
           )}
 

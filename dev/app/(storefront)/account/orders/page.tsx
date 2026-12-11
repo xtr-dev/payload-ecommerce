@@ -1,25 +1,31 @@
 import React from 'react';
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
+import { getEcommerce } from 'payload-ecommerce';
 import { Card } from '../../../../components/ui/Card';
 import { Button } from '../../../../components/ui/Button';
 import { OrderStatusBadge } from '../../../../components/storefront/OrderStatusBadge';
 import { formatPrice, formatDate } from '../../../../lib/formatters';
-import type { Order } from '@/payload-types';
+import { GUEST_ORDERS_COOKIE, parseGuestOrders } from '../../../../lib/guestOrders';
 
 export const dynamic = 'force-dynamic';
 
 export default async function OrdersPage() {
   const payload = await getPayload({ config: configPromise });
 
-  // Fetch all orders (in a real app, filter by user)
-  const { docs: orders } = await payload.find({
-    collection: 'orders',
-    sort: '-createdAt',
-    limit: 50,
-    depth: 1,
-  });
+  // The demo has no sign-in, so a visitor's orders are the ones their browser remembers:
+  // the checkout stores each order's id and access token in an httpOnly cookie. Every order
+  // is read through its token, so nobody is shown an order placed from another browser.
+  // A shop with accounts would use orders.getUserOrders(userId) here.
+  const refs = parseGuestOrders((await cookies()).get(GUEST_ORDERS_COOKIE)?.value);
+  const ecommerce = getEcommerce(payload);
+  const orders = (
+    await Promise.all(
+      refs.map((ref) => ecommerce.orders.getOrderByToken({ orderId: ref.id, token: ref.token })),
+    )
+  ).filter((order) => order !== null);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -55,7 +61,7 @@ export default async function OrdersPage() {
         </Card>
       ) : (
         <div className="space-y-4">
-          {orders.map((order: Order) => (
+          {orders.map((order) => (
             <Card key={order.id} padding="none">
               <div className="p-6">
                 <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-4">
