@@ -7,25 +7,10 @@ import { Input } from '../../../components/ui/Input';
 import { Card } from '../../../components/ui/Card';
 import { LoadingSpinner } from '../../../components/storefront/LoadingSpinner';
 import { formatPrice } from '../../../lib/formatters';
-// Imported from the file itself, not the package entry, so this client page does not bundle server code.
-import { resolveUnitPrice } from '../../../../src/lib/pricing';
+import type { CartView } from '../../../lib/cartView';
 
-interface CartItem {
-  product: {
-    id: string;
-    title: string;
-    slug: string;
-    price: number;
-    images?: any[];
-  };
-  variant?: string;
-  quantity: number;
-}
-
-interface Cart {
-  items: CartItem[];
-  subtotal: number;
-}
+// What the cart routes send: picked fields with prices worked out on the server.
+type Cart = CartView;
 
 export default function CartPage() {
   const [cart, setCart] = useState<Cart | null>(null);
@@ -52,7 +37,7 @@ export default function CartPage() {
     }
   };
 
-  const updateQuantity = async (productId: string, quantity: number, variant?: string) => {
+  const updateQuantity = async (productId: number | string, quantity: number, variant?: string) => {
     try {
       const response = await fetch('/api/cart/update', {
         method: 'POST',
@@ -68,7 +53,7 @@ export default function CartPage() {
     }
   };
 
-  const removeItem = async (productId: string, variant?: string) => {
+  const removeItem = async (productId: number | string, variant?: string) => {
     try {
       const response = await fetch('/api/cart/remove', {
         method: 'POST',
@@ -185,24 +170,9 @@ export default function CartPage() {
           <Card>
             <div className="divide-y divide-gray-200">
               {cart.items.map((item, index) => {
-                const imageUrl = item.product.images?.[0]?.url || '/placeholder-product.jpg';
-
-                // Find variant name from product variants if variant SKU is stored
-                let variantName = item.variant;
-                console.log('Cart item:', {
-                  title: item.product.title,
-                  variant: item.variant,
-                  hasVariants: !!(item.product as any).variants,
-                  variantsCount: (item.product as any).variants?.length,
-                });
-                if (item.variant && (item.product as any).variants) {
-                  const matchedVariant = (item.product as any).variants.find(
-                    (v: any) => v.sku === item.variant || v.name === item.variant
-                  );
-                  if (matchedVariant) {
-                    variantName = matchedVariant.name;
-                  }
-                }
+                const imageUrl = item.product.imageUrl || '/placeholder-product.jpg';
+                // A line's variant is the variant's name.
+                const variantName = item.variant;
 
                 return (
                   <div key={index} className="py-6 flex gap-6">
@@ -228,7 +198,7 @@ export default function CartPage() {
                         </p>
                       )}
                       <p className="text-lg font-semibold text-gray-900">
-                        {formatPrice(resolveUnitPrice(item.product, item.variant))}
+                        {formatPrice(item.unitPrice)}
                       </p>
                     </div>
 
@@ -262,7 +232,7 @@ export default function CartPage() {
                       </div>
 
                       <p className="text-lg font-bold text-gray-900">
-                        {formatPrice(resolveUnitPrice(item.product, item.variant) * item.quantity)}
+                        {formatPrice(item.total)}
                       </p>
                     </div>
                   </div>

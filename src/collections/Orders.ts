@@ -12,6 +12,8 @@ import { calculateOrderTotal } from '../lib/totals.js'
 import { getRoundMoney } from '../lib/money.js'
 import { generateOrderAccessToken, ORDER_ACCESS_TOKEN_FIELD } from '../lib/orderAccessToken.js'
 import { OrderRejectedError } from '../lib/orderRejection.js'
+import { generateOrderNumber, isOrderNumberTaken, ORDER_NUMBER_ATTEMPTS } from '../lib/orderNumber.js'
+import { dropForeignRowIds } from '../lib/rowIds.js'
 
 /**
  * Order fields that are passed to the `calculateTax` hook. A change to any of them can
@@ -468,12 +470,24 @@ export const createOrders = (
       beforeChange: [
         async ({ collection, data, operation, originalDoc, req }) => {
           if (operation === 'create' && !data.orderNumber) {
-            const timestamp = Date.now()
-            const random = Math.floor(Math.random() * 1000)
-              .toString()
-              .padStart(3, '0')
-            data.orderNumber = `ORD-${timestamp}-${random}`
+            // A number is only looked for among the stored orders, never reserved, so two
+            // servers can still pass this check with the same number at the same moment.
+            // The unique index refuses the second of those writes, and createOrderFromCart
+            // writes its order again when that happens. A number the caller passed is left
+            // alone: when it is in use, the index reports that on the field.
+            let orderNumber = generateOrderNumber()
+            for (let attempt = 1; attempt < ORDER_NUMBER_ATTEMPTS; attempt += 1) {
+              if (!(await isOrderNumberTaken(req, collection.slug, orderNumber))) {
+                break
+              }
+              orderNumber = generateOrderNumber()
+            }
+            data.orderNumber = orderNumber
           }
+
+          // Lines copied from another order arrive with that order's row ids (see
+          // dropForeignRowIds). On update the order's own rows keep theirs.
+          dropForeignRowIds(data.items, operation === 'update' ? originalDoc?.items : undefined)
 
           // The access token is always the plugin's own random value: one chosen by the
           // caller of a create could be weak or shared between orders, and one changed by

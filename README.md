@@ -317,8 +317,7 @@ export async function POST(request: NextRequest) {
     // A validation error means that no order was created, so the customer may try again.
     if ((error as Error).name !== 'ValidationError') throw error
     // A rejection has a reason, such as 'out_of_stock' or 'expired'. Any other validation
-    // error is a missing address field, a malformed email address or, rarely, an order
-    // number that another order got first. A new attempt gets a new number.
+    // error is a missing address field or a malformed email address.
     const reason = getOrderRejection(error)?.reason ?? 'invalid_order'
     // Double submit: createOrderFromCart claims the cart, so a second request for the same
     // cart gets one of these two reasons and creates no order.
@@ -384,7 +383,8 @@ The plugin stores `paymentStatus`, `paymentMethod` (free text) and `paymentId` (
 
 ```typescript
 const old = await payload.findByID({ collection: 'orders', id: orderId, depth: 0 })
-// A line is { product, variant?, quantity, price, total }, with `price` the unit price. The row ids are left out.
+// A line is { product, variant?, quantity, price, total }, with `price` the unit price. Row ids that are
+// copied along are replaced: the new order gets row ids of its own.
 const items = old.items.map(({ product, variant, quantity, price, total }) => ({ product, variant, quantity, price, total }))
 const { subtotal, shipping, tax, shippingAddress, customerEmail, user } = old
 await payload.create({ collection: 'orders', data: { items, subtotal, shipping, tax, shippingAddress, customerEmail, user, paymentStatus: 'paid' } })
@@ -535,7 +535,7 @@ Behaviour to plan for:
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
 - **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and [create a new one](#connecting-payments) instead.
 - **`getUserOrders` returns the 10 newest orders** and has no paging arguments. The [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-helpers) shows the `payload.find` call for the next page.
-- **Order numbers can collide.** A number is `ORD-`, the time in milliseconds and three random digits, and the field is unique. Two orders created in the same millisecond with the same digits collide: the second create fails with a Payload `ValidationError` on `orderNumber`, which is not an `OrderRejectedError`. No order is stored, no stock is taken and the cart keeps its lines, so call `createOrderFromCart` again.
+- **Order numbers are not sequential.** A number is `ORD-`, the time in milliseconds and three random digits, and the field is unique. The plugin never gives a number that a stored order has, and `createOrderFromCart` writes its order again with a new number when another server took the same one at the same moment. A direct `payload.create` in that last case fails with a Payload `ValidationError` on `orderNumber` (on MongoDB with a replica set, with the transient write conflict), as does an `orderNumber` of your own that is in use. See [Order numbers](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#order-numbers).
 - **No helper merges a guest cart into a customer's cart at sign-in.** Read the guest cart and add its lines to the customer's cart yourself.
 
 Not included:
@@ -550,7 +550,7 @@ Not included:
 
 ## Demo, contributing and license
 
-The [`dev` directory](https://github.com/xtr-dev/payload-ecommerce/tree/main/dev) holds a Next.js storefront built on the plugin, with payments through @xtr-dev/payload-billing's test provider. Clone the repository and run `pnpm install` and `pnpm dev` to try it. It is not a reference for the [Security](#security) rules: its cart routes send whole cart documents, with full product documents, to the browser. Start from the routes under [Checkout](#checkout).
+The [`dev` directory](https://github.com/xtr-dev/payload-ecommerce/tree/main/dev) holds a Next.js storefront built on the plugin, with payments through @xtr-dev/payload-billing's test provider. Clone the repository and run `pnpm install` and `pnpm dev` to try it. Its cart and checkout routes follow the [Security](#security) rules, but it has no sign-in and its pages are not kept as carefully as the routes under [Checkout](#checkout), so start from those.
 
 Development setup and tests are in [CONTRIBUTING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/CONTRIBUTING.md), upgrade notes in [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md), and issues go to [GitHub](https://github.com/xtr-dev/payload-ecommerce/issues).
 
