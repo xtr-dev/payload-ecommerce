@@ -41,14 +41,37 @@ export interface StockOrderRejection {
 }
 
 /**
+ * A cart or order line that was refused because of what it asks for, whatever the stock:
+ * a variant the product does not have, or a product that is not for sale.
+ */
+export interface LineOrderRejection {
+  type: 'line'
+  /**
+   * - `unknown_variant`: the line names a variant that is not, character for character,
+   *   the `name` of one of the product's variants. A product without variants has none,
+   *   so any variant name on a line for it is unknown.
+   * - `product_unavailable`: the product's `status` is not `active` (a draft or an
+   *   archived product). Only carts and `createOrderFromCart` refuse for this reason.
+   */
+  reason: 'product_unavailable' | 'unknown_variant'
+  /** Id of the product of the refused line. */
+  product: DocumentId
+  /** The variant name as the line gave it. Only set when `reason` is `unknown_variant`. */
+  variant?: string
+}
+
+/**
  * Why the plugin refused to create an order, for code that reacts to the cause or words
  * its own message instead of showing the English one. `type` tells the kinds apart;
  * `reason` is unique across them, so it can be switched on directly as well.
  */
-export type OrderRejection = CouponOrderRejection | StockOrderRejection
+export type OrderRejection = CouponOrderRejection | LineOrderRejection | StockOrderRejection
 
 /**
- * The error that rejects an order because of its stock or its coupon.
+ * The error that rejects an order because of its stock, its coupon or one of its lines.
+ * The carts collection throws the same error for a line it refuses (`type: 'line'`), so
+ * adding to a cart and checking out report an unknown variant or an unavailable product
+ * in one way.
  *
  * It is a Payload ValidationError, so the admin panel and the REST API report it on the
  * given field with status 400, and its `name` stays `'ValidationError'` for code that
@@ -82,8 +105,8 @@ export class OrderRejectedError extends ValidationError {
 
 /**
  * Returns why an order was rejected when `error` is the plugin's rejection of an order
- * for its stock or coupon, and `undefined` for any other error (a missing address, a
- * failing hook, a database error).
+ * for its stock, its coupon or one of its lines, or of a cart for one of its lines, and
+ * `undefined` for any other error (a missing address, a failing hook, a database error).
  *
  * Prefer this over `instanceof OrderRejectedError`: it reads the rejection from the
  * error's `data`, so it also recognises an error thrown by a second copy of this package
@@ -100,7 +123,7 @@ export const getOrderRejection = (error: unknown): OrderRejection | undefined =>
   if (
     typeof candidate === 'object' &&
     candidate !== null &&
-    (candidate.type === 'coupon' || candidate.type === 'stock') &&
+    (candidate.type === 'coupon' || candidate.type === 'line' || candidate.type === 'stock') &&
     typeof candidate.reason === 'string'
   ) {
     return candidate as OrderRejection

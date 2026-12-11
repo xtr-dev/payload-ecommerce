@@ -1,6 +1,6 @@
 import type { CollectionConfig, Field, PayloadRequest } from 'payload'
 import type { PayloadEcommerceConfig } from '../index.js'
-import { describeStockShortage, resolveStockTarget } from '../lib/products.js'
+import { describeStockShortage, findLineProblem, resolveStockTarget } from '../lib/products.js'
 import { hasActiveTransaction } from '@xtr-dev/payload-tx'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../lib/atomic.js'
 import { evaluateCoupon, RELEASED_ORDER_STATUSES } from '../lib/coupons.js'
@@ -567,15 +567,36 @@ export const createOrders = (
             // coupon use, so there is nothing to check, take or give back later.
             const holds = !RELEASED_ORDER_STATUSES.includes(data.status ?? 'pending')
 
+            const lineProducts = await loadLineProducts(req, productsSlug, data.items || [])
+
+            // A variant name has to be one the product really has (see findLineProblem).
+            // This is checked for every new order, also one that holds no stock: the line
+            // is stored as written and read by whoever fulfils or refunds the order. The
+            // product's status is not checked here, so that an admin or server code can
+            // still record an order for a product that is no longer on sale; carts and
+            // createOrderFromCart are where customers are kept to active products.
+            for (const line of (data.items || []) as OrderLine[]) {
+              const productId = getRelationshipId(line.product)
+              const product = productId === undefined ? undefined : lineProducts.get(String(productId))
+              const problem =
+                productId === undefined || !product
+                  ? undefined
+                  : findLineProblem(product, productId, line.variant)
+              if (problem) {
+                throw new OrderRejectedError({
+                  collection: collection.slug,
+                  message: problem.message,
+                  path: 'items',
+                  rejection: problem.rejection,
+                  req,
+                })
+              }
+            }
+
             // Reject the order while nothing has been written yet when it asks for more
             // units than are in stock. This read cannot see concurrent orders; the atomic
             // stock update in afterChange is what settles a race for the last units.
-            const demand = holds
-              ? collectStockDemand(
-                  data.items || [],
-                  await loadLineProducts(req, productsSlug, data.items || []),
-                )
-              : []
+            const demand = holds ? collectStockDemand(data.items || [], lineProducts) : []
             for (const entry of demand) {
               if (entry.available < entry.quantity) {
                 throw new OrderRejectedError({

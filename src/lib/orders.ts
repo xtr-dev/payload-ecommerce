@@ -4,6 +4,7 @@ import type { HelperAccessOptions } from './access.js'
 import type { UntypedDocument } from './documents.js'
 import type { DocumentId } from './relationships.js'
 import type { EcommerceSlugs } from './slugs.js'
+import type { PricedProduct } from './pricing.js'
 import type { OrderTotalParts } from './totals.js'
 
 import { resolveLocalApiAccess } from './access.js'
@@ -14,6 +15,7 @@ import { getRoundMoney } from './money.js'
 import { matchesOrderAccessToken } from './orderAccessToken.js'
 import { OrderRejectedError } from './orderRejection.js'
 import { resolveUnitPrice } from './pricing.js'
+import { findLineProblem } from './products.js'
 import { getRelationshipId } from './relationships.js'
 import { calculateOrderTotal } from './totals.js'
 
@@ -88,9 +90,10 @@ export interface OrderHelpers<TOrder = UntypedDocument> {
   calculateTotal: (parts: OrderTotalParts) => number
   /**
    * Creates an order from a cart and empties the cart. Throws when the cart is missing,
-   * expired or empty, and when the orders collection rejects the order (stock, coupon).
-   * A stock or coupon rejection is an `OrderRejectedError`; `getOrderRejection(error)`
-   * returns its cause.
+   * expired or empty, and when the order is rejected: for its stock, for its coupon, or
+   * for a line whose product is no longer `active` or whose variant the product does not
+   * have. Such a rejection is an `OrderRejectedError`; `getOrderRejection(error)` returns
+   * its cause.
    *
    * The returned order includes its `accessToken`, also when the helpers were created
    * with `overrideAccess: false`: the caller is the server code that just placed the
@@ -181,24 +184,39 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
         throw new Error('Cart contains an item without a product')
       }
 
-      // The cart is read with depth 2, so the product is normally already populated. It is
-      // still a bare id when the caller's access control or a custom products collection
-      // prevents population, and then it has to be loaded to know its price and variants.
-      const product =
-        typeof item.product === 'object'
-          ? item.product
-          : await payload.findByID({
-              ...trusted,
-              collection: productsSlug,
-              id: productId,
-            })
+      // The product is read again here, in full and with the plugin's own access, even
+      // though the cart was read with depth 2: what was populated there is what the
+      // caller may see of the product, which can lack the status, variants or price (a
+      // customer cannot read a draft at all), and those decide whether and at what price
+      // the line is sold.
+      const product = await payload.findByID({
+        ...trusted,
+        collection: productsSlug,
+        id: productId,
+        depth: 0,
+        disableErrors: true,
+      })
 
       if (!product) {
         throw new Error(`Product not found: ${productId}`)
       }
 
+      // The cart refuses such lines when they are added, but a product can be archived
+      // and a variant renamed or removed while it sits in a cart. The order is refused
+      // rather than created without the line, so the customer sees what changed.
+      const problem = findLineProblem(product, productId, item.variant, { requireActive: true })
+      if (problem) {
+        throw new OrderRejectedError({
+          collection: ordersSlug,
+          message: problem.message,
+          path: 'items',
+          rejection: problem.rejection,
+          req: trusted.req,
+        })
+      }
+
       // The same function prices the cart's subtotal, so a variant's own price is used here too.
-      const price = resolveUnitPrice(product, item.variant)
+      const price = resolveUnitPrice(product as PricedProduct, item.variant)
       const total = roundMoney(price * item.quantity)
 
       items.push({
