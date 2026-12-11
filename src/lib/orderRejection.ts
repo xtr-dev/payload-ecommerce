@@ -42,7 +42,8 @@ export interface StockOrderRejection {
 
 /**
  * A cart or order line that was refused because of what it asks for, whatever the stock:
- * a variant the product does not have, or a product that is not for sale.
+ * a variant the product does not have, a product that is not for sale, or a quantity the
+ * shop does not sell in.
  */
 export interface LineOrderRejection {
   type: 'line'
@@ -53,12 +54,24 @@ export interface LineOrderRejection {
    * - `product_unavailable`: the product's `status` is not `active` (a draft or an
    *   archived product), or no product has this id. Only carts and `createOrderFromCart`
    *   refuse for this reason.
+   * - `invalid_quantity`: the line's quantity is not a whole number of at least 1. With
+   *   the plugin's `allowFractionalQuantities` option it is not a number above 0 with at
+   *   most six decimals.
    */
-  reason: 'product_unavailable' | 'unknown_variant'
+  reason: 'invalid_quantity' | 'product_unavailable' | 'unknown_variant'
   /** Id of the product of the refused line. */
   product: DocumentId
-  /** The variant name as the line gave it. Only set when `reason` is `unknown_variant`. */
+  /**
+   * The variant name as the line gave it. Set when `reason` is `unknown_variant`, and
+   * when `reason` is `invalid_quantity` and the line has a variant.
+   */
   variant?: string
+  /**
+   * The quantity as the line gave it. Only set when `reason` is `invalid_quantity` and
+   * the quantity is a finite number; left out for `NaN`, `Infinity` and a value that is
+   * not a number.
+   */
+  quantity?: number
 }
 
 /**

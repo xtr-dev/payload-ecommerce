@@ -7,6 +7,7 @@ Reference for the data on an `OrderRejectedError` of `@xtr-dev/payload-ecommerce
 | `stock` | `out_of_stock` | `product`: id of the product that is short. `variant`: the variant's name, when the variant has its own stock number and that is what is short. `requested`: units the order asks for, added up over its lines for that stock. `available`: units in stock when the order was checked |
 | `line` | `unknown_variant` | `product`: id of the line's product. `variant`: the name the line gave, which is not the name of one of that product's variants |
 | `line` | `product_unavailable` | `product`: id of a product that is not `active` or does not exist. Only from carts and `createOrderFromCart` |
+| `line` | `invalid_quantity` | `product`: id of the line's product. `variant`: the line's variant, when it has one. `quantity`: the quantity the line gave, when it is a finite number. It is absent for `NaN`, `Infinity` and a value that is not a number |
 | `coupon` | a `CouponRefusalReason`, the same value [`validateCoupon`](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#previewing-a-coupon) gives | `minPurchase` when the reason is `min_purchase` |
 | `amount` | `subtotal_mismatch` | `expected`: the subtotal of the cart's lines at the products' current prices. `received`: the `orderData.subtotal` that was passed. Only from `createOrderFromCart` |
 | `cart` | `checkout_in_progress` | None. Another `createOrderFromCart` call holds the cart. From `createOrderFromCart`, and from a cart save that changes the lines of such a cart |
@@ -23,10 +24,11 @@ The cart helpers do not have structured errors. They throw plain `Error` objects
 
 The `variant` of a cart or order line has to be exactly the `name` of one of the product's variants: `large` or `Large ` is not `Large`. Price and stock are both looked up by that name, so a near miss would be sold at the product's price from the product's stock while the order still reads as the variant. A product without variants accepts no variant name at all. Carts also refuse a product whose `status` is not `active` and the id of a product that does not exist, so a customer cannot put a draft or archived product in a cart by its id.
 
-| Where | Unknown variant name | Product not `active` or not found |
-| --- | --- | --- |
-| Saving a cart (`addToCart`, Local API, REST, GraphQL) | refused for a line that is new to the cart | refused for a line that is new to the cart |
-| `createOrderFromCart` | refused | refused |
-| Creating an order directly (Local API, REST, admin panel) | refused | accepted, so that an admin can record such an order |
+| Where | Unknown variant name | Product not `active` or not found | Quantity that is not valid |
+| --- | --- | --- | --- |
+| Saving a cart (`addToCart`, `updateCartItem`, Local API, REST, GraphQL) | refused for a line that is new to the cart | refused for a line that is new to the cart | refused for a line that is new or whose quantity changes |
+| `createOrderFromCart` | refused | refused | refused |
+| Creating an order directly (Local API, REST, admin panel) | refused | accepted, so that an admin can record such an order | refused |
+| Updating an order | not checked | not checked | refused for a line that is new or whose quantity changes |
 
-A line that is already stored in a cart is not checked again when the cart is saved. A cart therefore keeps working after one of its products is archived or has a variant renamed, and `createOrderFromCart` refuses the order until that line is removed. Existing orders are never checked again. The refusal from a cart is the same `OrderRejectedError`, so `getOrderRejection` reads it from a failed `addToCart` too.
+A line that is already stored in a cart is not checked again when the cart is saved. A cart therefore keeps working after one of its products is archived or has a variant renamed, and `createOrderFromCart` refuses the order until that line is removed. The same goes for a stored quantity: a cart that holds 1.5 units from before the shop sold whole units only can still be saved, and is refused at checkout until that line is corrected or removed. An existing order is not checked again, except for the quantity of a line that an update adds or changes. Which quantities are valid is under [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities). The refusal from a cart is the same `OrderRejectedError`, so `getOrderRejection` reads it from a failed `addToCart` too.

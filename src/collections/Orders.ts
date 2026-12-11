@@ -14,6 +14,9 @@ import { generateOrderAccessToken, ORDER_ACCESS_TOKEN_FIELD } from '../lib/order
 import { OrderRejectedError } from '../lib/orderRejection.js'
 import { generateOrderNumber, isOrderNumberTaken, ORDER_NUMBER_ATTEMPTS } from '../lib/orderNumber.js'
 import { dropForeignRowIds } from '../lib/rowIds.js'
+import { isSameCartLine } from '../lib/cart.js'
+import { findQuantityProblem, getAllowFractionalQuantities, roundQuantity } from '../lib/quantity.js'
+import { quantityField } from './quantityField.js'
 
 /**
  * Order fields that are passed to the `calculateTax` hook. A change to any of them can
@@ -133,7 +136,8 @@ interface StockDemand {
 /**
  * Adds up the order lines per stock number they draw from (a product's quantity, or one
  * variant's inventory), so that two lines for the same product are checked and taken
- * together. Lines for products that do not track their quantity are left out.
+ * together. Lines that draw from no stock number are left out: the product does not track
+ * its quantity and the line's variant, if any, has no stock number of its own.
  */
 const collectStockDemand = (lines: OrderLine[], products: Map<string, any>): StockDemand[] => {
   const demand = new Map<string, StockDemand>()
@@ -153,7 +157,9 @@ const collectStockDemand = (lines: OrderLine[], products: Map<string, any>): Sto
     const key = JSON.stringify([String(productId), target.variant ?? null])
     const existing = demand.get(key)
     if (existing) {
-      existing.quantity += line.quantity || 0
+      // Rounded so that lines of 0.1 and 0.2 units ask for 0.3, not 0.30000000000000004,
+      // which would be refused when exactly 0.3 is left.
+      existing.quantity = roundQuantity(existing.quantity + (line.quantity || 0))
     } else {
       demand.set(key, {
         available: target.available,
@@ -197,7 +203,7 @@ const taxError = (operation: 'create' | 'update', reason: string, cause?: unknow
   )
 
 export const createOrders = (
-  config: Pick<PayloadEcommerceConfig, 'hooks'>,
+  config: Pick<PayloadEcommerceConfig, 'allowFractionalQuantities' | 'hooks'>,
   slugs: EcommerceSlugs,
 ): CollectionConfig => {
   const productsSlug = slugs.products
@@ -269,12 +275,7 @@ export const createOrders = (
           name: 'variant',
           type: 'text',
         },
-        {
-          name: 'quantity',
-          type: 'number',
-          required: true,
-          min: 1,
-        },
+        quantityField(config.allowFractionalQuantities === true),
         {
           name: 'price',
           type: 'number',
@@ -488,6 +489,37 @@ export const createOrders = (
           // Lines copied from another order arrive with that order's row ids (see
           // dropForeignRowIds). On update the order's own rows keep theirs.
           dropForeignRowIds(data.items, operation === 'update' ? originalDoc?.items : undefined)
+
+          // A quantity has to be one the shop sells in (see isValidQuantity). Every line
+          // of a new order is checked. On update only the lines whose quantity is new:
+          // Payload passes the stored lines to this hook on every save, and an order
+          // stored with 1.5 units before the shop sold whole units only must still be
+          // shipped, cancelled or refunded. This runs before field validation, so a
+          // quantity that is no number at all is refused here with the line's product.
+          const storedQuantityLines: OrderLine[] = operation === 'update' ? originalDoc?.items || [] : []
+          const allowFractions = getAllowFractionalQuantities(req.payload)
+          for (const line of (Array.isArray(data.items) ? data.items : []) as OrderLine[]) {
+            const productId = getRelationshipId(line?.product)
+            // A line without a product or a quantity fails the required fields' validation.
+            if (productId === undefined || line.quantity === undefined || line.quantity === null) {
+              continue
+            }
+            const keepsStoredQuantity = storedQuantityLines.some(
+              (stored) => isSameCartLine(stored, productId, line.variant) && stored.quantity === line.quantity,
+            )
+            const quantityProblem = keepsStoredQuantity
+              ? undefined
+              : findQuantityProblem(productId, line.variant, line.quantity, allowFractions)
+            if (quantityProblem) {
+              throw new OrderRejectedError({
+                collection: collection.slug,
+                message: quantityProblem.message,
+                path: 'items',
+                rejection: quantityProblem.rejection,
+                req,
+              })
+            }
+          }
 
           // The access token is always the plugin's own random value: one chosen by the
           // caller of a create could be weak or shared between orders, and one changed by

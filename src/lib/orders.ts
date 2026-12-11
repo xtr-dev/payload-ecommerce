@@ -22,13 +22,14 @@ import {
 import { isCartExpired } from './cartExpiry.js'
 import { createCouponHelpers } from './coupons.js'
 import { toDocumentId } from './ids.js'
-import { getRoundMoney } from './money.js'
+import { calculateLineTotal, getRoundMoney } from './money.js'
 import { matchesOrderAccessToken } from './orderAccessToken.js'
 import { isOrderNumberCollision, ORDER_NUMBER_ATTEMPTS } from './orderNumber.js'
 import { OrderRejectedError } from './orderRejection.js'
 import { toOrderResults } from './orderResult.js'
 import { resolveUnitPrice } from './pricing.js'
 import { findLineProblem } from './products.js'
+import { findQuantityProblem, getAllowFractionalQuantities } from './quantity.js'
 import { getRelationshipId } from './relationships.js'
 import { calculateOrderTotal } from './totals.js'
 
@@ -149,8 +150,10 @@ export interface OrderHelpers<TOrder = UntypedDocument> {
   /**
    * Creates an order from a cart and empties the cart. Throws when the cart is missing,
    * expired or empty, and when the order is rejected: for its stock, for its coupon, or
-   * for a line whose product is no longer `active` or whose variant the product does not
-   * have, or for an `orderData.subtotal` that is not the subtotal of the cart's lines.
+   * for a line whose product is no longer `active`, whose variant the product does not
+   * have or whose quantity is not one the shop sells in (a whole number, unless the
+   * plugin has `allowFractionalQuantities`), or for an `orderData.subtotal` that is not
+   * the subtotal of the cart's lines.
    * Such a rejection is an `OrderRejectedError`; `getOrderRejection(error)` returns its
    * cause.
    *
@@ -401,9 +404,29 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
         })
       }
 
+      // A cart can hold a quantity the shop does not sell in: one stored before the shop
+      // went back to whole units, or saved while the plugin's hooks were off. The order is
+      // refused and names the line, which the customer corrects with updateCartItem or
+      // removes; rounding it here would charge for an amount nobody asked for.
+      const quantityProblem = findQuantityProblem(
+        productId,
+        item.variant,
+        item.quantity,
+        getAllowFractionalQuantities(payload),
+      )
+      if (quantityProblem) {
+        throw new OrderRejectedError({
+          collection: ordersSlug,
+          message: quantityProblem.message,
+          path: 'items',
+          rejection: quantityProblem.rejection,
+          req: trusted.req,
+        })
+      }
+
       // The same function prices the cart's subtotal, so a variant's own price is used here too.
       const price = resolveUnitPrice(product as PricedProduct, item.variant)
-      const total = roundMoney(price * item.quantity)
+      const total = calculateLineTotal(price, item.quantity, roundMoney)
 
       items.push({
         product: productId,

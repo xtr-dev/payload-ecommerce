@@ -20,6 +20,30 @@ export const roundToTwoDecimals: RoundMoney = (amount) =>
   Math.round((amount + Math.sign(amount) * Number.EPSILON) * 100) / 100
 
 /**
+ * The total of a cart or order line: `price` × `quantity`, rounded with `roundMoney`.
+ *
+ * For a whole quantity that is all there is to it. A fractional quantity (a shop with
+ * `allowFractionalQuantities`) can put the product exactly on half of the smallest unit:
+ * 0.5 kg at 19.99 is 9.995. Binary floating point holds that product as
+ * 9.994999999999999, which rounds down to 9.99 where the customer and the bookkeeping
+ * expect 10.00. So the product is first brought back to the decimal it stands for (twelve
+ * significant digits, far more than a price times a quantity of six decimals needs and
+ * few enough to drop the noise), and then moved up by less than that precision, so that
+ * a half is on the upper side of the boundary for any `roundMoney` that rounds half up.
+ * A value that is not on a boundary is at least ten times further from one than that
+ * step, so nothing else changes.
+ */
+export const calculateLineTotal = (price: number, quantity: number, roundMoney: RoundMoney): number => {
+  const total = price * quantity
+  if (Number.isInteger(quantity) || !Number.isFinite(total)) {
+    return roundMoney(total)
+  }
+
+  const decimal = Number(total.toPrecision(12))
+  return roundMoney(decimal + decimal * 1e-13)
+}
+
+/**
  * Returns the `roundMoney` function the plugin was configured with, read from the Payload
  * config where the plugin recorded it, so hooks and helpers round the same way.
  */

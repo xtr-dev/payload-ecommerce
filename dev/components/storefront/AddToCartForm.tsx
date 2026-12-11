@@ -35,9 +35,15 @@ export function AddToCartForm({
     variants.length > 0 ? 0 : null
   );
 
+  // The plugin's stock rule: a variant with a stock number of its own is limited by that
+  // number whether or not the product tracks its quantity, and 0 means sold out. A
+  // variant without one follows the product (`maxQuantity` and `trackQuantity`).
+  const isVariantOutOfStock = (variant: Variant | null) =>
+    typeof variant?.inventory === 'number' ? variant.inventory === 0 : trackQuantity && maxQuantity === 0;
+
   const selectedVariant = selectedVariantIndex !== null ? variants[selectedVariantIndex] : null;
   const variantQuantity = selectedVariant?.inventory ?? maxQuantity;
-  const variantOutOfStock = trackQuantity && variantQuantity === 0;
+  const variantOutOfStock = isVariantOutOfStock(selectedVariant);
   const effectiveIsOutOfStock = variants.length > 0 ? variantOutOfStock : isOutOfStock;
   const effectiveMaxQuantity = variants.length > 0 ? variantQuantity : maxQuantity;
 
@@ -88,8 +94,7 @@ export function AddToCartForm({
           <div className="grid grid-cols-2 gap-2">
             {variants.map((variant, index) => {
               const variantPrice = variant.price ?? basePrice;
-              const variantQty = variant.inventory ?? maxQuantity;
-              const variantIsOutOfStock = trackQuantity && variantQty === 0;
+              const variantIsOutOfStock = isVariantOutOfStock(variant);
               const isSelected = selectedVariantIndex === index;
 
               return (

@@ -26,9 +26,9 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `ValidationError` for a quantity below 1; `OrderRejectedError` for a variant the product does not have, a product that does not exist or is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)), or a cart that is being checked out |
+| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `OrderRejectedError` for a quantity that is not a whole number of at least 1 (`invalid_quantity`), for a variant the product does not have, a product that does not exist or is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)), or a cart that is being checked out |
 | `getCart` | `(userId?: Id, sessionId?: string)` | The owner's most recently changed cart that has not expired, or `null`. For a guest: `getCart(undefined, sessionId)` | `Either userId or sessionId is required` |
-| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart`, `OrderRejectedError` for a cart that is being checked out |
+| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart`, `OrderRejectedError` for a quantity above 0 that is not a whole number (`invalid_quantity`) and for a cart that is being checked out |
 | `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string, owner?: CartOwner }` | The cart. Does nothing when the cart has no such line | `Cart not found`, `OrderRejectedError` for a cart that is being checked out, unless the line is its last |
 | `clearCart` | `(cartId: Id, owner?: CartOwner)` | The cart, with no lines | `Cart not found` |
 | `deleteExpiredCarts` | `({ now?: Date, req? })` | `{ deleted: number }`. The same function as the exported `deleteExpiredCarts(payload, options?)`, bound to this `payload` | An error listing the carts that could not be deleted |
@@ -36,6 +36,8 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 `variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use.
 
 `addToCart` does not check stock. That happens when the order is created.
+
+A quantity may arrive as text, as it does from a form: `'2'` is read as 2, and text that is not a number is rejected like a fraction. With the `allowFractionalQuantities` option the rule is a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities).
 
 ### Cart expiry and cleanup
 
@@ -202,9 +204,9 @@ The result type is exported as `ApplyCouponResult`, and the reasons as `CouponRe
 | --- | --- | --- | --- |
 | `getProduct` | `(id: Id, { allowAnyStatus? }?)`. An id, not a slug | The product, depth 2. Only an `active` product, unless `allowAnyStatus` is `true` | `NotFound` when no product has the id, and, without `allowAnyStatus: true`, when the product is a draft or archived. The two cannot be told apart |
 | `getProducts` | `({ category?: Id, status?, allowAnyStatus?, minPrice?, maxPrice?, search?, limit = 10, page = 1 })` | A page of products (`docs`, `totalDocs`, ...). Only `active` ones. With `allowAnyStatus: true`, `status` selects `draft`, `active` or `archived` | `getProducts: products with status "draft" are only returned with allowAnyStatus: true. ...` for a `status` other than `active` without `allowAnyStatus: true` |
-| `checkInventory` | `(productId: Id, quantity: number, variant?: string, { req }?)` | `{ available: boolean, quantity: number }`. `quantity` is the units in stock, `Infinity` for a product without stock tracking | `Product not found: <id>` |
-| `reduceInventory` | `(productId, quantity, variant?, { req }?)` | The product. Takes units out of stock in one atomic step | `Not enough stock for "<title>": <n> requested, <m> available`, `Product not found: <id>` |
-| `restoreInventory` | `(productId, quantity, variant?, { req }?)` | The product. Puts units back | `Product not found: <id>` |
+| `checkInventory` | `(productId: Id, quantity: number, variant?: string, { req }?)` | `{ available: boolean, quantity: number }`. `quantity` is the units in stock: the variant's own number when it has one, else the product's `inventory.quantity`, and `Infinity` when the line draws from no stock number. The quantity asked for is compared as given, also when it is a fraction | `Product not found: <id>` |
+| `reduceInventory` | `(productId, quantity, variant?, { req }?)` | The product. Takes units out of stock in one atomic step. Does nothing when the line draws from no stock number | `Not enough stock for "<title>": <n> requested, <m> available`, `Product not found: <id>`, `reduceInventory: quantity <n> is not valid, …` for a quantity a line could not have |
+| `restoreInventory` | `(productId, quantity, variant?, { req }?)` | The product. Puts units back. Does nothing when the line draws from no stock number | `Product not found: <id>`, `restoreInventory: quantity <n> is not valid, …` |
 
 To find a product by slug, use `payload.find({ collection: 'products', where: { slug: { equals: slug } } })`.
 

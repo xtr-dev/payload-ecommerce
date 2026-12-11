@@ -120,6 +120,10 @@ export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
           name: 'inventory',
           type: 'number',
           min: 0,
+          admin: {
+            description:
+              'Units of this variant in stock. When filled in, every order for the variant is checked against it and takes from it, also when "Track Quantity" is off for the product, and 0 means sold out. Leave empty to follow the product: its quantity when the product tracks one, no limit otherwise.',
+          },
         },
       ],
     },

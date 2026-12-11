@@ -9,11 +9,18 @@ import type { EcommerceSlugs } from './slugs.js'
 import { resolveLocalApiAccess } from './access.js'
 import { deleteExpiredCarts, isCartExpired } from './cartExpiry.js'
 import { toDocumentId } from './ids.js'
+import { OrderRejectedError } from './orderRejection.js'
+import { findQuantityProblem, getAllowFractionalQuantities, roundQuantity, toQuantity } from './quantity.js'
 
 import { isSameDocument } from './relationships.js'
 
 export interface AddToCartParams {
   productId: DocumentId
+  /**
+   * Units to add: a whole number of at least 1, or with the plugin's
+   * `allowFractionalQuantities` option a number above 0 with at most six decimals. Added
+   * to the quantity of the line the cart already has for this product and variant.
+   */
   quantity: number
   variant?: string
   userId?: DocumentId
@@ -56,7 +63,11 @@ export interface UpdateCartItemParams {
    */
   owner?: CartOwner
   productId: DocumentId
-  /** New quantity of the line; 0 or less removes the line. */
+  /**
+   * New quantity of the line; 0 or less removes the line. Anything else has to be a whole
+   * number, or with the plugin's `allowFractionalQuantities` option a number with at most
+   * six decimals.
+   */
   quantity: number
   /**
    * Variant name of the line to change. Leave out to change the line that has no variant;
@@ -97,7 +108,9 @@ export interface CartHelpers<TCart = UntypedDocument> {
   /**
    * Adds a product to the cart of the user or guest session, creating the cart when there
    * is none or the existing one has expired. Every change to a cart moves its expiry to
-   * 30 days from now.
+   * 30 days from now. Throws an `OrderRejectedError` (`{ type: 'line', reason:
+   * 'invalid_quantity' }`) for a quantity the shop does not sell in, before anything is
+   * read or written.
    */
   addToCart: (params: AddToCartParams) => Promise<TCart>
   /**
@@ -117,7 +130,9 @@ export interface CartHelpers<TCart = UntypedDocument> {
   /**
    * Sets the quantity of the cart line for this product and variant, or removes the line
    * when the quantity is 0 or less. Throws `Item not found in cart` when the cart has no
-   * line for exactly this product + variant combination.
+   * line for exactly this product + variant combination, and an `OrderRejectedError`
+   * (`{ type: 'line', reason: 'invalid_quantity' }`) for a quantity the shop does not
+   * sell in.
    */
   updateCartItem: (params: UpdateCartItemParams) => Promise<TCart>
 }
@@ -136,6 +151,26 @@ export const createCartHelpers = <TCart = UntypedDocument>(
   // Every cart read and write is made on behalf of the caller, so with
   // `overrideAccess: false` a user only reaches their own cart.
   const { caller } = resolveLocalApiAccess(accessOptions)
+
+  /**
+   * Refuses a quantity the shop does not sell in with the same error the carts collection
+   * gives for it, so a caller reads the cause with `getOrderRejection` whichever of the
+   * two refused. The helpers check it themselves because the collection's check is a
+   * hook, which does not run when the plugin is `disabled`, and because it has to happen
+   * before the quantity is added to a stored one.
+   */
+  const assertQuantity = (productId: DocumentId, variant: null | string | undefined, quantity: number): void => {
+    const problem = findQuantityProblem(productId, variant, quantity, getAllowFractionalQuantities(payload))
+    if (problem) {
+      throw new OrderRejectedError({
+        collection: cartsSlug,
+        message: problem.message,
+        path: 'items',
+        rejection: problem.rejection,
+        req: caller.req,
+      })
+    }
+  }
 
   /**
    * Finds the cart of a user or guest session that has not expired, the most recently
@@ -201,12 +236,14 @@ export const createCartHelpers = <TCart = UntypedDocument>(
    */
   const addToCart = async ({
     productId: givenProductId,
-    quantity,
+    quantity: givenQuantity,
     variant,
     userId,
     sessionId,
   }: AddToCartParams) => {
     const productId = productIdOf(givenProductId)
+    const quantity = toQuantity(givenQuantity)
+    assertQuantity(productId, variant, quantity)
     let cart = await findActiveCart(userId, sessionId)
 
     if (cart) {
@@ -214,7 +251,11 @@ export const createCartHelpers = <TCart = UntypedDocument>(
       const existingItemIndex = items.findIndex((item: any) => isSameCartLine(item, productId, variant))
 
       if (existingItemIndex >= 0) {
-        items[existingItemIndex].quantity += quantity
+        // Rounded so that 0.1 added to 0.2 is 0.3. When the stored quantity is one the
+        // shop no longer sells in (1.5 from before it sold whole units only) the sum is
+        // not either, and the carts collection refuses it: that line has to be set to a
+        // valid quantity with updateCartItem, or removed, first.
+        items[existingItemIndex].quantity = roundQuantity(toQuantity(items[existingItemIndex].quantity) + quantity)
       } else {
         items.push({ product: productId, variant, quantity })
       }
@@ -245,7 +286,14 @@ export const createCartHelpers = <TCart = UntypedDocument>(
    * when the quantity is 0 or less. Throws `Item not found in cart` when the cart has no
    * line for exactly this product + variant combination.
    */
-  const updateCartItem = async ({ cartId, owner, productId, quantity, variant }: UpdateCartItemParams) => {
+  const updateCartItem = async ({
+    cartId,
+    owner,
+    productId,
+    quantity: givenQuantity,
+    variant,
+  }: UpdateCartItemParams) => {
+    const quantity = toQuantity(givenQuantity)
     const cart = await loadActiveCart(cartId, owner)
 
     const items = cart.items || []
@@ -258,6 +306,7 @@ export const createCartHelpers = <TCart = UntypedDocument>(
     if (quantity <= 0) {
       items.splice(itemIndex, 1)
     } else {
+      assertQuantity(productIdOf(productId), variant, quantity)
       items[itemIndex].quantity = quantity
     }
 

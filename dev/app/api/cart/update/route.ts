@@ -3,7 +3,7 @@ import { getPayload } from 'payload';
 import { readCartSession } from '../../../../lib/cartSession';
 import { toCartView } from '../../../../lib/cartView';
 import configPromise from '@payload-config';
-import { isSameCartLine, resolveUnitPrice } from 'payload-ecommerce';
+import { getOrderRejection, isSameCartLine, resolveUnitPrice } from 'payload-ecommerce';
 
 export async function POST(request: Request) {
   try {
@@ -93,6 +93,14 @@ export async function POST(request: Request) {
     // Only the fields the storefront shows go to the browser (see toCartView).
     return NextResponse.json(toCartView(finalCart));
   } catch (error: any) {
+    // A line the plugin refuses (a quantity that is not a whole number, a variant the
+    // product does not have, a product that is not for sale) is the request's mistake,
+    // not the server's, so it is answered with 400 and the machine-readable reason.
+    const rejection = getOrderRejection(error);
+    if (rejection?.type === 'line') {
+      return NextResponse.json({ error: error.message, rejection }, { status: 400 });
+    }
+
     console.error('Error updating cart:', error);
     return NextResponse.json(
       { error: error.message || 'Failed to update cart item' },
