@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.6.0
 
 - **Run a migration before this version serves requests: cart lines have a `title` field**, which is a new column (`title` on the `carts_items` table) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`). Without the column Payload still starts, and then every read and write of a cart fails with the database's error (`no such column: title` on SQLite, `column carts_items.title does not exist` on Postgres): `getCart`, also for a visitor who has no cart, `addToCart`, `createOrderFromCart` and the carts list in the admin panel. A site whose layout reads the cart answers 500 on every page. Products and orders are not affected. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well.
   - On a database that is managed without migrations and without `push`, add the column yourself, with your table name when you renamed the carts collection (`<slug>_items`). SQLite: `ALTER TABLE carts_items ADD COLUMN title text;`. Postgres: `ALTER TABLE "carts_items" ADD COLUMN "title" varchar;`.
