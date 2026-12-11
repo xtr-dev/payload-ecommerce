@@ -4,18 +4,20 @@ import { getPayload } from 'payload';
 import configPromise from '@payload-config';
 import { Navigation } from '../../components/storefront/Navigation';
 import { Footer } from '../../components/storefront/Footer';
+import { CART_SESSION_COOKIE, toCartSessionId } from '../../lib/cartSession';
 import '../../styles/storefront.css';
 
 export default async function StorefrontLayout({ children }: { children: React.ReactNode }) {
   const payload = await getPayload({ config: configPromise });
 
-  // Get session ID from cookies or use default demo session
-  const sessionId = 'demo-session';
+  // The visitor's own cart session, set by the add-to-cart route. Without it the visitor
+  // has no cart and the count stays 0.
+  const sessionId = toCartSessionId((await cookies()).get(CART_SESSION_COOKIE)?.value);
 
   // Fetch cart for this session
   let cartItemCount = 0;
   try {
-    const { docs: carts } = await payload.find({
+    const { docs: carts } = sessionId === undefined ? { docs: [] } : await payload.find({
       collection: 'carts',
       where: {
         sessionId: {

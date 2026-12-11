@@ -45,6 +45,7 @@ export type {
 } from './lib/coupons.js'
 export { getOrderRejection, OrderRejectedError } from './lib/orderRejection.js'
 export type {
+  AmountOrderRejection,
   CouponOrderRejection,
   LineOrderRejection,
   OrderRejection,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
+import { readCartSession } from '../../../../lib/cartSession';
 import configPromise from '@payload-config';
 import { isSameCartLine, resolveUnitPrice } from 'payload-ecommerce';
 
@@ -17,7 +18,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const sessionId = request.headers.get('x-session-id') || 'demo-session';
+    // The cart is always the one of the visitor's own session cookie, never one named
+    // in the request.
+    const sessionId = readCartSession(request);
+    if (!sessionId) {
+      return NextResponse.json({ error: 'Cart not found' }, { status: 404 });
+    }
 
     // Find cart
     const { docs: carts } = await payload.find({

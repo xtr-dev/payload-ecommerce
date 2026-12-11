@@ -282,22 +282,6 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(order.total).toBe(27)
     })
 
-    test('a discount larger than the order gives a total of zero, not a negative one', async () => {
-      const product = await createProduct('Totals Negative Product', 10)
-
-      const order = await payload.create({
-        collection: 'orders',
-        data: {
-          billingAddress: address,
-          discount: 50,
-          items: [{ price: 10, product: product.id, quantity: 1, total: 10 }],
-          shippingAddress: address,
-          subtotal: 10,
-        },
-      })
-
-      expect(order.total).toBe(0)
-    })
 
     test('createOrderFromCart includes shipping, discount and tax in the total', async () => {
       const ecommerce = getEcommerce(payload)
@@ -454,6 +438,158 @@ describe('Ecommerce Plugin integration tests', () => {
         req: { payload } as never,
       })
       expect(updated.total).toBe(35)
+    })
+
+    // The lines of an order made from a cart are priced by the plugin, so the subtotal is
+    // known. A caller that passes another one (a stale cart subtotal after a price change,
+    // or a value copied from a request body) is refused instead of being charged it.
+    describe('amounts passed to createOrderFromCart', () => {
+      const cartWith = async (title: string, price: number, quantity: number) => {
+        const ecommerce = getEcommerce(payload)
+        const product = await createProduct(title, price)
+        const cart = await ecommerce.cart.addToCart({
+          productId: product.id,
+          quantity,
+          sessionId: `amounts-${title}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        })
+
+        return { cart, ecommerce, product }
+      }
+
+      test('a subtotal that differs from the priced lines rejects the order and keeps the cart', async () => {
+        const { cart, ecommerce } = await cartWith('Amounts Mismatch Product', 100, 1)
+
+        const error = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address, subtotal: 1 } })
+          .catch((caught: unknown) => caught)
+
+        expect(error).toBeInstanceOf(OrderRejectedError)
+        expect((error as Error).message).toBe(
+          'Subtotal 1 does not match the subtotal of the cart lines (100)',
+        )
+        expect(getOrderRejection(error)).toEqual({
+          type: 'amount',
+          reason: 'subtotal_mismatch',
+          expected: 100,
+          received: 1,
+        })
+        expect((error as { data: { errors: Array<{ path: string }> } }).data.errors[0].path).toBe('subtotal')
+
+        // Nothing was ordered: the cart still has its line.
+        const kept = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+        expect(kept.items).toHaveLength(1)
+      })
+
+      test('the subtotal of a cart whose product changed price since is refused', async () => {
+        const { cart, ecommerce, product } = await cartWith('Amounts Stale Product', 100, 1)
+        await payload.update({ id: product.id, collection: 'products', data: { price: 400 } })
+
+        // What the demo checkout used to do: pass the subtotal stored on the cart.
+        await expect(
+          ecommerce.orders.createOrderFromCart({
+            cartId: cart.id,
+            orderData: { shippingAddress: address, subtotal: cart.subtotal },
+          }),
+        ).rejects.toMatchObject({
+          rejection: { type: 'amount', reason: 'subtotal_mismatch', expected: 400, received: 100 },
+        })
+
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { shippingAddress: address },
+        })
+        expect(order.subtotal).toBe(400)
+      })
+
+      test('a subtotal that is not a number is refused', async () => {
+        const { cart, ecommerce } = await cartWith('Amounts Text Product', 100, 1)
+
+        await expect(
+          ecommerce.orders.createOrderFromCart({
+            cartId: cart.id,
+            orderData: { shippingAddress: address, subtotal: '100' as never },
+          }),
+        ).rejects.toMatchObject({
+          rejection: { type: 'amount', reason: 'subtotal_mismatch', expected: 100, received: '100' },
+        })
+      })
+
+      test('a subtotal equal to the priced lines after money rounding is accepted, and the computed one is stored', async () => {
+        const { cart, ecommerce } = await cartWith('Amounts Equal Product', 19.99, 3)
+
+        // 3 × 19.99 is 59.97 in the shop's rounding; a caller that summed without rounding
+        // has 59.969999999999995.
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { shippingAddress: address, subtotal: 19.99 + 19.99 + 19.99 },
+        })
+
+        expect(order.subtotal).toBe(59.97)
+      })
+
+      test('a discount above the subtotal is lowered to the subtotal', async () => {
+        const { cart, ecommerce } = await cartWith('Amounts Discount Product', 100, 1)
+
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { discount: 100000, shipping: 6, shippingAddress: address },
+        })
+
+        // Tax in the dev config is 10% of (subtotal − discount), so 0 here; shipping is
+        // still charged, which an unbounded discount used to swallow.
+        expect(order).toMatchObject({ discount: 100, shipping: 6, subtotal: 100, tax: 0, total: 6 })
+      })
+
+      test('a negative discount is still refused', async () => {
+        const { cart, ecommerce } = await cartWith('Amounts Negative Product', 100, 1)
+
+        await expect(
+          ecommerce.orders.createOrderFromCart({
+            cartId: cart.id,
+            orderData: { discount: -5, shippingAddress: address },
+          }),
+        ).rejects.toMatchObject({ name: 'ValidationError' })
+      })
+
+      test('tax, shipping and the statuses are stored as the server code passes them', async () => {
+        const { cart, ecommerce } = await cartWith('Amounts Caller Product', 100, 1)
+
+        const order = await ecommerce.orders.createOrderFromCart({
+          cartId: cart.id,
+          orderData: { paymentStatus: 'paid', shipping: 7, shippingAddress: address, status: 'processing' },
+        })
+
+        expect(order).toMatchObject({ paymentStatus: 'paid', shipping: 7, status: 'processing', total: 117 })
+      })
+    })
+
+    // The same bound applies to an order created directly (Local API, admin panel, REST
+    // as an admin) and to an update, because it is the orders collection that enforces it.
+    test('an order created or updated directly has its discount lowered to the subtotal', async () => {
+      const product = await createProduct('Totals Capped Discount Product', 10)
+
+      const order = await payload.create({
+        collection: 'orders',
+        data: {
+          billingAddress: address,
+          discount: 50,
+          items: [{ price: 10, product: product.id, quantity: 1, total: 10 }],
+          shipping: 4,
+          shippingAddress: address,
+          subtotal: 10,
+        },
+      })
+      expect(order).toMatchObject({ discount: 10, tax: 0, total: 4 })
+
+      const lowered = await payload.update({ id: order.id, collection: 'orders', data: { discount: 3 } })
+      expect(lowered).toMatchObject({ discount: 3, tax: 0.7, total: 11.7 })
+
+      const raised = await payload.update({ id: order.id, collection: 'orders', data: { discount: 99 } })
+      expect(raised).toMatchObject({ discount: 10, tax: 0, total: 4 })
+
+      // A status change leaves the amounts alone.
+      const shipped = await payload.update({ id: order.id, collection: 'orders', data: { status: 'shipped' } })
+      expect(shipped).toMatchObject({ discount: 10, total: 4 })
     })
   })
 
@@ -3515,7 +3651,6 @@ describe('Ecommerce Plugin integration tests', () => {
   // that shows the placed order.
   describe('demo storefront routes', () => {
     const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
-    const sessionId = `demo-routes-${run}`
     const address = {
       address1: '1 Main Street',
       city: 'Amsterdam',
@@ -3526,19 +3661,40 @@ describe('Ecommerce Plugin integration tests', () => {
       state: 'NH',
     }
 
-    const call = async (
-      handler: (request: Request) => Promise<Response>,
-      body?: unknown,
-    ): Promise<{ json: any; status: number }> => {
-      const response = await handler(
-        new Request('http://localhost:3000/api/demo', {
-          body: body === undefined ? undefined : JSON.stringify(body),
-          headers: { 'Content-Type': 'application/json', 'x-session-id': sessionId },
-          method: body === undefined ? 'GET' : 'POST',
-        }),
-      )
+    /**
+     * One visitor's browser: calls the route handlers and keeps the cookies they set, so
+     * later calls carry the visitor's cart session the way a browser would send it.
+     */
+    const createVisitor = () => {
+      const cookies = new Map<string, string>()
 
-      return { json: await response.json(), status: response.status }
+      const call = async (
+        handler: (request: Request) => Promise<Response>,
+        body?: unknown,
+      ): Promise<{ json: any; setCookie: string[]; status: number }> => {
+        const response = await handler(
+          new Request('http://localhost:3000/api/demo', {
+            body: body === undefined ? undefined : JSON.stringify(body),
+            headers: {
+              'Content-Type': 'application/json',
+              ...(cookies.size > 0
+                ? { Cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') }
+                : {}),
+            },
+            method: body === undefined ? 'GET' : 'POST',
+          }),
+        )
+
+        const setCookie = response.headers.getSetCookie()
+        for (const cookie of setCookie) {
+          const [pair] = cookie.split(';')
+          cookies.set(pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1))
+        }
+
+        return { json: await response.json(), setCookie, status: response.status }
+      }
+
+      return { call, cookies }
     }
 
     test('a visitor fills a cart, previews a coupon, checks out and can open the order with its token', async () => {
@@ -3546,6 +3702,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const { GET: readCart } = await import('./app/api/cart/me/route.js')
       const { POST: validateCoupon } = await import('./app/api/coupons/validate/route.js')
       const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
+      const { call } = createVisitor()
 
       const product = await payload.create({
         collection: 'products',
@@ -3593,13 +3750,27 @@ describe('Ecommerce Plugin integration tests', () => {
         shippingAddress: address,
       })
       expect(checkout.status).toBe(200)
-      // Shipping is 10 below a subtotal of 100, and the dev config taxes 10% of 50 − 5.
-      expect(checkout.json.order).toMatchObject({ discount: 5, shipping: 10, subtotal: 50, tax: 4.5, total: 59.5 })
       expect((await payload.findByID({ id: product.id, collection: 'products' })).inventory.quantity).toBe(1)
+
+      // Shipping is 10 below a subtotal of 100, and the dev config taxes 10% of 50 − 5.
+      const order = await payload.findByID({ id: checkout.json.orderId, collection: 'orders' })
+      expect(order).toMatchObject({ discount: 5, shipping: 10, subtotal: 50, tax: 4.5, total: 59.5 })
+
+      // The browser gets the few values the checkout page uses, not the order document.
+      expect(Object.keys(checkout.json).sort()).toEqual([
+        'confirmationUrl',
+        'orderId',
+        'orderNumber',
+        'payment',
+        'redirectUrl',
+        'success',
+        'total',
+      ])
+      expect(checkout.json.total).toBe(59.5)
+      expect(checkout.json.confirmationUrl).toBe(`/orders/${order.id}/confirmation?token=${order.accessToken}`)
 
       // The link the customer is sent back to carries the order's access token, and that
       // token is what opens the order on the public confirmation page.
-      const order = await payload.findByID({ id: checkout.json.orderId, collection: 'orders' })
       expect(decodeURIComponent(checkout.json.redirectUrl)).toContain(
         `/orders/${order.id}/confirmation?token=${order.accessToken}`,
       )
@@ -3610,6 +3781,7 @@ describe('Ecommerce Plugin integration tests', () => {
     test('checkout answers 409 with the cause when the stock ran out after the cart was filled', async () => {
       const { POST: addToCart } = await import('./app/api/cart/add/route.js')
       const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
+      const { call } = createVisitor()
 
       const product = await payload.create({
         collection: 'products',
@@ -3634,6 +3806,70 @@ describe('Ecommerce Plugin integration tests', () => {
         requested: 1,
         available: 0,
       })
+    })
+
+    test('every visitor gets a cart session of their own in an httpOnly cookie', async () => {
+      const { POST: addToCart } = await import('./app/api/cart/add/route.js')
+      const { GET: readCart } = await import('./app/api/cart/me/route.js')
+      const { POST: removeFromCart } = await import('./app/api/cart/remove/route.js')
+      const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
+      const first = createVisitor()
+      const second = createVisitor()
+
+      const product = await payload.create({
+        collection: 'products',
+        data: { price: 25, status: 'active', title: `Demo Route Session Product ${run}` },
+      })
+
+      // Reading a cart does not start a session; adding to one does.
+      expect((await first.call(readCart)).setCookie).toEqual([])
+      const added = await first.call(addToCart, { productId: product.id, quantity: 1 })
+      expect(added.setCookie).toHaveLength(1)
+      expect(added.setCookie[0]).toMatch(
+        /^cart-session=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax/,
+      )
+      expect(added.json.cart.sessionId).toBe(first.cookies.get('cart-session'))
+
+      // The same visitor keeps the session: no second cookie, and the line is added up.
+      const again = await first.call(addToCart, { productId: product.id, quantity: 1 })
+      expect(again.setCookie).toEqual([])
+      expect((await first.call(readCart)).json.subtotal).toBe(50)
+
+      // Another visitor sees nothing of that cart and cannot change it or check it out.
+      expect((await second.call(readCart)).json).toEqual({ items: [], subtotal: 0 })
+      expect((await second.call(removeFromCart, { productId: product.id })).status).toBe(404)
+      expect((await second.call(createOrder, { billingAddress: address, shippingAddress: address })).status).toBe(404)
+      await second.call(addToCart, { productId: product.id, quantity: 1 })
+      expect(second.cookies.get('cart-session')).not.toBe(first.cookies.get('cart-session'))
+      expect((await second.call(readCart)).json.subtotal).toBe(25)
+      expect((await first.call(readCart)).json.subtotal).toBe(50)
+
+      // A session id the visitor made up is not used: it could be one that others pick too.
+      const guesser = createVisitor()
+      guesser.cookies.set('cart-session', 'demo-session')
+      const guessed = await guesser.call(addToCart, { productId: product.id, quantity: 1 })
+      expect(guessed.json.cart.sessionId).not.toBe('demo-session')
+      expect(guessed.setCookie).toHaveLength(1)
+    })
+
+    test('checkout charges the current price when it changed after the cart was filled', async () => {
+      const { POST: addToCart } = await import('./app/api/cart/add/route.js')
+      const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
+      const { call } = createVisitor()
+
+      const product = await payload.create({
+        collection: 'products',
+        data: { price: 25, status: 'active', title: `Demo Route Repriced Product ${run}` },
+      })
+      expect((await call(addToCart, { productId: product.id, quantity: 2 })).status).toBe(200)
+      await payload.update({ id: product.id, collection: 'products', data: { price: 60 } })
+
+      const checkout = await call(createOrder, { billingAddress: address, shippingAddress: address })
+
+      expect(checkout.status).toBe(200)
+      // Two units at 60: free shipping from 100, and 10% tax.
+      const order = await payload.findByID({ id: checkout.json.orderId, collection: 'orders' })
+      expect(order).toMatchObject({ shipping: 0, subtotal: 120, tax: 12, total: 132 })
     })
   })
 

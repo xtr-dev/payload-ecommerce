@@ -133,7 +133,7 @@ Read this before you connect the helpers to a browser. [Checkout](#checkout) app
 
 - **The helpers bypass access control.** `getEcommerce(payload)` calls Payload's Local API with `overrideAccess: true`. The helpers act on whatever `cartId`, `orderId`, `userId` or `sessionId` they are given and do not check that it belongs to the visitor. On Postgres and SQLite ids are sequential numbers, so a `cartId` taken from a request body lets a visitor change someone else's cart. Look the cart up from the signed-in user or from your own session cookie (`getCart(userId)`, `getCart(undefined, sessionId)`) and use the id of that cart.
 - **A guest `sessionId` must be an unguessable random value**, such as `crypto.randomUUID()`, stored in an `httpOnly` cookie. It is the only key to a guest cart.
-- **`orderData` is trusted.** `createOrderFromCart` prices the lines from the products, but it stores `orderData.subtotal`, `discount`, `tax`, `shipping`, `status` and `paymentStatus` as given. A `subtotal` replaces the computed one without a check, a `discount` is limited only by the total not going below 0, and an order can be created as `paid`. Never copy these from a request body. Leave `subtotal` out so that it is computed, and decide `shipping`, `discount` and the statuses in your server code. Passing `{ overrideAccess: false, user }` to `getEcommerce` does not change this: the order is still created with full access.
+- **`orderData` must never come from the client.** `createOrderFromCart` prices the lines from the products and computes the subtotal from them. It rejects an `orderData.subtotal` that differs from that subtotal, and lowers a `discount` that is larger than the subtotal to the subtotal. It stores `tax`, `shipping`, `discount`, `status` and `paymentStatus` as given, so an order can be created with free shipping or as `paid`. Compute shipping and tax and decide the discount and the statuses in your server code, and never copy any of them from a request body. Passing `{ overrideAccess: false, user }` to `getEcommerce` does not change this: the order is still created with full access.
 - **Returned documents contain more than a customer should see.** `createOrderFromCart`, `getOrder`, `getUserOrders` and `getOrderByToken` return the order with its relationships populated: the full `user` document (email, the `sessions` array, every field your users collection has), the full `coupon` document (usage count, limits, internal description, restricted products) and full product documents (stock numbers per variant). With the default `overrideAccess: true` they also contain the order's `accessToken`. Carts come back with full product documents, and the result of `validateCoupon` holds the full coupon. Send a browser only the fields you picked.
 - **A variant is optional on a line, also for a product that has variants.** Carts and orders refuse a variant name the product does not have, and carts refuse a product that is not `active`, through the helpers and through REST and GraphQL alike. A line without a variant is accepted and is priced at the product's `price` from the product's stock. A signed-in customer can save such a line to their own cart over REST, so a check in your own route does not cover it. Either give the product a `price` you are willing to sell at, or reject those lines in a `beforeChange` hook that you add to the carts collection with a [collection extender](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#extending-and-renaming-collections).
 - **Quantities can be fractions.** A cart accepts a quantity of `1.5`. Check for a whole number before you call `addToCart` or `updateCartItem`.
@@ -363,7 +363,7 @@ A cart or order line is its product and, optionally, the `name` of one of that p
 
 The plugin stores amounts as plain numbers and has no currency field. Use major units (`19.99`) or integer minor units (`1999` cents), and the same one everywhere. The plugin rounds what it calculates itself with the `roundMoney` option: cart subtotals, line totals, coupon discounts, the result of your `calculateTax` hook and order totals. The default rounds to two decimals, which suits major units. For integer cents pass `roundMoney: Math.round`, so that 10% of 1995 is 200 and not 199.5. Amounts you pass in yourself (prices, `shipping`, a manual `discount`) are stored as given.
 
-The plugin computes `total = subtotal − discount + tax + shipping` when an order is saved. A `total` passed by the caller is ignored, and the total is never negative. On update it is recomputed only when an amount differs from the stored order. To show the same total before the order exists, use `ecommerce.orders.calculateTotal({ subtotal, discount, tax, shipping })`.
+The plugin computes `total = subtotal − discount + tax + shipping` when an order is saved. A `total` passed by the caller is ignored, and the total is never negative. A `discount` larger than the subtotal is lowered to the subtotal when the order is saved, so tax and shipping are still charged on a fully discounted order. On update it is recomputed only when an amount differs from the stored order. To show the same total before the order exists, use `ecommerce.orders.calculateTotal({ subtotal, discount, tax, shipping })`.
 
 ## Tax
 
@@ -415,13 +415,14 @@ When the order's status changes to `cancelled` or `refunded`, its stock and coup
 
 ## When an order is rejected
 
-An order that is refused for its stock, its coupon or one of its lines fails with an `OrderRejectedError`, whether it was created with `createOrderFromCart`, the Local API, REST or the admin panel. It is a Payload `ValidationError` (HTTP 400, reported on `items` or `coupon`) whose `message` is the English reason. `getOrderRejection(error)` returns the cause as data, or `undefined` for any other error:
+An order that is refused for its stock, its coupon or one of its lines fails with an `OrderRejectedError`, whether it was created with `createOrderFromCart`, the Local API, REST or the admin panel. `createOrderFromCart` also throws it for an `orderData.subtotal` that does not match the cart's lines. It is a Payload `ValidationError` (HTTP 400, reported on `items`, `coupon` or `subtotal`) whose `message` is the English reason. `getOrderRejection(error)` returns the cause as data, or `undefined` for any other error:
 
 ```typescript
 const rejection = getOrderRejection(error) // in the catch of createOrderFromCart, as in the checkout route
 // { type: 'stock', reason: 'out_of_stock', product, variant?, requested, available? }
 // { type: 'line', reason: 'unknown_variant' | 'product_unavailable', product, variant? }
 // { type: 'coupon', reason: CouponRefusalReason, minPurchase? }
+// { type: 'amount', reason: 'subtotal_mismatch', expected, received }
 // undefined: not a rejection, but a missing address, a failing hook or the database
 ```
 
@@ -473,7 +474,7 @@ Caveats that concern security are under [Security](#security), unpaid orders und
 
 ## Demo, contributing and license
 
-The [`dev` directory](https://github.com/xtr-dev/payload-ecommerce/tree/main/dev) holds a Next.js storefront built on the plugin, with payments through @xtr-dev/payload-billing's test provider. Clone the repository and run `pnpm install` and `pnpm dev` to try it. It is not a reference for the [Security](#security) rules: it falls back to a shared session id and sends whole orders to the browser. Start from the routes under [Checkout](#checkout).
+The [`dev` directory](https://github.com/xtr-dev/payload-ecommerce/tree/main/dev) holds a Next.js storefront built on the plugin, with payments through @xtr-dev/payload-billing's test provider. Clone the repository and run `pnpm install` and `pnpm dev` to try it. It is not a reference for the [Security](#security) rules: its cart routes send whole cart documents, with full product documents, to the browser. Start from the routes under [Checkout](#checkout).
 
 Development setup and tests are in [CONTRIBUTING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/CONTRIBUTING.md), upgrade notes in [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md), and issues go to [GitHub](https://github.com/xtr-dev/payload-ecommerce/issues).
 

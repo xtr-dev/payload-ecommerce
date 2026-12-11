@@ -562,6 +562,22 @@ export const createOrders = (
             }
           }
 
+          // A discount takes off at most the subtotal, whoever set it: the total is clamped
+          // at 0 anyway, but a larger discount would also cancel the order's tax and
+          // shipping, and would be stored and reported as an amount nobody received. A
+          // coupon's discount is bounded the same way (see evaluateCoupon). It is lowered
+          // rather than refused so that an admin's edit in the panel still saves. Payload
+          // fills `data` with the stored amounts on update, so this also bounds a discount
+          // against a subtotal that the same update lowers. A negative discount is left
+          // for the field's `min: 0` validation to refuse.
+          if (
+            typeof data.discount === 'number' &&
+            typeof data.subtotal === 'number' &&
+            data.discount > Math.max(0, data.subtotal)
+          ) {
+            data.discount = Math.max(0, data.subtotal)
+          }
+
           if (operation === 'create') {
             // An order created directly as cancelled or refunded never holds stock or a
             // coupon use, so there is nothing to check, take or give back later.

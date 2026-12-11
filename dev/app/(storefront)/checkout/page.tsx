@@ -67,11 +67,7 @@ export default function CheckoutPage() {
   const fetchCart = async () => {
     try {
       setLoading(true);
-      const response = await fetch('/api/cart/me', {
-        headers: {
-          'x-session-id': 'demo-session',
-        },
-      });
+      const response = await fetch('/api/cart/me');
       const data = await response.json();
 
       if (!data.items || data.items.length === 0) {
@@ -162,7 +158,6 @@ export default function CheckoutPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-session-id': 'demo-session',
         },
         body: JSON.stringify({
           shippingAddress,
@@ -177,8 +172,9 @@ export default function CheckoutPage() {
         // Redirect to payment page (test provider) or confirmation
         window.location.href = result.redirectUrl;
       } else if (result.success) {
-        // Fallback redirect to confirmation; the page needs the order's access token.
-        router.push(`/orders/${result.orderId}/confirmation?token=${result.order.accessToken}`);
+        // Fallback when no payment page was returned. The confirmation link carries the
+        // order's access token, which that page needs to show the order.
+        router.push(result.confirmationUrl);
       } else {
         alert(result.error || 'Failed to create order');
       }

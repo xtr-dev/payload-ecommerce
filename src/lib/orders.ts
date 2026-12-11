@@ -36,6 +36,13 @@ export interface OrderAddress {
 
 export interface CreateOrderFromCartParams {
   cartId: DocumentId
+  /**
+   * The order's address, amounts and statuses. Build it in server code. Only the lines
+   * are protected against a wrong value: they are priced from the products, and a
+   * `subtotal` that disagrees with them is refused. `tax`, `shipping`, `discount`,
+   * `status` and `paymentStatus` are stored as passed, so a value copied from a request
+   * body lets the visitor choose what they pay or mark their own order as paid.
+   */
   orderData: {
     shippingAddress: OrderAddress
     /** Defaults to the shipping address. */
@@ -47,16 +54,39 @@ export interface CreateOrderFromCartParams {
     customerEmail?: string
     paymentMethod?: string
     notes?: string
+    /**
+     * Leave it out: the subtotal is always the sum of the cart's lines at the products'
+     * current prices. A value is only compared with that sum (both rounded with the
+     * plugin's `roundMoney`), and the order is rejected when they differ, which tells a
+     * checkout that the amount it showed or charged is out of date.
+     */
     subtotal?: number
+    /**
+     * Tax amount, used when the plugin has no `calculateTax` hook. Stored as passed:
+     * compute it on the server, never take it from the client.
+     */
     tax?: number
+    /** Shipping cost. Stored as passed: compute it on the server, never take it from the client. */
     shipping?: number
-    /** Manual discount amount. Ignored when a coupon is given: the coupon sets the discount. */
+    /**
+     * Manual discount amount, lowered to the subtotal when it is larger. Ignored when a
+     * coupon is given: the coupon sets the discount. Decide it on the server, never take
+     * it from the client.
+     */
     discount?: number
     /** Id of the coupon to apply. The order is rejected when the coupon is not valid for it. */
     coupon?: DocumentId
     /** Code of the coupon to apply, as an alternative to `coupon`. */
     couponCode?: string
+    /**
+     * Order status, `pending` by default. Stored as passed, so it must never come from
+     * the client.
+     */
     status?: string
+    /**
+     * Payment status, `pending` by default. Stored as passed: set `paid` only from your
+     * own record of the payment, never from the client.
+     */
     paymentStatus?: string
   }
 }
@@ -92,8 +122,14 @@ export interface OrderHelpers<TOrder = UntypedDocument> {
    * Creates an order from a cart and empties the cart. Throws when the cart is missing,
    * expired or empty, and when the order is rejected: for its stock, for its coupon, or
    * for a line whose product is no longer `active` or whose variant the product does not
-   * have. Such a rejection is an `OrderRejectedError`; `getOrderRejection(error)` returns
-   * its cause.
+   * have, or for an `orderData.subtotal` that is not the subtotal of the cart's lines.
+   * Such a rejection is an `OrderRejectedError`; `getOrderRejection(error)` returns its
+   * cause.
+   *
+   * The lines are priced from the products and the total is computed, but
+   * `orderData.tax`, `shipping`, `discount`, `status` and `paymentStatus` are stored as
+   * passed. They are for your server code to decide and must never be copied from a
+   * request.
    *
    * The returned order includes its `accessToken`, also when the helpers were created
    * with `overrideAccess: false`: the caller is the server code that just placed the
@@ -230,11 +266,41 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       calculatedSubtotal += total
     }
 
-    // Use provided values or fall back to calculated/default values
-    const subtotal = orderData.subtotal ?? roundMoney(calculatedSubtotal)
+    const subtotal = roundMoney(calculatedSubtotal)
+
+    // The subtotal is never taken from the caller. One that is passed anyway is compared
+    // with the lines as priced above, and a difference refuses the order: the caller
+    // showed or charged an amount that is no longer right (a price changed after the cart
+    // was saved), or forwarded a value from a request. Both sides are rounded the same
+    // way, so a sum that only differs by floating point noise is not a mismatch.
+    const passedSubtotal: unknown = orderData.subtotal
+    if (
+      passedSubtotal !== undefined &&
+      passedSubtotal !== null &&
+      (typeof passedSubtotal !== 'number' || roundMoney(passedSubtotal) !== subtotal)
+    ) {
+      throw new OrderRejectedError({
+        collection: ordersSlug,
+        message: `Subtotal ${String(passedSubtotal)} does not match the subtotal of the cart lines (${subtotal})`,
+        path: 'subtotal',
+        rejection: {
+          type: 'amount',
+          reason: 'subtotal_mismatch',
+          expected: subtotal,
+          received: passedSubtotal as number,
+        },
+        req: trusted.req,
+      })
+    }
+
     const tax = orderData.tax ?? 0
     const shipping = orderData.shipping ?? 0
-    const discount = orderData.discount ?? 0
+    // A manual discount takes off at most the subtotal, as a coupon does. The orders
+    // collection applies the same bound; it is repeated here for a shop that runs the
+    // plugin with `disabled: true`, where that collection's hooks do not run. A negative
+    // amount is passed on unchanged and fails the field's validation.
+    const discount =
+      typeof orderData.discount === 'number' ? Math.min(orderData.discount, subtotal) : (orderData.discount ?? 0)
     const status = orderData.status || 'pending'
 
     // The coupon's rules, discount and free shipping are applied by the orders collection

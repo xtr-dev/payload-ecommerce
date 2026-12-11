@@ -8,11 +8,12 @@ Reference for the data on an `OrderRejectedError` of `@xtr-dev/payload-ecommerce
 | `line` | `unknown_variant` | `product`: id of the line's product. `variant`: the name the line gave, which is not the name of one of that product's variants |
 | `line` | `product_unavailable` | `product`: id of a product that is not `active`. Only from carts and `createOrderFromCart` |
 | `coupon` | a `CouponRefusalReason`, the same value [`validateCoupon`](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#previewing-a-coupon) gives | `minPurchase` when the reason is `min_purchase` |
+| `amount` | `subtotal_mismatch` | `expected`: the subtotal of the cart's lines at the products' current prices. `received`: the `orderData.subtotal` that was passed. Only from `createOrderFromCart` |
 
 - `available` is absent when the order passed the stock check and then lost the last units to a simultaneous order. Read the product again if you want to show a number. A coupon whose last use was taken the same way is rejected with `usage_limit`.
 - The same object is on the error as `error.rejection` and `error.data.rejection`. Payload sends `data` in REST and GraphQL error responses, so a client of those can pass `errors[0]` of the response body to `getOrderRejection`.
 - Prefer `getOrderRejection` to `instanceof OrderRejectedError`, which fails when a bundler ends up with two copies of the plugin.
-- The types are exported as `OrderRejection`, `StockOrderRejection`, `LineOrderRejection` and `CouponOrderRejection`.
+- The types are exported as `OrderRejection`, `StockOrderRejection`, `LineOrderRejection`, `CouponOrderRejection` and `AmountOrderRejection`.
 
 The cart helpers do not have structured errors. They throw plain `Error` objects with the messages listed under [Helpers](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
 

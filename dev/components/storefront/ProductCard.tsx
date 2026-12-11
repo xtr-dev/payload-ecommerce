@@ -38,7 +38,6 @@ export function ProductCard({ product }: ProductCardProps) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-session-id': 'demo-session',
         },
         body: JSON.stringify({
           productId: product.id,
