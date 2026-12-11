@@ -3,6 +3,157 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.5.0",
+      "date": "2026-12-11",
+      "commit": "27c0ecc",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents (#49)",
+            "commit": "27c0ecc",
+            "hash": "27c0eccc41dd68ae0d62c7e92adbd5488a8abc28",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts (#47)",
+            "commit": "eebe849",
+            "hash": "eebe849aadc459392e1784b09a08ccb62571fa4d",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "getProducts and getProduct return active products only unless allowAnyStatus is true (#46)",
+            "commit": "7381745",
+            "hash": "7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents (#49)",
+            "commit": "27c0ecc",
+            "hash": "27c0eccc41dd68ae0d62c7e92adbd5488a8abc28",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts (#47)",
+            "commit": "eebe849",
+            "hash": "eebe849aadc459392e1784b09a08ccb62571fa4d",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "getProducts and getProduct return active products only unless allowAnyStatus is true (#46)",
+            "commit": "7381745",
+            "hash": "7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "retry an order number collision, renew copied row ids, and keep cart documents out of the demo's responses (#45)",
+            "commit": "e3f6360",
+            "hash": "e3f6360aa6be9dc7e78a7d90ed31fdb8734276dd",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "README logo, badges and screenshots (#48)",
+            "commit": "a5e1491",
+            "hash": "a5e1491bf2b9401b2663232e222a6b8fd2096a50",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "README touch-ups from the confirming review (#44)",
+            "commit": "4208725",
+            "hash": "4208725d37d7af88c443e11a7e156baaa5d6dc1c",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "version": "0.4.0",
       "date": "2026-12-11",
       "commit": "b706b39",

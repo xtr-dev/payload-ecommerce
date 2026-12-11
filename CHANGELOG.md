@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.4.0...v0.5.0) - 2026-12-11
+
+### Breaking
+- cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents ([#49](https://github.com/xtr-dev/payload-ecommerce/issues/49)) ([27c0ecc](https://github.com/xtr-dev/payload-ecommerce/commit/27c0eccc41dd68ae0d62c7e92adbd5488a8abc28))
+- whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts ([#47](https://github.com/xtr-dev/payload-ecommerce/issues/47)) ([eebe849](https://github.com/xtr-dev/payload-ecommerce/commit/eebe849aadc459392e1784b09a08ccb62571fa4d))
+- getProducts and getProduct return active products only unless allowAnyStatus is true ([#46](https://github.com/xtr-dev/payload-ecommerce/issues/46)) ([7381745](https://github.com/xtr-dev/payload-ecommerce/commit/7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a))
+
+### Fixes
+- retry an order number collision, renew copied row ids, and keep cart documents out of the demo's responses ([#45](https://github.com/xtr-dev/payload-ecommerce/issues/45)) ([e3f6360](https://github.com/xtr-dev/payload-ecommerce/commit/e3f6360aa6be9dc7e78a7d90ed31fdb8734276dd))
+
+### Other
+- README logo, badges and screenshots ([#48](https://github.com/xtr-dev/payload-ecommerce/issues/48)) ([a5e1491](https://github.com/xtr-dev/payload-ecommerce/commit/a5e1491bf2b9401b2663232e222a6b8fd2096a50))
+- README touch-ups from the confirming review ([#44](https://github.com/xtr-dev/payload-ecommerce/issues/44)) ([4208725](https://github.com/xtr-dev/payload-ecommerce/commit/4208725d37d7af88c443e11a7e156baaa5d6dc1c))
+
 ## [0.4.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.3.2...v0.4.0) - 2026-12-11
 
 ### Breaking
