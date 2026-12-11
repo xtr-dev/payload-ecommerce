@@ -20,6 +20,7 @@ import { DEFAULT_ECOMMERCE_SLUGS } from '../src/lib/slugs.js'
 import {
   calculateOrderTotal,
   CART_LIFETIME_DAYS,
+  CHECKOUT_CLAIM_MINUTES,
   DELETE_EXPIRED_CARTS_TASK_SLUG,
   deleteExpiredCarts,
   getRelationshipId,
@@ -2992,6 +2993,106 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     })
 
+    describe('checkout claim on a cart', () => {
+      let dave: any
+      let daveCart: any
+
+      const asUser = (user: any) =>
+        getEcommerce(payload, { overrideAccess: false, user: { ...user, collection: 'users' } })
+      const claimOf = async (cart: { id: number | string }) =>
+        (await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).checkoutClaimedAt ?? null
+
+      beforeAll(async () => {
+        dave = await payload.create({
+          collection: 'users',
+          data: { email: `dave-${run}@example.com`, password, role: 'customer' },
+        })
+        daveCart = await payload.create({
+          collection: 'carts',
+          data: { items: [{ product: activeProduct.id, quantity: 1 }], user: dave.id },
+        })
+      })
+
+      test('nobody sets or clears the claim through the REST API', async () => {
+        const claimedAt = new Date().toISOString()
+
+        for (const user of [dave, admin]) {
+          const set = await rest('PATCH', `carts/${daveCart.id}`, { body: { checkoutClaimedAt: claimedAt }, user })
+          expect(set.status).toBe(200)
+          expect(await claimOf(daveCart)).toBeNull()
+        }
+
+        const created = await rest('POST', 'carts', {
+          body: { checkoutClaimedAt: claimedAt, items: [{ product: activeProduct.id, quantity: 1 }], user: admin.id },
+          user: admin,
+        })
+        expect(created.status).toBe(201)
+        expect(await claimOf(created.json.doc)).toBeNull()
+
+        // A claim that server code made stays when the customer tries to clear it.
+        await payload.update({ id: daveCart.id, collection: 'carts', data: { checkoutClaimedAt: claimedAt } })
+        for (const user of [dave, admin]) {
+          const cleared = await rest('PATCH', `carts/${daveCart.id}`, { body: { checkoutClaimedAt: null }, user })
+          expect(cleared.status).toBe(200)
+          expect(new Date(await claimOf(daveCart)).toISOString()).toBe(claimedAt)
+        }
+
+        // And the customer cannot change the lines of the claimed cart over REST.
+        const changed = await rest('PATCH', `carts/${daveCart.id}`, {
+          body: { items: [{ product: activeProduct.id, quantity: 7 }] },
+          user: dave,
+        })
+        expect(changed.status).toBe(400)
+        expect(getOrderRejection(changed.json.errors[0])).toEqual({ type: 'cart', reason: 'checkout_in_progress' })
+
+        await payload.update({ id: daveCart.id, collection: 'carts', data: { checkoutClaimedAt: null } })
+      })
+
+      test('the field is not part of the admin form', () => {
+        const field = payload.collections.carts.config.fields.find(
+          (candidate: any) => candidate.name === 'checkoutClaimedAt',
+        ) as any
+        expect(field.admin.hidden).toBe(true)
+      })
+
+      test('helpers that act as a user claim their own cart and cannot hold the cart of someone else', async () => {
+        const address1 = { ...address }
+
+        // Bob may not read the cart, so nothing is written to it.
+        await expect(
+          asUser(bob).orders.createOrderFromCart({ cartId: daveCart.id, orderData: { shippingAddress: address1 } }),
+        ).rejects.toThrow('Cart is empty or not found')
+        expect(await claimOf(daveCart)).toBeNull()
+
+        const results = await settleConcurrently(
+          Array.from({ length: 3 }, () => () =>
+            asUser(dave).orders.createOrderFromCart({ cartId: daveCart.id, orderData: { shippingAddress: address1 } }),
+          ),
+        )
+        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+        for (const result of results) {
+          if (result.status === 'rejected') {
+            expect(getOrderRejection(result.reason)?.type).toBe('cart')
+          }
+        }
+        expect(
+          (await payload.count({ collection: 'orders', where: { user: { equals: dave.id } } })).totalDocs,
+        ).toBe(1)
+
+        // The claim is what blocks the cart for its owner too, also as a user.
+        await expect(
+          asUser(dave).orders.createOrderFromCart({ cartId: daveCart.id, orderData: { shippingAddress: address1 } }),
+        ).rejects.toThrow('An order was already made from this cart')
+        const refilled = await asUser(dave).cart.addToCart({ productId: activeProduct.id, quantity: 2, userId: dave.id })
+        expect(refilled.id).toBe(daveCart.id)
+        const second = await asUser(dave).orders.createOrderFromCart({
+          cartId: daveCart.id,
+          orderData: { shippingAddress: address1 },
+        })
+        expect(second.items[0].quantity).toBe(2)
+      })
+    })
+
     describe('server helpers', () => {
       test('keeps the 0.1.0 name useEcommerce as an alias of getEcommerce', () => {
         expect(useEcommerce).toBe(getEcommerce)
@@ -3425,6 +3526,57 @@ describe('Ecommerce Plugin integration tests', () => {
           collection: 'users',
           data: { email: `carol-${run}@example.com`, password, role: 'customer' },
         })
+      })
+
+      // Left to the database, a line for the id of no product fails on Postgres and SQLite
+      // with a broken reference after the stored lines were replaced, and is stored on MongoDB.
+      test('a cart line for a product that does not exist is refused, and the cart keeps its lines', async () => {
+        const ecommerce = getEcommerce(payload)
+        const sessionId = sessionOf('missing-product')
+        const staying = await createVariantProduct()
+        const gone = await createVariantProduct()
+        await payload.delete({ id: gone.id, collection: 'products' })
+        const cart = await ecommerce.cart.addToCart({ productId: staying.id, quantity: 1, sessionId })
+
+        const refused = await ecommerce.cart
+          .addToCart({ productId: gone.id, quantity: 1, sessionId })
+          .catch((thrown) => thrown)
+        expect(refused).toBeInstanceOf(OrderRejectedError)
+        expect(getOrderRejection(refused)).toEqual({ type: 'line', reason: 'product_unavailable', product: gone.id })
+
+        const stored = await ecommerce.cart.getCart(undefined, sessionId)
+        expect(stored.id).toBe(cart.id)
+        expect(stored.items).toHaveLength(1)
+        expect(getRelationshipId(stored.items[0].product)).toBe(staying.id)
+
+        // A first line for such a product creates no cart either.
+        const emptySession = sessionOf('missing-product-new')
+        const first = await ecommerce.cart
+          .addToCart({ productId: gone.id, quantity: 1, sessionId: emptySession })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(first)).toMatchObject({ reason: 'product_unavailable' })
+        expect(await ecommerce.cart.getCart(undefined, emptySession)).toBeNull()
+      })
+
+      // Only MongoDB keeps a cart line whose product was deleted: Postgres and SQLite
+      // clear the reference when the product goes.
+      test.runIf(usesMongoDB)('createOrderFromCart rejects a cart whose product was deleted after it was added', async () => {
+        const ecommerce = getEcommerce(payload)
+        const sessionId = sessionOf('deleted-product')
+        const product = await createVariantProduct()
+        const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId })
+        await payload.delete({ id: product.id, collection: 'products' })
+
+        const rejection = await ecommerce.orders
+          .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+          .catch((thrown) => thrown)
+        expect(getOrderRejection(rejection)).toEqual({
+          type: 'line',
+          reason: 'product_unavailable',
+          product: product.id,
+        })
+        // The rejection gave the cart back.
+        expect((await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).checkoutClaimedAt ?? null).toBeNull()
       })
 
       test('a customer cannot save a cart line over REST with a variant name the product does not have', async () => {
@@ -4554,6 +4706,557 @@ describe('Ecommerce Plugin integration tests', () => {
   // release changes them the plugin falls back to read-then-write, and every other test
   // would still pass, because the fallback is correct without concurrency. These tests
   // fail instead.
+  // A checkout page that is submitted twice, or a client that retries a slow request,
+  // calls createOrderFromCart several times for one cart. The cart is claimed first, so
+  // one call makes the order and the others are refused.
+  describe('checkout claims the cart', () => {
+    const address = {
+      address1: '1 Main Street',
+      city: 'Amsterdam',
+      country: 'NL',
+      firstName: 'Test',
+      lastName: 'Customer',
+    }
+    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    let sequence = 0
+
+    const createProduct = async (label: string, { stock = 10, trackQuantity = true } = {}) => {
+      sequence += 1
+      return await payload.create({
+        collection: 'products',
+        data: {
+          inventory: { quantity: stock, trackQuantity },
+          price: 10,
+          status: 'active',
+          title: `Claim ${label} ${run} ${sequence}`,
+        },
+      })
+    }
+
+    /** A product with `stock` units and a guest cart that holds `quantity` of it. */
+    const createCartFixture = async (label: string, { quantity = 2, stock = 10, trackQuantity = true } = {}) => {
+      const product = await createProduct(label, { stock, trackQuantity })
+      const sessionId = `claim-${label}-${run}-${sequence}`
+      const cart = await getEcommerce(payload).cart.addToCart({ productId: product.id, quantity, sessionId })
+
+      return { cart, product, sessionId }
+    }
+
+    const stockOf = async (product: { id: number | string }) =>
+      (await payload.findByID({ id: product.id, collection: 'products' })).inventory.quantity
+
+    const ordersContaining = async (product: { id: number | string }) =>
+      (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } }))
+        .totalDocs
+
+    const storedCart = async (cart: { id: number | string }) =>
+      await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+
+    const checkout = (
+      cart: { id: number | string },
+      orderData: Record<string, unknown> = {},
+      ecommerce = getEcommerce(payload),
+    ) => ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address, ...orderData } })
+
+    /** Writes the claim the way a checkout that stopped halfway leaves it behind. */
+    const leaveClaim = async (cart: { id: number | string }, minutesAgo: number) =>
+      await payload.update({
+        id: cart.id,
+        collection: 'carts',
+        data: { checkoutClaimedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString() },
+      })
+
+    const rejectionOf = async (promise: Promise<unknown>) => {
+      const error = await promise.then(
+        () => undefined,
+        (reason: unknown) => reason,
+      )
+      return getOrderRejection(error)
+    }
+
+    test('of several simultaneous calls for one cart, one creates the order and takes stock once', async () => {
+      const { cart, product } = await createCartFixture('simultaneous')
+
+      const results = await settleConcurrently(Array.from({ length: 5 }, () => () => checkout(cart)))
+
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+      expect(await ordersContaining(product)).toBe(1)
+      expect(await stockOf(product)).toBe(8)
+      expect((await storedCart(cart)).items).toEqual([])
+
+      // Every other call is told that the cart is, or was, being ordered. Which of the two
+      // depends on whether the winner had finished when the call looked.
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          expect(result.reason).toBeInstanceOf(OrderRejectedError)
+          expect(result.reason.name).toBe('ValidationError')
+          expect(getOrderRejection(result.reason)?.type).toBe('cart')
+          expect(['already_ordered', 'checkout_in_progress']).toContain(getOrderRejection(result.reason)?.reason)
+        }
+      }
+    })
+
+    // Without tracked stock the calls share no write but the cart's own, so on MongoDB no
+    // write conflict on the product holds the later calls back until the cart is empty.
+    test('simultaneous calls create one order when the product does not track stock', async () => {
+      const { cart, product } = await createCartFixture('untracked', { trackQuantity: false })
+
+      const results = await settleConcurrently(Array.from({ length: 5 }, () => () => checkout(cart)))
+
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+      expect(await ordersContaining(product)).toBe(1)
+      expect((await storedCart(cart)).items).toEqual([])
+    })
+
+    test('a call after the order is rejected as already ordered, until the cart gets new lines', async () => {
+      const { cart, product, sessionId } = await createCartFixture('repeat')
+      const first = await checkout(cart)
+
+      const repeated = checkout(cart)
+      await expect(repeated).rejects.toThrow('An order was already made from this cart')
+      expect(await rejectionOf(checkout(cart))).toEqual({ type: 'cart', reason: 'already_ordered' })
+      expect(await ordersContaining(product)).toBe(1)
+
+      // The same customer shops on: the cart is theirs again and its next order holds
+      // only what was added after the first one.
+      const refilled = await getEcommerce(payload).cart.addToCart({ productId: product.id, quantity: 1, sessionId })
+      expect(refilled.id).toBe(cart.id)
+      expect((await storedCart(cart)).checkoutClaimedAt ?? null).toBeNull()
+
+      const second = await checkout(cart)
+      expect(second.id).not.toBe(first.id)
+      expect(second.items.map((item: { quantity: number }) => item.quantity)).toEqual([1])
+      expect(await stockOf(product)).toBe(7)
+    })
+
+    test('an empty cart that was not just ordered is still reported as empty', async () => {
+      const { cart } = await createCartFixture('empty')
+      await getEcommerce(payload).cart.clearCart(cart.id)
+      await expect(checkout(cart)).rejects.toThrow('Cart is empty or not found')
+      expect(await rejectionOf(checkout(cart))).toBeUndefined()
+
+      // The mark of an order is read for as long as a claim is honoured, not forever.
+      const { cart: ordered } = await createCartFixture('empty-old')
+      await checkout(ordered)
+      await leaveClaim(ordered, 16)
+      await expect(checkout(ordered)).rejects.toThrow('Cart is empty or not found')
+    })
+
+    describe('a call that makes no order gives the cart back', () => {
+      const expectFree = async (cart: { id: number | string }, lines = 1) => {
+        const stored = await storedCart(cart)
+        expect(stored.checkoutClaimedAt ?? null).toBeNull()
+        expect(stored.items).toHaveLength(lines)
+      }
+
+      test('after a rejection for stock', async () => {
+        const { cart, product } = await createCartFixture('stock', { quantity: 3, stock: 2 })
+
+        expect(await rejectionOf(checkout(cart))).toMatchObject({ type: 'stock', reason: 'out_of_stock' })
+        await expectFree(cart)
+
+        // The customer lowers the quantity and orders.
+        await getEcommerce(payload).cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 2 })
+        const order = await checkout(cart)
+        expect(order.items[0].quantity).toBe(2)
+        expect(await stockOf(product)).toBe(0)
+      })
+
+      test('after a rejection for the coupon, the subtotal or a line', async () => {
+        const { cart, product } = await createCartFixture('refusals')
+
+        expect(await rejectionOf(checkout(cart, { couponCode: `NO-SUCH-${run}` }))).toMatchObject({
+          type: 'coupon',
+          reason: 'not_found',
+        })
+        await expectFree(cart)
+
+        expect(await rejectionOf(checkout(cart, { subtotal: 1 }))).toMatchObject({ reason: 'subtotal_mismatch' })
+        await expectFree(cart)
+
+        await payload.update({ id: product.id, collection: 'products', data: { status: 'archived' } })
+        expect(await rejectionOf(checkout(cart))).toMatchObject({ reason: 'product_unavailable' })
+        await expectFree(cart)
+
+        await payload.update({ id: product.id, collection: 'products', data: { status: 'active' } })
+        await expect(checkout(cart)).resolves.toMatchObject({ subtotal: 20 })
+        expect(await ordersContaining(product)).toBe(1)
+      })
+
+      test('after a failed validation and after hooks that throw', async () => {
+        const { cart, product } = await createCartFixture('hooks')
+
+        // The dev config's calculateTax and afterCreateOrder hooks throw on these values.
+        await expect(checkout(cart, { shippingAddress: { ...address, city: undefined } })).rejects.toThrow()
+        await expectFree(cart)
+        await expect(
+          checkout(cart, { shippingAddress: { ...address, address2: 'test: fail in calculateTax' } }),
+        ).rejects.toThrow()
+        await expectFree(cart)
+        await expect(checkout(cart, { notes: 'test: fail in afterCreateOrder' })).rejects.toThrow()
+        await expectFree(cart)
+        expect(await ordersContaining(product)).toBe(0)
+        expect(await stockOf(product)).toBe(10)
+
+        await expect(checkout(cart)).resolves.toMatchObject({ subtotal: 20 })
+        expect(await stockOf(product)).toBe(8)
+      })
+    })
+
+    // What a process that died between the claim and the order leaves behind. On a
+    // database without transactions nothing rolls the claim back, and with them the claim
+    // is committed on its own unless the caller brought a transaction.
+    describe('a claim that was never released', () => {
+      test('holds the cart while it is younger than CHECKOUT_CLAIM_MINUTES', async () => {
+        expect(CHECKOUT_CLAIM_MINUTES).toBe(15)
+        const { cart, product, sessionId } = await createCartFixture('abandoned')
+        await leaveClaim(cart, 14)
+
+        await expect(checkout(cart)).rejects.toThrow('An order is already being made from this cart')
+        expect(await rejectionOf(checkout(cart))).toEqual({ type: 'cart', reason: 'checkout_in_progress' })
+        expect(await ordersContaining(product)).toBe(0)
+
+        // The lines cannot be changed either, through any of the helpers.
+        const { cart: cartHelpers } = getEcommerce(payload)
+        const changes = [
+          () => cartHelpers.addToCart({ productId: product.id, quantity: 1, sessionId }),
+          () => cartHelpers.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 5 }),
+        ]
+        for (const change of changes) {
+          expect(await rejectionOf(change())).toEqual({ type: 'cart', reason: 'checkout_in_progress' })
+        }
+        const stored = await storedCart(cart)
+        expect(stored.items).toHaveLength(1)
+        expect(stored.items[0].quantity).toBe(2)
+        expect(stored.checkoutClaimedAt).toBeTruthy()
+
+        // A save that leaves the lines as they are is not a change to them.
+        await payload.update({ id: cart.id, collection: 'carts', data: { items: stored.items } })
+        expect((await storedCart(cart)).checkoutClaimedAt).toBeTruthy()
+      })
+
+      test('is taken over by the next checkout once it is older', async () => {
+        const { cart, product } = await createCartFixture('lapsed')
+        await leaveClaim(cart, 16)
+
+        const results = await settleConcurrently(Array.from({ length: 4 }, () => () => checkout(cart)))
+
+        expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+        expect(await ordersContaining(product)).toBe(1)
+        expect(await stockOf(product)).toBe(8)
+      })
+
+      test('is dropped when the lines of the cart change after it lapsed', async () => {
+        const { cart, product, sessionId } = await createCartFixture('lapsed-change')
+        await leaveClaim(cart, 16)
+
+        await getEcommerce(payload).cart.addToCart({ productId: product.id, quantity: 1, sessionId })
+        const stored = await storedCart(cart)
+        expect(stored.checkoutClaimedAt ?? null).toBeNull()
+        expect(stored.items[0].quantity).toBe(3)
+
+        await expect(checkout(cart)).resolves.toMatchObject({ subtotal: 30 })
+      })
+    })
+
+    test('a change to the cart during the checkout is refused, and the order holds the lines that were priced', async () => {
+      const { cart, product, sessionId } = await createCartFixture('during')
+      const other = await createProduct('during-other')
+      const { cart: cartHelpers } = getEcommerce(payload)
+
+      // The moment the order is written is after the claim and after the lines were
+      // priced, and before the cart is emptied.
+      const create = payload.create.bind(payload)
+      const attempts: Array<ReturnType<typeof getOrderRejection>> = []
+      const spy = vi.spyOn(payload, 'create').mockImplementation(async (args: any) => {
+        if (args.collection === 'orders') {
+          attempts.push(await rejectionOf(cartHelpers.addToCart({ productId: other.id, quantity: 1, sessionId })))
+          attempts.push(
+            await rejectionOf(cartHelpers.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 9 })),
+          )
+        }
+        return await create(args)
+      })
+
+      let order
+      try {
+        order = await checkout(cart)
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(attempts).toEqual([
+        { type: 'cart', reason: 'checkout_in_progress' },
+        { type: 'cart', reason: 'checkout_in_progress' },
+      ])
+      expect(order.items).toHaveLength(1)
+      expect(order.items[0]).toMatchObject({ quantity: 2, total: 20 })
+      expect(order.subtotal).toBe(20)
+      expect(await stockOf(product)).toBe(8)
+      expect(await stockOf(other)).toBe(10)
+      expect((await storedCart(cart)).items).toEqual([])
+
+      // Once the order is made the customer can add the product after all.
+      const refilled = await cartHelpers.addToCart({ productId: other.id, quantity: 1, sessionId })
+      expect(refilled.id).toBe(cart.id)
+      expect(refilled.items).toHaveLength(1)
+    })
+
+    test('a change saved before the claim is part of the order', async () => {
+      const { cart, product } = await createCartFixture('before')
+
+      // The caller read the cart with two units, and the customer made it three before
+      // the checkout claimed it. The lines are read again after the claim.
+      const findByID = payload.findByID.bind(payload)
+      let changed = false
+      const spy = vi.spyOn(payload, 'findByID').mockImplementation(async (args: any) => {
+        const found = await findByID(args)
+        if (args.collection === 'carts' && !changed) {
+          changed = true
+          await payload.update({
+            id: cart.id,
+            collection: 'carts',
+            data: { items: [{ product: product.id, quantity: 3 }] },
+          })
+        }
+        return found
+      })
+
+      let order
+      try {
+        order = await checkout(cart)
+      } finally {
+        spy.mockRestore()
+      }
+
+      expect(order.items[0]).toMatchObject({ quantity: 3, total: 30 })
+      expect(await stockOf(product)).toBe(7)
+    })
+
+    // Payload reads a document, runs the hooks and writes the whole document back. A
+    // checkout that claims the cart between that read and that write must keep its claim.
+    test('a cart save that was reading when the claim was made does not remove the claim', async () => {
+      const { cart, product } = await createCartFixture('overwrite')
+      const claimedAt = new Date().toISOString()
+
+      const updateOne = payload.db.updateOne
+      let claimed = false
+      payload.db.updateOne = async (args: any) => {
+        if (args.collection === 'carts' && !claimed) {
+          claimed = true
+          // The claim lands after the save has read the cart. It is written the way
+          // createOrderFromCart writes it: straight to the database.
+          const { claimUpdate } = await import('@xtr-dev/payload-tx')
+          expect(
+            await claimUpdate(payload, {
+              id: cart.id,
+              collection: 'carts',
+              onlyIf: { checkoutClaimedAt: null },
+              req: args.req,
+              set: { checkoutClaimedAt: new Date(claimedAt) },
+            }),
+          ).toBe(true)
+        }
+        return await updateOne.call(payload.db, args)
+      }
+
+      try {
+        await payload.update({
+          id: cart.id,
+          collection: 'carts',
+          data: { items: [{ product: product.id, quantity: 4 }] },
+        })
+      } finally {
+        payload.db.updateOne = updateOne
+      }
+
+      expect(claimed).toBe(true)
+      const stored = await storedCart(cart)
+      expect(new Date(stored.checkoutClaimedAt).toISOString()).toBe(claimedAt)
+      expect(await rejectionOf(checkout(cart))).toEqual({ type: 'cart', reason: 'checkout_in_progress' })
+    })
+
+    describe('when the cart cannot be emptied after the order was created', () => {
+      /** Makes the next update of a cart fail, the way a throwing hook of the host would. */
+      const failNextCartUpdate = (before?: (args: any) => Promise<void>) => {
+        const update = payload.update.bind(payload)
+        let failed = false
+        return vi.spyOn(payload, 'update').mockImplementation(async (args: any) => {
+          if (args.collection === 'carts' && !failed) {
+            failed = true
+            await before?.(args)
+            throw new Error('cart update failed')
+          }
+          return await update(args)
+        })
+      }
+
+      test('the order is returned, the failure is logged and the cart cannot be ordered again', async () => {
+        const { cart, product } = await createCartFixture('not-emptied')
+        const logged = vi.spyOn(payload.logger, 'error').mockImplementation(() => undefined)
+        const spy = failNextCartUpdate()
+
+        let order
+        try {
+          order = await checkout(cart)
+        } finally {
+          spy.mockRestore()
+        }
+        const messages = logged.mock.calls.map(([message]) => String(message))
+        logged.mockRestore()
+
+        expect(order.orderNumber).toBeTruthy()
+        expect(order.accessToken).toBeTruthy()
+        expect(order.subtotal).toBe(20)
+        expect((await payload.findByID({ id: order.id, collection: 'orders' })).id).toBe(order.id)
+        expect(messages).toEqual([
+          expect.stringContaining(
+            `[payload-ecommerce] Order ${order.id} was created, but its cart ${cart.id} could not be emptied`,
+          ),
+        ])
+        expect(messages[0]).toContain('cart update failed')
+
+        // The cart still holds the lines and the claim, so a repeated request makes no
+        // second order.
+        const stored = await storedCart(cart)
+        expect(stored.items).toHaveLength(1)
+        expect(stored.checkoutClaimedAt).toBeTruthy()
+        expect(await rejectionOf(checkout(cart))).toEqual({ type: 'cart', reason: 'checkout_in_progress' })
+        expect(await ordersContaining(product)).toBe(1)
+        expect(await stockOf(product)).toBe(8)
+
+        // Emptying is the one change such a cart takes. It then reads as ordered, and is
+        // an ordinary cart again as soon as it gets a line.
+        await getEcommerce(payload).cart.clearCart(cart.id)
+        expect(await rejectionOf(checkout(cart))).toEqual({ type: 'cart', reason: 'already_ordered' })
+        await payload.update({ id: cart.id, collection: 'carts', data: { items: [{ product: product.id, quantity: 1 }] } })
+        await expect(checkout(cart)).resolves.toMatchObject({ subtotal: 10 })
+      })
+
+      // Payload rolls the transaction of a request back when an operation on it fails,
+      // and the order was written in that transaction.
+      test.runIf(usesTransactions)(
+        'inside the transaction of the caller the failure is thrown, because the order is rolled back',
+        async () => {
+          const { cart, product } = await createCartFixture('not-emptied-tx')
+          const req = await createLocalReq({}, payload)
+          await initTransaction(req)
+          const spy = failNextCartUpdate(async (args) => await killTransaction(args.req))
+
+          try {
+            await expect(checkout(cart, {}, getEcommerce(payload, { req }))).rejects.toThrow('cart update failed')
+          } finally {
+            spy.mockRestore()
+            await killTransaction(req)
+          }
+
+          expect(await ordersContaining(product)).toBe(0)
+          expect(await stockOf(product)).toBe(10)
+          const stored = await storedCart(cart)
+          expect(stored.items).toHaveLength(1)
+          expect(stored.checkoutClaimedAt ?? null).toBeNull()
+          await expect(checkout(cart)).resolves.toMatchObject({ subtotal: 20 })
+        },
+      )
+    })
+
+    describe('with a request of the caller', () => {
+      test('a request without a transaction works like no request', async () => {
+        const { cart, product } = await createCartFixture('plain-req')
+        const req = await createLocalReq({}, payload)
+        const ecommerce = getEcommerce(payload, { req })
+
+        expect(await rejectionOf(checkout(cart, { couponCode: `NO-SUCH-${run}` }, ecommerce))).toMatchObject({
+          reason: 'not_found',
+        })
+        await expect(checkout(cart, {}, ecommerce)).resolves.toMatchObject({ subtotal: 20 })
+        expect(await rejectionOf(checkout(cart, {}, ecommerce))).toEqual({ type: 'cart', reason: 'already_ordered' })
+        expect(await ordersContaining(product)).toBe(1)
+      })
+
+      test.runIf(usesTransactions)(
+        'the claim, the order and the emptied cart are committed or rolled back with its transaction',
+        async () => {
+          const { cart, product } = await createCartFixture('caller-tx')
+
+          const rolledBack = await createLocalReq({}, payload)
+          await initTransaction(rolledBack)
+          try {
+            const order = await checkout(cart, {}, getEcommerce(payload, { req: rolledBack }))
+            expect(order.subtotal).toBe(20)
+            // Nobody else sees the claim, the order or the empty cart before the commit.
+            expect((await storedCart(cart)).checkoutClaimedAt ?? null).toBeNull()
+            expect(await ordersContaining(product)).toBe(0)
+          } finally {
+            await killTransaction(rolledBack)
+          }
+          expect(await ordersContaining(product)).toBe(0)
+          expect(await stockOf(product)).toBe(10)
+          const untouched = await storedCart(cart)
+          expect(untouched.items).toHaveLength(1)
+          expect(untouched.checkoutClaimedAt ?? null).toBeNull()
+
+          // A rejection that this code throws itself leaves the transaction usable, and
+          // the claim it made inside the transaction is released there.
+          const committed = await createLocalReq({}, payload)
+          await initTransaction(committed)
+          try {
+            const ecommerce = getEcommerce(payload, { req: committed })
+            expect(await rejectionOf(checkout(cart, { subtotal: 1 }, ecommerce))).toMatchObject({
+              reason: 'subtotal_mismatch',
+            })
+            expect(await hasActiveTransaction(payload, committed)).toBe(true)
+            await checkout(cart, {}, ecommerce)
+            await commitTransaction(committed)
+          } catch (error) {
+            await killTransaction(committed)
+            throw error
+          }
+          expect(await ordersContaining(product)).toBe(1)
+          expect(await stockOf(product)).toBe(8)
+          expect((await storedCart(cart)).items).toEqual([])
+          expect(await rejectionOf(checkout(cart))).toEqual({ type: 'cart', reason: 'already_ordered' })
+        },
+      )
+
+      test.runIf(usesTransactions)(
+        'simultaneous calls that each bring a transaction create one order',
+        async () => {
+          const { cart, product } = await createCartFixture('caller-tx-race')
+
+          const inOwnTransaction = async () => {
+            const req = await createLocalReq({}, payload)
+            await initTransaction(req)
+            try {
+              const order = await checkout(cart, {}, getEcommerce(payload, { req }))
+              await commitTransaction(req)
+              return order
+            } catch (error) {
+              await killTransaction(req)
+              throw error
+            }
+          }
+
+          const results = await settleConcurrently(Array.from({ length: 4 }, () => inOwnTransaction))
+
+          expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+          for (const result of results) {
+            if (result.status === 'rejected') {
+              expect(getOrderRejection(result.reason)?.type).toBe('cart')
+            }
+          }
+          expect(await ordersContaining(product)).toBe(1)
+          expect(await stockOf(product)).toBe(8)
+        },
+      )
+    })
+
+    test('getOrderRejection reads the cart rejection from a REST error entry', () => {
+      const rejection = { type: 'cart', reason: 'checkout_in_progress' }
+      expect(getOrderRejection({ name: 'ValidationError', data: { rejection } })).toEqual(rejection)
+    })
+  })
+
   describe('atomic updates', () => {
     const address = {
       address1: '1 Main Street',
@@ -4924,6 +5627,31 @@ describe('Ecommerce Plugin integration tests', () => {
         expect(instance.logger.warn.mock.calls[0][0]).toContain(`${SILENCE}=true`)
       } finally {
         if (silenced !== undefined) {
+          process.env[SILENCE] = silenced
+        }
+      }
+    })
+
+    // The checkout claim is written straight to the cart's row, which a collection with
+    // drafts does not read from, so a host that turns drafts on for carts is told.
+    test('drafts on the carts collection are reported at startup', async () => {
+      const silenced = process.env[SILENCE]
+      process.env[SILENCE] = 'true'
+      try {
+        const withDrafts = fakePayload(async () => 'transaction')
+        await initWith(withDrafts, {
+          collections: { carts: (cart) => ({ ...cart, versions: { drafts: true } }) },
+        })
+        expect(withDrafts.logger.warn).toHaveBeenCalledTimes(1)
+        expect(withDrafts.logger.warn.mock.calls[0][0]).toContain('Collection "carts" has drafts enabled')
+
+        const withVersions = fakePayload(async () => 'transaction')
+        await initWith(withVersions, { collections: { carts: (cart) => ({ ...cart, versions: true }) } })
+        expect(withVersions.logger.warn).not.toHaveBeenCalled()
+      } finally {
+        if (silenced === undefined) {
+          delete process.env[SILENCE]
+        } else {
           process.env[SILENCE] = silenced
         }
       }

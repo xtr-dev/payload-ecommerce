@@ -6,22 +6,24 @@ Reference for the data on an `OrderRejectedError` of `@xtr-dev/payload-ecommerce
 | --- | --- | --- |
 | `stock` | `out_of_stock` | `product`: id of the product that is short. `variant`: the variant's name, when the variant has its own stock number and that is what is short. `requested`: units the order asks for, added up over its lines for that stock. `available`: units in stock when the order was checked |
 | `line` | `unknown_variant` | `product`: id of the line's product. `variant`: the name the line gave, which is not the name of one of that product's variants |
-| `line` | `product_unavailable` | `product`: id of a product that is not `active`. Only from carts and `createOrderFromCart` |
+| `line` | `product_unavailable` | `product`: id of a product that is not `active` or does not exist. Only from carts and `createOrderFromCart` |
 | `coupon` | a `CouponRefusalReason`, the same value [`validateCoupon`](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#previewing-a-coupon) gives | `minPurchase` when the reason is `min_purchase` |
 | `amount` | `subtotal_mismatch` | `expected`: the subtotal of the cart's lines at the products' current prices. `received`: the `orderData.subtotal` that was passed. Only from `createOrderFromCart` |
+| `cart` | `checkout_in_progress` | None. Another `createOrderFromCart` call holds the cart. From `createOrderFromCart`, and from a cart save that changes the lines of such a cart |
+| `cart` | `already_ordered` | None. An order was made from the cart in the last 15 minutes and the cart has no new lines. Only from `createOrderFromCart` |
 
 - `available` is absent when the order passed the stock check and then lost the last units to a simultaneous order. Read the product again if you want to show a number. A coupon whose last use was taken the same way is rejected with `usage_limit`.
 - The same object is on the error as `error.rejection` and `error.data.rejection`. Payload sends `data` in REST and GraphQL error responses, so a client of those can pass `errors[0]` of the response body to `getOrderRejection`.
 - Prefer `getOrderRejection` to `instanceof OrderRejectedError`, which fails when a bundler ends up with two copies of the plugin.
-- The types are exported as `OrderRejection`, `StockOrderRejection`, `LineOrderRejection`, `CouponOrderRejection` and `AmountOrderRejection`.
+- The types are exported as `OrderRejection`, `StockOrderRejection`, `LineOrderRejection`, `CouponOrderRejection`, `AmountOrderRejection` and `CartOrderRejection`.
 
 The cart helpers do not have structured errors. They throw plain `Error` objects with the messages listed under [Helpers](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
 
 ## Lines that are refused
 
-The `variant` of a cart or order line has to be exactly the `name` of one of the product's variants: `large` or `Large ` is not `Large`. Price and stock are both looked up by that name, so a near miss would be sold at the product's price from the product's stock while the order still reads as the variant. A product without variants accepts no variant name at all. Carts also refuse a product whose `status` is not `active`, so a customer cannot put a draft or archived product in a cart by its id.
+The `variant` of a cart or order line has to be exactly the `name` of one of the product's variants: `large` or `Large ` is not `Large`. Price and stock are both looked up by that name, so a near miss would be sold at the product's price from the product's stock while the order still reads as the variant. A product without variants accepts no variant name at all. Carts also refuse a product whose `status` is not `active` and the id of a product that does not exist, so a customer cannot put a draft or archived product in a cart by its id.
 
-| Where | Unknown variant name | Product not `active` |
+| Where | Unknown variant name | Product not `active` or not found |
 | --- | --- | --- |
 | Saving a cart (`addToCart`, Local API, REST, GraphQL) | refused for a line that is new to the cart | refused for a line that is new to the cart |
 | `createOrderFromCart` | refused | refused |

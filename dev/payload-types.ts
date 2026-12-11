@@ -452,6 +452,10 @@ export interface Cart {
    * Set to 30 days after the cart was last changed. The cart helpers ignore a cart past this date.
    */
   expiresAt?: string | null;
+  /**
+   * Set while an order is being made from this cart, and for 15 minutes after one was made. Managed by createOrderFromCart.
+   */
+  checkoutClaimedAt?: string | null;
   updatedAt: string;
   createdAt: string;
 }
@@ -1082,6 +1086,7 @@ export interface CartsSelect<T extends boolean = true> {
       };
   subtotal?: T;
   expiresAt?: T;
+  checkoutClaimedAt?: T;
   updatedAt?: T;
   createdAt?: T;
 }

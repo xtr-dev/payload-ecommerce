@@ -48,6 +48,7 @@ No field is localized. Add `localized: true` to the fields you need through a co
 | `items[].quantity` | number, required, min 1 | Fractions are accepted, so check for a whole number in your own code |
 | `subtotal` | number | Set by the plugin on every save that includes `items` |
 | `expiresAt` | date | 30 days after the last change. See [Cart expiry and cleanup](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#cart-expiry-and-cleanup) |
+| `checkoutClaimedAt` | date, hidden in the admin panel | Set by `createOrderFromCart` while it makes an order from the cart, and to the moment of the order afterwards. Nobody can write it through REST, GraphQL or the admin panel. See [Double submits and a failed cart update](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#double-submits-and-a-failed-cart-update) |
 
 A cart holds one line per product and variant combination, so two variants of one product are two lines. Cart lines have no price. The subtotal is computed from the current product prices each time the cart is saved, so a price change shows in the cart at its next change and in the order when it is created.
 
