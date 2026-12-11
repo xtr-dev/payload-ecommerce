@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## After 0.3.2
+## 0.4.0
 
 - **Carts have a `checkoutClaimedAt` field**, which is a new column (`checkout_claimed_at`) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`) before the new version serves requests: without the column every read and write of a cart fails with the database's error. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well. Existing carts need no change.
 - **`createOrderFromCart` claims the cart, so a second call for the same cart creates no second order.** Until 0.3.2 two simultaneous calls each created an order and each took stock. Now the second call throws an `OrderRejectedError` with `{ type: 'cart', reason: 'checkout_in_progress' }`, or `{ type: 'cart', reason: 'already_ordered' }` once the first call has made the order. What to check:
