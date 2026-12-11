@@ -4,6 +4,20 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+Nothing here needs a change to your code or a migration.
+
+- **Cart lines say how many can be ordered.** Every line of the cart the cart helpers return has a `maxQuantity`, and so have its `product` and its `variant`: the most the customer can order now, for the upper limit of a quantity selector and for "Only 3 left". It is never more than the new plugin option `maxQuantityCap` (default `10`), so the stock of a product is told only when it is below that number. What you notice:
+  - The default cart result has three more fields. A test that compares a whole cart with `toEqual` has to add them. Code that needed `{ fullDocument: true }` only to read the stock for a quantity selector can use the default result again.
+  - A customer can now read from the cart how many are left of a product with less than 10 in stock. Until now the cart only said whether the line's own quantity was in stock. Pass `maxQuantityCap: false` to leave the fields out, or a lower number to tell less.
+  - It is not a purchase limit: quantities above the cap are accepted as before, and `addToCart` still checks no stock.
+  - A wrong `maxQuantityCap` (`0`, a negative number, `Infinity`, a fraction without `allowFractionalQuantities`, text) throws when the config is built.
+  - See [How many can be ordered](docs/helpers.md#how-many-can-be-ordered).
+- **`isSameCartLine` takes a line of the default cart result.** `isSameCartLine(line, productId, 'Large')` now also works when `line.variant` is `{ name, ... }`. A line of a cart document works as before.
+- **Order results have a `couponCode`**: the code of the order's coupon, so an order page no longer has to read the coupons collection. It is absent on an order without a coupon. A helper call that returns an order with a coupon makes one more read, of the coupons. If you added a `couponCode` field of your own to the orders collection, its stored value is what you get.
+- `DEFAULT_MAX_QUANTITY_CAP` and the types `StoredCartLine` and `CartViewLineIdentity` are new exports.
+
 ## 0.5.0
 
 - **The cart helpers and `validateCoupon` return customer-safe results, not documents.** Until 0.4.0 `addToCart`, `getCart`, `updateCartItem`, `removeFromCart` and `clearCart` returned the cart document with its relationships populated (the `sessionId`, the whole user document, whole products with their stock numbers), and `validateCoupon` and `applyCoupon` returned the whole coupon document as `coupon`, with its usage count and limits. A route that answered a browser with one of these sent all of that along. They now return fields picked by name. What to change:
@@ -47,7 +61,7 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 
 ## 0.4.0
 
-- **Carts have a `checkoutClaimedAt` field**, which is a new column (`checkout_claimed_at`) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`) before the new version serves requests: without the column every read and write of a cart fails with the database's error. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well. Existing carts need no change.
+- **Carts have a `checkoutClaimedAt` field**, which is a new column (`checkout_claimed_at`) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`) before the new version serves requests: without the column every read and write of a cart fails with the database's error, and a site whose layout reads the cart, for a cart count in the header for example, answers 500 on every page. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. On a database that is managed without migrations and without `push`, add the column yourself, with your table name when you renamed the carts collection. SQLite: `ALTER TABLE carts ADD COLUMN checkout_claimed_at text;`. Postgres: `ALTER TABLE "carts" ADD COLUMN "checkout_claimed_at" timestamp(3) with time zone;`. Run `payload generate:types` as well. Existing carts need no change.
 - **`createOrderFromCart` claims the cart, so a second call for the same cart creates no second order.** Until 0.3.2 two simultaneous calls each created an order and each took stock. Now the second call throws an `OrderRejectedError` with `{ type: 'cart', reason: 'checkout_in_progress' }`, or `{ type: 'cart', reason: 'already_ordered' }` once the first call has made the order. What to check:
   - A call for a cart that was ordered less than 15 minutes ago and has no new lines throws `already_ordered`. Until 0.3.2 it threw the plain error `Cart is empty or not found`.
   - `OrderRejection` has this fifth kind, so TypeScript code that handles every kind has to handle `cart`. In a checkout route, answer both reasons like a repeated request, for example with status 409.

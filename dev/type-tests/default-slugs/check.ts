@@ -18,7 +18,7 @@ import type {
 } from '@xtr-dev/payload-ecommerce'
 import type { PaginatedDocs, Payload } from 'payload'
 
-import { getEcommerce, getOrderRejection, useEcommerce } from '@xtr-dev/payload-ecommerce'
+import { getEcommerce, getOrderRejection, isSameCartLine, useEcommerce } from '@xtr-dev/payload-ecommerce'
 
 import type { Cart, Coupon, Order, Product } from '../../payload-types.js'
 
@@ -70,6 +70,21 @@ export const cartResult = async (): Promise<void> => {
   expectTrue<Equal<(typeof cart.items)[number]['variant'], CartViewVariant | undefined>>()
   expectTrue<Equal<(typeof cart.items)[number]['availability'], CartLineAvailability>>()
   expectTrue<Equal<(typeof cart.items)[number]['product']['available'], boolean>>()
+  // Optional, because a shop with `maxQuantityCap: false` has none.
+  expectTrue<Equal<(typeof cart.items)[number]['maxQuantity'], number | undefined>>()
+  expectTrue<Equal<(typeof cart.items)[number]['product']['maxQuantity'], number | undefined>>()
+  expectTrue<Equal<NonNullable<(typeof cart.items)[number]['variant']>['maxQuantity'], number | undefined>>()
+
+  // isSameCartLine takes a line of the default result and a line of the cart document.
+  expectTrue<Equal<ReturnType<typeof isSameCartLine>, boolean>>()
+  void isSameCartLine(cart.items[0], 1, 'Large')
+  void isSameCartLine(cart.items[0], 1, cart.items[0].variant?.name)
+  void isSameCartLine({ product: 1, variant: 'Large' }, 1, 'Large')
+  void isSameCartLine({ product: { id: 1 }, variant: null }, '1')
+  // @ts-expect-error -- the variant to look for is a name, not the variant of a line.
+  void isSameCartLine(cart.items[0], 1, cart.items[0].variant)
+  // @ts-expect-error -- a line's variant is a name or an object with a name.
+  void isSameCartLine({ product: 1, variant: 5 }, 1)
   // @ts-expect-error -- the session id is not part of the default result.
   void cart.sessionId
   // @ts-expect-error -- neither is the cart's user.
@@ -176,6 +191,8 @@ export const orderResult = async (): Promise<void> => {
 
   expectTrue<Equal<typeof order.user, null | number | undefined>>()
   expectTrue<Equal<typeof order.coupon, null | number | undefined>>()
+  // The code of that coupon, which the order document itself does not hold.
+  expectTrue<Equal<typeof order.couponCode, string | undefined>>()
   expectTrue<Equal<(typeof order.items)[number]['product'], OrderLineProduct<number>>>()
   expectTrue<Equal<(typeof order.items)[number]['product']['images'], OrderLineImage[] | undefined>>()
   // The order's own fields and the rest of a line keep their generated types.

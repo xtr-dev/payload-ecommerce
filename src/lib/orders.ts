@@ -207,7 +207,7 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
   // Orders are read and written at depth 0 below and shaped here, so no helper returns a
   // populated user, coupon or product (see toOrderResults).
   const toResults = async (orders: UntypedDocument[]) =>
-    await toOrderResults(payload, productsSlug, trusted, orders)
+    await toOrderResults(payload, slugs, trusted, orders)
   const toResult = async (order: UntypedDocument) => (await toResults([order]))[0]
 
   /** The rejection of a checkout because of another checkout of the same cart. */

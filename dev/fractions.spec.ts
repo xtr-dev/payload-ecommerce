@@ -109,6 +109,55 @@ describe('the plugin with allowFractionalQuantities: true', () => {
     expect((await stockOf(product)).quantity).toBe(3.245)
   })
 
+  test('maxQuantity is a quantity of at most six decimals, and exactly what an order accepts', async () => {
+    const ecommerce = getEcommerce(payload)
+    // 0.3 kg of the product, shared by the plain line and "Slice"; "Wheel" has its own 0.3.
+    const product = await createProduct()
+    const sessionId = `fractions-max-${Date.now()}`
+
+    await ecommerce.cart.addToCart({ productId: product.id, quantity: 0.1, sessionId })
+    let cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 0.1, sessionId, variant: 'Slice' })
+    // 0.3 − 0.1 is 0.19999999999999998 in floating point; the maximum is 0.2.
+    expect(cart.items.map((line) => line.maxQuantity)).toEqual([0.2, 0.2])
+    expect(cart.items[1]).toMatchObject({ product: { maxQuantity: 0.3 }, variant: { maxQuantity: 0.3 } })
+
+    // A millionth more than the maximum is refused, the maximum itself is ordered.
+    cart = await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 0.200001 })
+    expect(cart.items.map((line) => line.maxQuantity)).toEqual([0.2, 0.099999])
+    const refused = await ecommerce.orders
+      .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+      .catch((thrown) => thrown)
+    expect(getOrderRejection(refused)).toMatchObject({ type: 'stock', available: 0.3, requested: 0.300001 })
+
+    cart = await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 0.2 })
+    const order = await ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+    expect(order.items.map((item: any) => item.quantity)).toEqual([0.2, 0.1])
+    expect((await stockOf(product)).quantity).toBe(0)
+  })
+
+  test('the cap can be a fraction, and stock with more than six decimals is rounded down', async () => {
+    const ecommerce = getEcommerce(payload)
+    const plenty = await createProduct({ inventory: { quantity: 40, trackQuantity: true } })
+    const untracked = await createProduct({ inventory: { trackQuantity: false }, variants: [] })
+    // Typed in by hand with seven decimals: 1.9999996 is nearest to 2, which is not in stock.
+    const odd = await createProduct({ inventory: { quantity: 1.9999996, trackQuantity: true }, variants: [] })
+    const sessionId = `fractions-cap-${Date.now()}`
+
+    await ecommerce.cart.addToCart({ productId: plenty.id, quantity: 4, sessionId })
+    await ecommerce.cart.addToCart({ productId: untracked.id, quantity: 1, sessionId })
+    const cart = await ecommerce.cart.addToCart({ productId: odd.id, quantity: 1, sessionId })
+    // The config of this file has maxQuantityCap: 2.5.
+    expect(cart.items.map((line) => line.maxQuantity)).toEqual([2.5, 2.5, 1.999999])
+
+    const exact = await ecommerce.cart.addToCart({
+      productId: odd.id,
+      quantity: 1.999999,
+      sessionId: `${sessionId}-exact`,
+    })
+    const order = await ecommerce.orders.createOrderFromCart({ cartId: exact.id, orderData: { shippingAddress: address } })
+    expect(order.items[0].quantity).toBe(1.999999)
+  })
+
   test('quantities that are no amount at all are still refused, on every route', async () => {
     const ecommerce = getEcommerce(payload)
     const product = await createProduct()

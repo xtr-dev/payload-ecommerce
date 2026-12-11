@@ -5,6 +5,8 @@ import type { EcommerceSlugs } from '../lib/slugs.js'
 
 import type { DocumentId } from '../lib/relationships.js'
 
+import type { StoredCartLine } from '../lib/cart.js'
+
 import { isSameCartLine } from '../lib/cart.js'
 import {
   CHECKOUT_CLAIM_FIELD,
@@ -226,7 +228,7 @@ export const createCarts = (
             }
 
             const isStoredLine = storedLines.some((line) =>
-              isSameCartLine(line as Parameters<typeof isSameCartLine>[0], productId, item.variant),
+              isSameCartLine(line as StoredCartLine, productId, item.variant),
             )
             // A product that could not be loaded (no product has this id, or the id is
             // not valid for the database) is refused here like one that is not for sale.
@@ -255,7 +257,7 @@ export const createCarts = (
             // corrects that line.
             const keepsStoredQuantity = storedLines.some(
               (line) =>
-                isSameCartLine(line as Parameters<typeof isSameCartLine>[0], productId, item.variant) &&
+                isSameCartLine(line as StoredCartLine, productId, item.variant) &&
                 (line as { quantity?: unknown }).quantity === item.quantity,
             )
             // A missing quantity is left to the field, which is required.

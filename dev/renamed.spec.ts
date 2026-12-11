@@ -494,12 +494,30 @@ describe('customer-safe results of the cart and coupon helpers', () => {
       expect(keys(result)).toEqual(['id', 'items', 'subtotal'])
       for (const line of result.items) {
         expect(keys(line)).toEqual(
-          ['availability', 'id', 'product', 'quantity', 'total', 'unitPrice', ...(line.variant ? ['variant'] : [])].sort(),
+          [
+            'availability',
+            'id',
+            'maxQuantity',
+            'product',
+            'quantity',
+            'total',
+            'unitPrice',
+            ...(line.variant ? ['variant'] : []),
+          ].sort(),
         )
-        expect(keys(line.product)).toEqual(['available', 'categories', 'id', 'image', 'price', 'slug', 'title'])
+        expect(keys(line.product)).toEqual([
+          'available',
+          'categories',
+          'id',
+          'image',
+          'maxQuantity',
+          'price',
+          'slug',
+          'title',
+        ])
         expect(IMAGE_KEYS).toEqual(expect.arrayContaining(keys(line.product.image)))
         if (line.variant) {
-          expect(keys(line.variant)).toEqual(['available', 'name', 'price'])
+          expect(keys(line.variant)).toEqual(['available', 'maxQuantity', 'name', 'price'])
         }
       }
 
@@ -536,6 +554,8 @@ describe('customer-safe results of the cart and coupon helpers', () => {
       // Ids only: the category documents are not part of the result.
       categories: [category.id],
       image: expect.objectContaining({ id: picture.id, url: expect.any(String) }),
+      // The product has 5 in stock, below the cap of 10, so the customer is told.
+      maxQuantity: 5,
       price: 1250,
       slug: product.slug,
       title: product.title,
@@ -545,17 +565,19 @@ describe('customer-safe results of the cart and coupon helpers', () => {
       items: [
         {
           id: expect.any(String),
-          // One Large is in stock and two are asked for. The number itself is not told.
+          // One Large is in stock and two are asked for.
           availability: 'insufficient_stock',
+          maxQuantity: 1,
           product: productView,
           quantity: 2,
           total: 3000,
           unitPrice: 1500,
-          variant: { name: 'Large', available: true, price: 1500 },
+          variant: { name: 'Large', available: true, maxQuantity: 1, price: 1500 },
         },
         {
           id: expect.any(String),
           availability: 'available',
+          maxQuantity: 5,
           product: productView,
           quantity: 1,
           total: 1250,
@@ -637,7 +659,7 @@ describe('customer-safe results of the cart and coupon helpers', () => {
       'out_of_stock',
       'available',
     ])
-    expect(filled.items[2].variant).toEqual({ name: 'Small', available: false, price: 1250 })
+    expect(filled.items[2].variant).toEqual({ name: 'Small', available: false, maxQuantity: 0, price: 1250 })
     expect(filled.subtotal).toBe(5 * 1250 + 1500 + 1250 + 2 * 1250)
 
     // The product sells out, its Large variant is renamed and the other product is archived
@@ -662,12 +684,13 @@ describe('customer-safe results of the cart and coupon helpers', () => {
     expect(cart?.items[0].product.available).toBe(false)
     // A variant the product no longer has is not priced as the product itself.
     expect(cart?.items[1]).toMatchObject({ total: 0, unitPrice: 0, variant: { name: 'Large', available: false } })
-    expect(cart?.items[1].variant).toEqual({ name: 'Large', available: false })
+    expect(cart?.items[1].variant).toEqual({ name: 'Large', available: false, maxQuantity: 0 })
     // A product that is no longer for sale is what a visitor can no longer read: only its id is left.
     expect(cart?.items[3]).toEqual({
       id: expect.any(String),
       availability: 'unavailable',
-      product: { id: archived.id, available: false },
+      maxQuantity: 0,
+      product: { id: archived.id, available: false, maxQuantity: 0 },
       quantity: 2,
       total: 0,
       unitPrice: 0,

@@ -41,7 +41,7 @@ This demo demonstrates a complete ecommerce solution with:
 
 ## 📁 Project Structure
 
-```
+```text
 dev/
 ├── app/
 │   ├── (storefront)/              # Customer-facing pages
@@ -148,7 +148,7 @@ Coupon codes to try:
 
 ### 3. Shopping Cart
 - View cart items
-- Update quantities
+- Update quantities, up to each line's `maxQuantity`; a line with less than 10 in stock says "Only 3 left"
 - Apply coupon codes
 - See price calculations
 
