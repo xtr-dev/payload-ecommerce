@@ -1,0 +1,44 @@
+# Database details
+
+What `@xtr-dev/payload-ecommerce` does on each database beyond the support table in the [README](https://github.com/xtr-dev/payload-ecommerce#readme).
+
+## Atomic statements and the fallback
+
+Taking stock, releasing it and counting a coupon use are each one conditional database statement ("subtract 2, but only if at least 2 are left"). That is what keeps two simultaneous orders from both getting the last unit.
+
+The atomic statements use parts of the adapters that are not public API. They are used when the adapter's name is `postgres`, `sqlite` or `mongoose` and the tables have the expected columns. Otherwise, for example when the stock or usage field has a custom `dbName`, the plugin falls back to reading the value and writing it back, which can oversell or release twice under concurrent requests. It logs a warning the first time that happens, starting with `[payload-ecommerce] No atomic`. There is no option that turns the fallback into an error. To fail hard, watch your logs for that prefix. If you see it after a Payload upgrade, please [open an issue](https://github.com/xtr-dev/payload-ecommerce/issues).
+
+## Startup warning on databases without transactions
+
+When Payload starts, the plugin checks whether the database runs Payload's operations in transactions and logs one warning when it does not:
+
+```
+WARN: Writes spanning several documents are not atomic on this database (SQLite). Reported for: @xtr-dev/payload-ecommerce. Set PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING=true to silence this warning.
+```
+
+You get it on SQLite (unless the adapter was given `transactionOptions`), on MongoDB whose connection URL names no replica set, and on any adapter set up with `transactionOptions: false`. A fresh SQLite quick start shows it. The shop works, with the caveats on this page.
+
+The check opens a transaction and rolls it back at once. It writes nothing. When the check itself fails, the reason is logged at debug level and Payload starts as usual.
+
+If you run without transactions on purpose, set the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true`. The check comes from [`@xtr-dev/payload-tx`](https://github.com/xtr-dev/payload-tx), a dependency of this plugin that other plugins use too. A Payload instance gets the warning once, naming the plugins that asked, and the variable silences it for all of them.
+
+## Cancelling without transactions
+
+Releasing a cancelled or refunded order's stock is one statement per product or variant. Inside a transaction, a database error halfway rolls the whole update back, the cancellation included, and it can be repeated.
+
+Without transactions nothing is rolled back. The update fails with the database's error, but the order is already cancelled, the stock of the lines before the failing one is back and the rest is not, and `inventoryReduced` is already cleared, so cancelling again releases nothing more. Compare the order's lines with the products' stock and correct the rest with `ecommerce.products.restoreInventory`. The plugin cannot repair this itself, because the lines live in different rows and no single statement covers them. Creating an order does not have this gap, because a new order can be deleted again. Use a database with transactions if this matters to you.
+
+## Details of the SQL statements
+
+- The adapters' raw `execute` takes no parameters, so the statements carry their values in the SQL text. Ids and variant names are written as literals that hold any text. Custom text ids may contain any character except NUL. On Postgres, text with a backslash is written as an escape string (`E'…'`), which reads the same whether or not `standard_conforming_strings` is on.
+- A statement that joins a Postgres transaction runs inside a savepoint. When the database refuses it and your code catches the error, the transaction is still usable.
+- The error of a refused statement has the database's reason as its message and the database's own error as `cause`. The statement and its values are not in the message.
+- The statement that clears `inventoryReduced` or `couponUsageCounted` goes straight to the database and sets the order's `updatedAt` as well. The stored `updatedAt` of a cancelled order is therefore a moment later than the one in the document the update returned.
+
+## Simultaneous updates of one order
+
+Payload and the database handle simultaneous updates of the same order, not the plugin. Without transactions Payload can reject all but one of them, and an edit that was read before a cancellation and written after it can put the old status back. Across all of those updates the order's stock and coupon use are released at most once. Read the order afterwards, and cancel it again when it is still open.
+
+## Tested versions
+
+CI runs the tests, including the ones that fail when the fallback is taken, on Payload 3.37.0 and 3.94.2 with the Postgres, MongoDB and SQLite adapters. Other Payload versions and other adapters are not tested, so look for the `No atomic` warning after you upgrade Payload.
