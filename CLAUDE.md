@@ -23,7 +23,7 @@ pnpm test:types       # Compile dev/type-tests against the built declarations in
 pnpm lint             # Run ESLint
 pnpm test             # Integration tests (vitest run) on SQLite
 pnpm test:mongo       # Same tests on a MongoDB replica set (in memory unless DATABASE_URI names one)
-pnpm test:postgres    # Same tests on a Postgres server; needs DATABASE_URI (see README, Development)
+pnpm test:postgres    # Same tests on a Postgres server; needs DATABASE_URI (see CONTRIBUTING.md)
 pnpm test:pack        # Build, pack and import every published export
 pnpm test:coverage    # Integration tests with a coverage report for src/
 pnpm dev:generate-types    # Regenerate Payload types
