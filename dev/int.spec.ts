@@ -9,6 +9,7 @@ import { expectTransactions } from '@xtr-dev/payload-tx/testing'
 
 import { createOrders as createOrdersCollection } from '../src/collections/Orders.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
+import { isOrderNumberCollision } from '../src/lib/orderNumber.js'
 import { toCouponPreview } from './lib/couponPreview.js'
 import {
   createPlaceholderImage,
@@ -5461,6 +5462,36 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     }
 
+    test('a refused order number is recognised in every form a database reports it, and nothing else is', () => {
+      const validation = (...paths: string[]) => ({
+        name: 'ValidationError',
+        data: { errors: paths.map((path) => ({ message: 'Value must be unique', path })) },
+      })
+
+      expect(isOrderNumberCollision(validation('orderNumber'))).toBe(true)
+      // SQLite's own error, as it is and as the cause of the failed query.
+      expect(isOrderNumberCollision(new Error('UNIQUE constraint failed: orders.order_number'))).toBe(true)
+      expect(
+        isOrderNumberCollision(
+          new Error('Failed query: insert into "orders"', {
+            cause: new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed: shop_orders.order_number'),
+          }),
+        ),
+      ).toBe(true)
+      // MongoDB's duplicate key error.
+      expect(isOrderNumberCollision({ code: 11000, keyPattern: { orderNumber: 1 }, name: 'MongoServerError' })).toBe(true)
+
+      expect(isOrderNumberCollision(validation('shippingAddress.city'))).toBe(false)
+      expect(isOrderNumberCollision(validation('orderNumber', 'customerEmail'))).toBe(false)
+      expect(isOrderNumberCollision(validation())).toBe(false)
+      expect(isOrderNumberCollision(new Error('UNIQUE constraint failed: orders_items.id'))).toBe(false)
+      expect(isOrderNumberCollision(new Error('UNIQUE constraint failed: coupons.code'))).toBe(false)
+      expect(isOrderNumberCollision({ code: 11000, keyPattern: { code: 1 } })).toBe(false)
+      expect(isOrderNumberCollision({ code: 112, message: 'WriteConflict' })).toBe(false)
+      expect(isOrderNumberCollision(new Error('connection refused'))).toBe(false)
+      expect(isOrderNumberCollision(undefined)).toBe(false)
+    })
+
     test('a generated number is ORD-, the time in milliseconds and three digits', async () => {
       const product = await createProduct()
       const order = await payload.create({ collection: 'orders', data: orderData(product) })
@@ -5521,8 +5552,10 @@ describe('Ecommerce Plugin integration tests', () => {
           (reason: any) => reason,
         )
 
-      expect(error?.name).toBe('ValidationError')
-      expect(error.data.errors.map((entry: { path: string }) => entry.path)).toEqual(['orderNumber'])
+      // Payload reports the unique index as a ValidationError on the field; releases
+      // before its SQLite adapter did so pass the database's own error on.
+      expect(isOrderNumberCollision(error)).toBe(true)
+      expect(getOrderRejection(error)).toBeUndefined()
       expect(await stockOf(product)).toBe(9)
     })
 
@@ -5581,8 +5614,7 @@ describe('Ecommerce Plugin integration tests', () => {
         spy.mockRestore()
       }
 
-      expect(error?.name).toBe('ValidationError')
-      expect(error.data.errors.map((entry: { path: string }) => entry.path)).toEqual(['orderNumber'])
+      expect(isOrderNumberCollision(error)).toBe(true)
       expect(getOrderRejection(error)).toBeUndefined()
       expect(attempts).toBe(5)
       expect(await stockOf(product)).toBe(10)
@@ -5652,7 +5684,7 @@ describe('Ecommerce Plugin integration tests', () => {
           await killTransaction(req)
         }
 
-        expect(error?.name).toBe('ValidationError')
+        expect(isOrderNumberCollision(error)).toBe(true)
         expect(await stockOf(product)).toBe(10)
         expect(
           (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,

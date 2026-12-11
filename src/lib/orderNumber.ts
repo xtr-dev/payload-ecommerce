@@ -73,15 +73,46 @@ export const isOrderNumberTaken = async (
 
 /**
  * Tells whether `error` is the database refusing an order because its `orderNumber` is
- * already in use: Payload's ValidationError for the unique index, on that field alone.
- * A validation error that names other fields as well is about what the caller sent, and
- * a new number would not help it.
+ * already in use. Three shapes of that refusal exist:
+ *
+ * - Payload's ValidationError for the unique index, on that field alone. A validation
+ *   error that names other fields as well is about what the caller sent, and a new
+ *   number would not help it.
+ * - SQLite's own error, `UNIQUE constraint failed: orders.order_number`. Payload releases
+ *   before the SQLite adapter translated unique violations pass it on as it is, possibly
+ *   as the `cause` of the error of the failed query. The column is recognised by its
+ *   default name, so with a custom `dbName` on the field such a release gets no retry.
+ * - MongoDB's duplicate key error (code 11000) for an index on `orderNumber`, for a
+ *   Payload release or connection setup that passes it on untranslated.
  */
 export const isOrderNumberCollision = (error: unknown): boolean => {
-  if (typeof error !== 'object' || error === null || (error as { name?: unknown }).name !== 'ValidationError') {
-    return false
+  // An error and the causes it wraps; the depth is bounded in case a cause refers back.
+  for (let current = error, depth = 0; typeof current === 'object' && current !== null && depth < 5; depth += 1) {
+    const { name, code, data, keyPattern, message, cause } = current as {
+      cause?: unknown
+      code?: unknown
+      data?: { errors?: Array<{ path?: unknown }> }
+      keyPattern?: Record<string, unknown>
+      message?: unknown
+      name?: unknown
+    }
+
+    if (name === 'ValidationError') {
+      const errors = data?.errors
+      return Array.isArray(errors) && errors.length > 0 && errors.every((entry) => entry?.path === 'orderNumber')
+    }
+
+    if (typeof message === 'string' && /UNIQUE constraint failed: [^,]*\.order_number$/i.test(message.trim())) {
+      return true
+    }
+
+    if (code === 11000 && typeof keyPattern === 'object' && keyPattern !== null) {
+      const keys = Object.keys(keyPattern)
+      return keys.length === 1 && keys[0] === 'orderNumber'
+    }
+
+    current = cause
   }
 
-  const errors = (error as { data?: { errors?: Array<{ path?: unknown }> } }).data?.errors
-  return Array.isArray(errors) && errors.length > 0 && errors.every((entry) => entry?.path === 'orderNumber')
+  return false
 }

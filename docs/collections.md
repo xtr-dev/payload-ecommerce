@@ -86,7 +86,7 @@ An order created without an `orderNumber` gets `ORD-`, the time in milliseconds 
 
 - One server never generates the same number twice, also for orders it creates in the same millisecond.
 - Before an order is written, the plugin looks for a stored order with the generated number and generates another when it finds one.
-- Two servers can still generate the same number at the same moment, each before the other's order is stored. The unique index refuses the second write with a Payload `ValidationError` on `orderNumber`. `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it. A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error: nothing was stored and no stock was taken, so repeat the call.
+- Two servers can still generate the same number at the same moment, each before the other's order is stored. The unique index refuses the second write with a Payload `ValidationError` on `orderNumber` (on SQLite with a Payload release that does not translate it, with the database's `UNIQUE constraint failed` error). `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it. A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error: nothing was stored and no stock was taken, so repeat the call.
 
 Two cases are left to your code:
 
