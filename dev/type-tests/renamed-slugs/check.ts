@@ -1,7 +1,7 @@
 // Compiled by `pnpm test:types` against the built declarations in dist, as a host that
 // has generated Payload types in which the plugin's collections have other slugs.
 // Nothing here runs; the file passes when it compiles.
-import type { ApplyCouponResult, UntypedDocument } from '@xtr-dev/payload-ecommerce'
+import type { ApplyCouponResult, OrderResult, UntypedDocument } from '@xtr-dev/payload-ecommerce'
 import type { PaginatedDocs, Payload } from 'payload'
 
 import { getEcommerce } from '@xtr-dev/payload-ecommerce'
@@ -29,7 +29,7 @@ export const untypedDocumentsAreLoose = async (): Promise<void> => {
 
 // The host's own `orders` collection is what the default resolves to; this is the case
 // the type argument exists for.
-expectTrue<Equal<Result<typeof untyped.orders.getOrder>, PurchaseOrder>>()
+expectTrue<Equal<Result<typeof untyped.orders.getOrder>, OrderResult<PurchaseOrder>>>()
 
 const ecommerce = getEcommerce<{
   carts: ShopCart
@@ -40,8 +40,8 @@ const ecommerce = getEcommerce<{
 
 expectTrue<Equal<Result<typeof ecommerce.cart.getCart>, null | ShopCart>>()
 expectTrue<Equal<Result<typeof ecommerce.cart.addToCart>, ShopCart>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.createOrderFromCart>, ShopOrder>>()
-expectTrue<Equal<Result<typeof ecommerce.orders.getUserOrders>, PaginatedDocs<ShopOrder>>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.createOrderFromCart>, OrderResult<ShopOrder>>>()
+expectTrue<Equal<Result<typeof ecommerce.orders.getUserOrders>, PaginatedDocs<OrderResult<ShopOrder>>>>()
 expectTrue<Equal<Result<typeof ecommerce.products.getProducts>, PaginatedDocs<ShopProduct>>>()
 expectTrue<Equal<Result<typeof ecommerce.coupons.findCouponByCode>, null | ShopCoupon>>()
 expectTrue<Equal<Result<typeof ecommerce.coupons.validateCoupon>, ApplyCouponResult<ShopCoupon>>>()

@@ -20,8 +20,41 @@ export interface AddToCartParams {
   sessionId?: string
 }
 
+/**
+ * Whose cart a helper is allowed to act on: the signed-in user, or else the guest
+ * session. The cart must belong to the `userId` when one is given, and to the `sessionId`
+ * otherwise. An owner with neither matches no cart, so a visitor without a session
+ * cookie reaches nothing.
+ */
+export interface CartOwner {
+  userId?: DocumentId | null
+  sessionId?: null | string
+}
+
+/**
+ * Tells whether `cart` belongs to `owner` (see `CartOwner`). A user id may arrive as
+ * text; ids are compared as text, which is what `isSameDocument` does.
+ */
+export const isCartOwnedBy = (
+  payload: Payload,
+  slugs: EcommerceSlugs,
+  cart: Record<string, unknown>,
+  owner: CartOwner,
+): boolean => {
+  if (owner.userId !== undefined && owner.userId !== null && owner.userId !== '') {
+    return isSameDocument(cart.user, toDocumentId(payload, slugs.users, owner.userId))
+  }
+
+  return typeof owner.sessionId === 'string' && owner.sessionId !== '' && cart.sessionId === owner.sessionId
+}
+
 export interface UpdateCartItemParams {
   cartId: DocumentId
+  /**
+   * Whose cart this must be. When given, a cart of another user or session is refused
+   * with `Cart not found`. Pass it whenever `cartId` comes from a request.
+   */
+  owner?: CartOwner
   productId: DocumentId
   /** New quantity of the line; 0 or less removes the line. */
   quantity: number
@@ -34,6 +67,11 @@ export interface UpdateCartItemParams {
 
 export interface RemoveFromCartParams {
   cartId: DocumentId
+  /**
+   * Whose cart this must be. When given, a cart of another user or session is refused
+   * with `Cart not found`. Pass it whenever `cartId` comes from a request.
+   */
+  owner?: CartOwner
   productId: DocumentId
   /**
    * Variant name of the line to remove. Leave out to remove the line that has no variant;
@@ -62,8 +100,11 @@ export interface CartHelpers<TCart = UntypedDocument> {
    * 30 days from now.
    */
   addToCart: (params: AddToCartParams) => Promise<TCart>
-  /** Removes every line from the cart. Throws when the cart does not exist or has expired. */
-  clearCart: (cartId: DocumentId) => Promise<TCart>
+  /**
+   * Removes every line from the cart. Throws when the cart does not exist or has expired,
+   * and, when `owner` is given, when the cart belongs to another user or session.
+   */
+  clearCart: (cartId: DocumentId, owner?: CartOwner) => Promise<TCart>
   /** Deletes every expired cart in this collection and returns how many were deleted. */
   deleteExpiredCarts: (options?: Omit<DeleteExpiredCartsOptions, 'cartsSlug'>) => Promise<{ deleted: number }>
   /** Returns the cart of the user or guest session, or null when there is none or it has expired. */
@@ -133,9 +174,12 @@ export const createCartHelpers = <TCart = UntypedDocument>(
 
   /**
    * Loads a cart by id for a change. Throws when the cart does not exist or has expired,
-   * since an expired cart is treated as absent.
+   * since an expired cart is treated as absent. When `owner` is given, a cart of someone
+   * else is refused with the same error, so a cart id cannot be probed for whether it
+   * exists. Without `owner` any cart id is accepted, which is the behaviour of releases
+   * that did not have the argument.
    */
-  const loadActiveCart = async (cartId: DocumentId) => {
+  const loadActiveCart = async (cartId: DocumentId, owner?: CartOwner) => {
     const cart = await payload.findByID({
       ...caller,
       id: cartIdOf(cartId),
@@ -143,7 +187,7 @@ export const createCartHelpers = <TCart = UntypedDocument>(
       disableErrors: true,
     })
 
-    if (!cart || isCartExpired(cart)) {
+    if (!cart || isCartExpired(cart) || (owner !== undefined && !isCartOwnedBy(payload, slugs, cart, owner))) {
       throw new Error('Cart not found')
     }
 
@@ -201,8 +245,8 @@ export const createCartHelpers = <TCart = UntypedDocument>(
    * when the quantity is 0 or less. Throws `Item not found in cart` when the cart has no
    * line for exactly this product + variant combination.
    */
-  const updateCartItem = async ({ cartId, productId, quantity, variant }: UpdateCartItemParams) => {
-    const cart = await loadActiveCart(cartId)
+  const updateCartItem = async ({ cartId, owner, productId, quantity, variant }: UpdateCartItemParams) => {
+    const cart = await loadActiveCart(cartId, owner)
 
     const items = cart.items || []
     const itemIndex = items.findIndex((item: any) => isSameCartLine(item, productId, variant))
@@ -229,8 +273,8 @@ export const createCartHelpers = <TCart = UntypedDocument>(
    * Removes the cart line for this product and variant. Other lines of the same product
    * (other variants) stay. Does nothing when the cart has no such line.
    */
-  const removeFromCart = async ({ cartId, productId, variant }: RemoveFromCartParams) => {
-    const cart = await loadActiveCart(cartId)
+  const removeFromCart = async ({ cartId, owner, productId, variant }: RemoveFromCartParams) => {
+    const cart = await loadActiveCart(cartId, owner)
 
     const items = (cart.items || []).filter((item: any) => !isSameCartLine(item, productId, variant))
 
@@ -247,8 +291,8 @@ export const createCartHelpers = <TCart = UntypedDocument>(
     return await findActiveCart(userId, sessionId)
   }
 
-  const clearCart = async (cartId: DocumentId) => {
-    await loadActiveCart(cartId)
+  const clearCart = async (cartId: DocumentId, owner?: CartOwner) => {
+    await loadActiveCart(cartId, owner)
 
     return await payload.update({
       ...caller,

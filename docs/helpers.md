@@ -28,9 +28,9 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 | --- | --- | --- | --- |
 | `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `ValidationError` for a quantity below 1; `OrderRejectedError` for a variant the product does not have or a product that is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)) |
 | `getCart` | `(userId?: Id, sessionId?: string)` | The owner's most recently changed cart that has not expired, or `null`. For a guest: `getCart(undefined, sessionId)` | `Either userId or sessionId is required` |
-| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string }` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing or expired), `Item not found in cart` |
-| `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string }` | The cart. Does nothing when the cart has no such line | `Cart not found` |
-| `clearCart` | `(cartId: Id)` | The cart, with no lines | `Cart not found` |
+| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart` |
+| `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string, owner?: CartOwner }` | The cart. Does nothing when the cart has no such line | `Cart not found` |
+| `clearCart` | `(cartId: Id, owner?: CartOwner)` | The cart, with no lines | `Cart not found` |
 | `deleteExpiredCarts` | `({ now?: Date, req? })` | `{ deleted: number }`. The same function as the exported `deleteExpiredCarts(payload, options?)`, bound to this `payload` | An error listing the carts that could not be deleted |
 
 `variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use.
@@ -40,6 +40,8 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 ### Cart expiry and cleanup
 
 A cart expires 30 days after it was last changed. Every change moves `expiresAt` to 30 days from now, unless the change sets `expiresAt` itself.
+
+`owner` is `{ userId?: Id, sessionId?: string }` (exported as `CartOwner`). When it is passed, the cart must belong to that `userId`, or to that `sessionId` when no `userId` is given, and a cart of anyone else is answered like a missing one. An `owner` with neither value matches no cart. Without `owner` the helpers act on whatever cart id they get. `createOrderFromCart` takes the same `owner` next to `cartId` and throws `Cart is empty or not found` on a mismatch.
 
 The helpers treat an expired cart as absent: `getCart` returns `null`, `addToCart` starts a new cart, `updateCartItem`, `removeFromCart` and `clearCart` throw `Cart not found`, and `createOrderFromCart` throws `Cart has expired`.
 
@@ -74,10 +76,10 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `createOrderFromCart` | `{ cartId: Id, orderData }`, see below | The new order, relationships populated, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon, a refused line or an `orderData.subtotal` that does not match the lines (see [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md)), a tax error (see [Tax](https://github.com/xtr-dev/payload-ecommerce#tax)), Payload validation errors for missing address fields |
-| `getOrder` | `(orderId: Id)` | The order, depth 2 | `NotFound` |
-| `getOrderByToken` | `{ orderId?: unknown, orderNumber?: unknown, token: unknown }`, exactly one of the first two | The order, depth 2, or `null` | Nothing |
-| `getUserOrders` | `(userId: Id)` | The first page of that user's orders, newest first, depth 2: at most 10 orders, with `totalDocs` and `hasNextPage`. It takes no paging arguments; see below | |
+| `createOrderFromCart` | `{ cartId: Id, orderData, owner?: CartOwner }`, see below | The new order, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon, a refused line or an `orderData.subtotal` that does not match the lines (see [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md)), a tax error (see [Tax](https://github.com/xtr-dev/payload-ecommerce#tax)), Payload validation errors for missing address fields |
+| `getOrder` | `(orderId: Id)` | The order | `NotFound` |
+| `getOrderByToken` | `{ orderId?: unknown, orderNumber?: unknown, token: unknown }`, exactly one of the first two | The order, or `null` | Nothing |
+| `getUserOrders` | `(userId: Id)` | The first page of that user's orders, newest first: at most 10 orders, with `totalDocs` and `hasNextPage`. It takes no paging arguments; see below | |
 | `updateOrderStatus` | `{ orderId: Id, status, trackingNumber?: string, trackingUrl?: string }` | The updated order. `status` is one of the six order statuses | `NotFound` |
 | `calculateTotal` | `({ subtotal?, discount?, tax?, shipping? })` | A number: the total an order with these amounts gets, rounded with `roundMoney`. Synchronous | Nothing |
 
@@ -96,6 +98,19 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 | `discount` | `number` | 0 | Must never come from the client. Lowered to the subtotal when it is larger. Ignored when the order has a coupon |
 | `subtotal` | `number` | sum of the line totals | Leave it out. A value that differs from the sum of the line totals, after rounding both with `roundMoney`, rejects the order with `subtotal_mismatch`. The computed subtotal is what is stored |
 | `status`, `paymentStatus` | `string` | `'pending'` | Stored as given. Must never come from the client |
+
+Every order these helpers return is an `OrderResult`, which is safe to send to the order's customer:
+
+- `user` and `coupon` are ids, never documents.
+- Each line's `product` is `{ id, title, slug, sku, images }` (`OrderLineProduct`). Each image is `{ id, url, thumbnailURL, filename, mimeType, width, height, alt, sizes }` (`OrderLineImage`), without the fields that are empty. A product that no longer exists has only its `id`. The product's price, variants, stock and other fields are left out; the price that counts is the line's own `price`.
+- Every other field of the order is returned as stored. That includes `accessToken` unless the helpers were created with `overrideAccess: false`.
+- The products are read with full access, also for helpers that act as a user, so a customer's old order still shows the title of a product that is archived by now.
+
+Server code that needs the user, the coupon or the full products reads the order itself:
+
+```typescript
+const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 2 })
+```
 
 `createOrderFromCart` is two writes: the order is created, then the cart is emptied. When emptying the cart fails, the call throws that error and the order exists. It has no protection against being called twice for the same cart at the same moment. See [Checkout](https://github.com/xtr-dev/payload-ecommerce#checkout) in the README for both.
 
@@ -193,7 +208,7 @@ const ecommerce = getEcommerce<{ carts: ShopCart; orders: ShopOrder }>(payload)
 
 Do the same when your config has an unrelated collection with one of those four slugs. Without generated types, and for a renamed collection without a type argument, documents are untyped (`JsonObject & TypeWithID`).
 
-The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams` and `GetOrderByTokenParams` are exported too.
+The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams`, `GetOrderByTokenParams`, `CartOwner`, `OrderResult`, `OrderLineProduct` and `OrderLineImage` are exported too.
 
 ## Other exports
 
