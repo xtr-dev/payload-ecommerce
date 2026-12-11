@@ -76,7 +76,7 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `createOrderFromCart` | `{ cartId: Id, orderData, owner?: CartOwner }`, see below | The new order, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon, a refused line or an `orderData.subtotal` that does not match the lines (see [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md)), a tax error (see [Tax](https://github.com/xtr-dev/payload-ecommerce#tax)), Payload validation errors for missing address fields |
+| `createOrderFromCart` | `{ cartId: Id, orderData, owner?: CartOwner }`, see below | The new order, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon, a refused line or an `orderData.subtotal` that does not match the lines (see [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md)), a tax error (see [Tax calculation](#tax-calculation)), Payload validation errors for missing address fields |
 | `getOrder` | `(orderId: Id)` | The order | `NotFound` |
 | `getOrderByToken` | `{ orderId?: unknown, orderNumber?: unknown, token: unknown }`, exactly one of the first two | The order, or `null` | Nothing |
 | `getUserOrders` | `(userId: Id)` | The first page of that user's orders, newest first: at most 10 orders, with `totalDocs` and `hasNextPage`. It takes no paging arguments; see below | |
@@ -112,8 +112,6 @@ Server code that needs the user, the coupon or the full products reads the order
 const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 2 })
 ```
 
-`createOrderFromCart` is two writes: the order is created, then the cart is emptied. When emptying the cart fails, the call throws that error and the order exists. It has no protection against being called twice for the same cart at the same moment. See [Checkout](https://github.com/xtr-dev/payload-ecommerce#checkout) in the README for both.
-
 To read a user's orders beyond the first 10, call the Local API with the same query and your own paging:
 
 ```typescript
@@ -126,6 +124,26 @@ const page2 = await payload.find({
   page: 2,
 })
 ```
+
+### Double submits and a failed cart update
+
+`createOrderFromCart` writes twice: it creates the order, then empties the cart. It has no protection of its own against a second call for the same cart.
+
+- **Two calls for one cart at the same moment** both read the full cart, and each creates an order and takes stock. A call that starts after the cart was emptied throws `Cart is empty or not found`. The `checkout-locks` key in the README's [checkout route](https://github.com/xtr-dev/payload-ecommerce#checkout) stops the simultaneous case: of three requests sent together, one gets the order and two get status 409.
+- **When emptying the cart fails**, `createOrderFromCart` throws the error of that update. The order exists and holds its stock, the caller never receives it, and the cart is still full. A retry without a guard creates a second order. In the checkout route that error is not a validation error, so the lock stays and a retry gets 409 until the cart changes. Look for the order in the admin panel. When it exists, empty the cart with `clearCart`. When no order was created, delete the lock so that the customer can try again.
+- **On a database with transactions** (Postgres, or MongoDB with a replica set) you can pass a `req` that holds a transaction, as in `getEcommerce(payload, { req })`. Both writes join it, and rolling the transaction back on an error leaves no order. This covers the failed cart update. Keep the lock against simultaneous calls. SQLite without `transactionOptions` and MongoDB without a replica set have no transactions.
+
+Locks are never deleted after a successful order. Delete old ones from a scheduled job.
+
+## Order access tokens
+
+Every order gets an `accessToken` when it is created: 32 random bytes written as 43 URL-safe characters. The README shows the [order link](https://github.com/xtr-dev/payload-ecommerce#guest-checkout-and-order-links) it is meant for.
+
+- `getOrderByToken` returns the order only when the token is that order's token, and `null` otherwise. A wrong token, an order that does not exist and input that is not a string all give the same `null`, so order numbers cannot be probed. The token is compared in constant time.
+- It reads with full access, also for helpers created with `overrideAccess: false`, because holding the token is the permission.
+- Whoever has the link can see the order. A token in a URL ends up in server logs and browser history, and in the `Referer` header of requests the page makes unless the page sets a `Referrer-Policy`. The plugin does not expire or rotate tokens.
+- The plugin generates the token on create and never changes it. The field cannot be read, written or filtered on through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`, also not by shop admins. `createOrderFromCart` returns it in every mode, and the other order helpers return it unless they were created with `overrideAccess: false`.
+- Orders created before 0.3.0 have no token and are never returned by `getOrderByToken`. See [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md).
 
 ## Coupon helpers
 
@@ -217,7 +235,7 @@ The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelper
 | `getRelationshipId(value)` | The id of a relationship value, whether it is a bare id or a populated document |
 | `isSameDocument(a, b)` | Whether two relationship values point at the same document |
 | `toDocumentId(payload, collectionSlug, id)` | Converts an id to the type the collection stores, for your own Local API calls |
-| `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices](https://github.com/xtr-dev/payload-ecommerce#prices-money-and-totals) |
+| `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce#prices-tax-and-totals) |
 | `calculateOrderTotal(parts, roundMoney?)` | The function behind `orders.calculateTotal`. Without the second argument it only removes floating point noise |
 | `getRoundMoney(payload)`, `roundToTwoDecimals` | The configured rounding function, and the default |
 | `deleteExpiredCarts(payload, options?)`, `isCartExpired(cart)`, `CART_LIFETIME_DAYS` | See [Cart expiry and cleanup](#cart-expiry-and-cleanup) |
@@ -234,3 +252,26 @@ Both hooks are collection hooks on orders, so they run for every order that is c
 Neither hook receives `req` or `payload`. Get the Payload instance the way the rest of your server code does, for example with `getPayload({ config })`. What you read and write through it is outside the order's transaction.
 
 When `beforeCreateOrder` throws, the create fails with that error before anything is written. Do not send emails from `afterCreateOrder`: a mailer that throws there cancels the order, and on a database with transactions the email can go out for an order that is rolled back afterwards. Send them from your payment webhook or from a queued job.
+
+## Tax calculation
+
+Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order and stores what it returns, rounded with `roundMoney`:
+
+```typescript
+const rates: Record<string, number> = { CA: 0.0725, NY: 0.08875, TX: 0.0625 }
+
+payloadEcommerce({
+  hooks: {
+    calculateTax: ({ subtotal, discount, shippingAddress }) =>
+      (subtotal - discount) * (rates[shippingAddress?.state ?? ''] ?? 0),
+  },
+})
+```
+
+The function receives `{ items, subtotal, discount, shipping, shippingAddress, billingAddress }`. `items` are the order lines (`product`, `variant`, `quantity`, `price`, `total`), and from `createOrderFromCart` a line's `product` is the id, not the document. `discount` is the coupon's discount when the order has a coupon.
+
+- A negative result is stored as 0.
+- On update, the function runs only when the lines, an amount or an address differ from the stored order, so a status update does not re-tax an order.
+- When the function throws, or returns something that is not a finite number, the create or update fails with `Order was not created: tax could not be calculated (<the function's message>)` and nothing is written. The function's own error is on the thrown error's `cause`. To accept orders while your tax service is down, catch the error inside the function and return a fallback amount.
+
+For prices that already include VAT, do not set the option, and work out the VAT portion for display yourself.

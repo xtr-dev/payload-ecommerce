@@ -22,6 +22,10 @@ The check opens a transaction and rolls it back at once. It writes nothing. When
 
 If you run without transactions on purpose, set the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true`. The check comes from [`@xtr-dev/payload-tx`](https://github.com/xtr-dev/payload-tx), a dependency of this plugin that other plugins use too. A Payload instance gets the warning once, naming the plugins that asked, and the variable silences it for all of them.
 
+## MongoDB write conflicts
+
+On MongoDB with a replica set, simultaneous orders for the same product can fail with MongoDB's transient write conflict even when enough stock is left. Nothing is oversold. The error is a `MongoServerError` with `code` 112 or with `'TransientTransactionError'` in its `errorLabels` array. Call `createOrderFromCart` again when you see it.
+
 ## Cancelling without transactions
 
 Releasing a cancelled or refunded order's stock is one statement per product or variant. Inside a transaction, a database error halfway rolls the whole update back, the cancellation included, and it can be repeated.
@@ -31,6 +35,7 @@ Without transactions nothing is rolled back. The update fails with the database'
 ## Details of the SQL statements
 
 - The adapters' raw `execute` takes no parameters, so the statements carry their values in the SQL text. Ids and variant names are written as literals that hold any text. Custom text ids may contain any character except NUL. On Postgres, text with a backslash is written as an escape string (`E'…'`), which reads the same whether or not `standard_conforming_strings` is on.
+- Ids and variant names cannot break out of a statement: every value in it is escaped. [`dev/textIds.spec.ts`](https://github.com/xtr-dev/payload-ecommerce/blob/main/dev/textIds.spec.ts) runs orders with ids and variant names made of quotes, backslashes and SQL fragments. This says nothing about whose cart or order an id belongs to; see [Security](https://github.com/xtr-dev/payload-ecommerce#security) for that.
 - A statement that joins a Postgres transaction runs inside a savepoint. When the database refuses it and your code catches the error, the transaction is still usable.
 - The error of a refused statement has the database's reason as its message and the database's own error as `cause`. The statement and its values are not in the message.
 - The statement that clears `inventoryReduced` or `couponUsageCounted` goes straight to the database and sets the order's `updatedAt` as well. The stored `updatedAt` of a cancelled order is therefore a moment later than the one in the document the update returned.
