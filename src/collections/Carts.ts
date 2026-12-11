@@ -6,6 +6,13 @@ import type { EcommerceSlugs } from '../lib/slugs.js'
 import type { DocumentId } from '../lib/relationships.js'
 
 import { isSameCartLine } from '../lib/cart.js'
+import {
+  CHECKOUT_CLAIM_FIELD,
+  CHECKOUT_CLAIM_MINUTES,
+  checkoutClaimTime,
+  getCartCheckoutState,
+  hasSameCartLines,
+} from '../lib/cartCheckout.js'
 import { cartExpiryFrom } from '../lib/cartExpiry.js'
 import { getRoundMoney } from '../lib/money.js'
 import { OrderRejectedError } from '../lib/orderRejection.js'
@@ -81,10 +88,69 @@ export const createCarts = (
           'Set to 30 days after the cart was last changed. The cart helpers ignore a cart past this date.',
       },
     },
+    {
+      // The claim of `createOrderFromCart` on this cart (see lib/cartCheckout.ts). Only the
+      // plugin's server code writes it, with access control bypassed: a customer who could
+      // clear it over REST could order one cart twice, and one who could set it could
+      // block a cart. Reading it is harmless and stays open.
+      name: CHECKOUT_CLAIM_FIELD,
+      type: 'date',
+      access: {
+        create: () => false,
+        update: () => false,
+      },
+      admin: {
+        description: `Set while an order is being made from this cart, and for ${CHECKOUT_CLAIM_MINUTES} minutes after one was made. Managed by createOrderFromCart.`,
+        hidden: true,
+        readOnly: true,
+      },
+    },
   ],
   hooks: {
     beforeChange: [
       async ({ data, operation, originalDoc, req }) => {
+        // What a save does to the checkout claim. Payload fills `data` with the stored
+        // claim when the writer did not pass one, so "same moment as the stored value"
+        // means the writer is not managing the claim. `createOrderFromCart` is the writer
+        // that does: it passes a new moment and is left alone here.
+        if (
+          operation === 'update' &&
+          checkoutClaimTime(data[CHECKOUT_CLAIM_FIELD]) === checkoutClaimTime(originalDoc?.[CHECKOUT_CLAIM_FIELD])
+        ) {
+          const changesLines = Array.isArray(data.items) && !hasSameCartLines(data.items, originalDoc?.items)
+          const inCheckout = getCartCheckoutState(originalDoc) === 'checkout_in_progress'
+          // Emptying is the one change a cart in checkout takes. It is what the checkout
+          // does to the cart itself when the order is made, so it cannot leave a line
+          // behind that the order lacks, and it is how a host clears a cart whose
+          // checkout made the order and then failed to empty it.
+          const empties = changesLines && data.items.length === 0
+
+          // The order of a checkout in progress is made from the lines as they were read
+          // after the claim. A line added or changed now would be missing from that order
+          // and then be emptied out of the cart with the others, so the change is refused.
+          if (changesLines && inCheckout && !empties) {
+            throw new OrderRejectedError({
+              collection: slugs.carts,
+              message: 'This cart is being checked out and cannot be changed right now',
+              path: 'items',
+              rejection: { type: 'cart', reason: 'checkout_in_progress' },
+              req,
+            })
+          }
+
+          if (changesLines && !inCheckout && originalDoc?.[CHECKOUT_CLAIM_FIELD]) {
+            // New lines after an order, or after a claim that lapsed: this is a cart
+            // that has not been ordered, so it must be free to check out.
+            data[CHECKOUT_CLAIM_FIELD] = null
+          } else {
+            // The field is left out of the write. Payload read the stored cart before
+            // this hook ran and writes the whole document back afterwards; a checkout
+            // that claims the cart in between would have its claim overwritten with the
+            // older value, and a second checkout could then start.
+            delete data[CHECKOUT_CLAIM_FIELD]
+          }
+        }
+
         // A cart expires CART_LIFETIME_DAYS after it was last changed. On update Payload
         // fills `data.expiresAt` with the stored value when the caller did not pass one,
         // so "same instant as the stored value" means the caller is not setting the expiry
@@ -122,6 +188,8 @@ export const createCarts = (
                     collection: slugs.products,
                     id: productId,
                     depth: 0,
+                    // A missing product is an answer (null), not an error to log.
+                    disableErrors: true,
                     // The product is needed whoever saves the cart, also when it is one
                     // the user cannot read.
                     overrideAccess: true,
@@ -148,14 +216,19 @@ export const createCarts = (
             const productId = getRelationshipId(item.product)
             const product = productId === undefined ? undefined : await loadProduct(productId)
 
-            // A line whose product could not be loaded adds nothing to the subtotal.
-            if (productId === undefined || !product) {
+            // A line without a product fails the field's own validation after this hook.
+            if (productId === undefined) {
               continue
             }
 
             const isStoredLine = storedLines.some((line) =>
               isSameCartLine(line as Parameters<typeof isSameCartLine>[0], productId, item.variant),
             )
+            // A product that could not be loaded (no product has this id, or the id is
+            // not valid for the database) is refused here like one that is not for sale.
+            // Left to the database, the save would fail on Postgres and SQLite with the
+            // error of a broken reference, after the cart's stored lines were already
+            // replaced, and MongoDB would store a line that no order can be made from.
             const problem = isStoredLine
               ? undefined
               : findLineProblem(product, productId, item.variant, { requireActive: true })
@@ -169,6 +242,11 @@ export const createCarts = (
                 rejection: problem.rejection,
                 req,
               })
+            }
+
+            // A stored line whose product was deleted since adds nothing to the subtotal.
+            if (!product) {
+              continue
             }
 
             subtotal += roundMoney(resolveUnitPrice(product, item.variant) * item.quantity)

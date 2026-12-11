@@ -51,7 +51,8 @@ export interface LineOrderRejection {
    *   the `name` of one of the product's variants. A product without variants has none,
    *   so any variant name on a line for it is unknown.
    * - `product_unavailable`: the product's `status` is not `active` (a draft or an
-   *   archived product). Only carts and `createOrderFromCart` refuse for this reason.
+   *   archived product), or no product has this id. Only carts and `createOrderFromCart`
+   *   refuse for this reason.
    */
   reason: 'product_unavailable' | 'unknown_variant'
   /** Id of the product of the refused line. */
@@ -79,22 +80,42 @@ export interface AmountOrderRejection {
 }
 
 /**
+ * A checkout or cart change that was refused because of another checkout of the same
+ * cart. `createOrderFromCart` claims the cart before it reads the lines, so of several
+ * calls for one cart (a form submitted twice, a retried request) only one makes an order.
+ */
+export interface CartOrderRejection {
+  type: 'cart'
+  /**
+   * - `checkout_in_progress`: another `createOrderFromCart` call holds the cart and has
+   *   not finished. That call may still fail and release the cart, so the same request
+   *   can succeed later. The carts collection refuses a change to the lines of such a
+   *   cart with the same reason, except emptying it.
+   * - `already_ordered`: an order was made from this cart and the cart has not been
+   *   changed since. Nothing is left to order; show the customer their order.
+   */
+  reason: 'already_ordered' | 'checkout_in_progress'
+}
+
+/**
  * Why the plugin refused to create an order, for code that reacts to the cause or words
  * its own message instead of showing the English one. `type` tells the kinds apart;
  * `reason` is unique across them, so it can be switched on directly as well.
  */
 export type OrderRejection =
   | AmountOrderRejection
+  | CartOrderRejection
   | CouponOrderRejection
   | LineOrderRejection
   | StockOrderRejection
 
 /**
- * The error that rejects an order because of its stock, its coupon, one of its lines or a
- * subtotal passed to `createOrderFromCart` that is not the subtotal of the cart's lines.
+ * The error that rejects an order because of its stock, its coupon, one of its lines, a
+ * subtotal passed to `createOrderFromCart` that is not the subtotal of the cart's lines,
+ * or another checkout of the same cart (`type: 'cart'`).
  * The carts collection throws the same error for a line it refuses (`type: 'line'`), so
  * adding to a cart and checking out report an unknown variant or an unavailable product
- * in one way.
+ * in one way, and for a change to a cart that is being checked out (`type: 'cart'`).
  *
  * It is a Payload ValidationError, so the admin panel and the REST API report it on the
  * given field with status 400, and its `name` stays `'ValidationError'` for code that
@@ -128,8 +149,9 @@ export class OrderRejectedError extends ValidationError {
 
 /**
  * Returns why an order was rejected when `error` is the plugin's rejection of an order
- * for its stock, its coupon, one of its lines or a subtotal that does not match its lines,
- * or of a cart for one of its lines, and
+ * for its stock, its coupon, one of its lines, a subtotal that does not match its lines
+ * or another checkout of the same cart, or of a cart change for one of its lines or for
+ * a checkout in progress, and
  * `undefined` for any other error (a missing address, a failing hook, a database error).
  *
  * Prefer this over `instanceof OrderRejectedError`: it reads the rejection from the
@@ -148,6 +170,7 @@ export const getOrderRejection = (error: unknown): OrderRejection | undefined =>
     typeof candidate === 'object' &&
     candidate !== null &&
     (candidate.type === 'amount' ||
+      candidate.type === 'cart' ||
       candidate.type === 'coupon' ||
       candidate.type === 'line' ||
       candidate.type === 'stock') &&

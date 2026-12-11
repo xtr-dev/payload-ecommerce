@@ -236,11 +236,6 @@ export async function POST(request: NextRequest) {
   if (!isId || !isVariant || !isQuantity) return NextResponse.json({ error: 'Invalid request' }, { status: 400 })
 
   const payload = await getPayload({ config })
-  // addToCart does not check that the product exists. The lookup gives null for an unknown
-  // id, and throws for an id that is not valid on your database.
-  const lookup = payload.findByID({ collection: 'products', id: productId, disableErrors: true })
-  if (!(await lookup.catch(() => null))) return NextResponse.json({ error: 'This product is not available' }, { status: 400 })
-
   // The guest session: a random id in a cookie that scripts in the page cannot read.
   const sessionId = request.cookies.get('cart-session')?.value ?? randomUUID()
 
@@ -249,7 +244,8 @@ export async function POST(request: NextRequest) {
     cart = await getEcommerce(payload).cart.addToCart({ sessionId, productId, quantity, variant })
   } catch (error) {
     // getOrderRejection returns the reason when the plugin rejected the line (a variant the
-    // product does not have, a product that is not active) and undefined for any other error.
+    // product does not have, a product that does not exist or is not active, a cart that is
+    // being checked out) and undefined for any other error.
     if (!getOrderRejection(error)) throw error
     return NextResponse.json({ error: 'This product is not available' }, { status: 400 })
   }
@@ -263,18 +259,6 @@ export async function POST(request: NextRequest) {
   const thirtyDays = 60 * 60 * 24 * 30 // the lifetime of a cart
   response.cookies.set('cart-session', sessionId, { httpOnly: true, maxAge: thirtyDays, path: '/', sameSite: 'lax', secure: true })
   return response
-}
-```
-
-`createOrderFromCart` does not itself prevent a second call for the same cart from creating a second order. The checkout route therefore uses a collection of your own, here called `checkout-locks`, with a unique `key`. Add it to the `collections` of your Payload config:
-
-```typescript
-// payload.config.ts
-const CheckoutLocks: CollectionConfig = {
-  slug: 'checkout-locks',
-  // Closed to REST and GraphQL. Server code reaches it through the Local API.
-  access: { create: () => false, read: () => false, update: () => false, delete: () => false },
-  fields: [{ name: 'key', type: 'text', required: true, unique: true }],
 }
 ```
 
@@ -301,15 +285,6 @@ export async function POST(request: NextRequest) {
   const cart = sessionId ? await ecommerce.cart.getCart(undefined, sessionId) : null
   if (!cart?.items?.length) return NextResponse.json({ error: 'Your cart is empty' }, { status: 400 })
 
-  // Double-submit guard: `key` is unique in your checkout-locks collection, so a second
-  // request for the same unchanged cart fails here.
-  const key = `${cart.id}:${cart.updatedAt}`
-  try {
-    await payload.create({ collection: 'checkout-locks', data: { key } })
-  } catch {
-    return NextResponse.json({ error: 'This order is already being placed' }, { status: 409 })
-  }
-
   try {
     const order = await ecommerce.orders.createOrderFromCart({
       cartId: cart.id,
@@ -324,16 +299,20 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     // A validation error means that no order was created, so the customer may try again.
     if ((error as Error).name !== 'ValidationError') throw error
-    await payload.delete({ collection: 'checkout-locks', where: { key: { equals: key } } })
     // A rejection has a reason, such as 'out_of_stock' or 'expired'. Any other validation
     // error is an address field or an email address that is missing or malformed.
     const reason = getOrderRejection(error)?.reason ?? 'invalid_order'
+    // Double submit: createOrderFromCart claims the cart, so a second request for the same
+    // cart gets one of these two reasons and creates no order.
+    if (reason === 'checkout_in_progress' || reason === 'already_ordered') {
+      return NextResponse.json({ error: 'This order is already being placed' }, { status: 409 })
+    }
     return NextResponse.json({ error: `Order rejected: ${reason}` }, { status: 400 })
   }
 }
 ```
 
-Of three checkout requests sent at the same moment, one gets the order and two get status 409. When the order is created and emptying the cart then fails, the route answers 500 and the lock stays, so a retry gets 409 and not a second order. [Double submits and a failed cart update](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#double-submits-and-a-failed-cart-update) says how to recover from that, and when a database transaction can undo the order instead. Locks are never deleted after a successful order, so delete old ones from a scheduled job.
+`createOrderFromCart` claims the cart before it reads the lines, so of three checkout requests sent at the same moment, one gets the order and two get status 409. A request that is rejected for another reason gives the cart back, and the customer can try again. When the order is created and emptying the cart then fails, the order is still returned. [Double submits and a failed cart update](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#double-submits-and-a-failed-cart-update) describes the claim, how long it holds after a crash, and what a cart change during a checkout does.
 
 For a signed-in customer, take the user from `payload.auth({ headers: request.headers })`, pass `userId: user.id` to `addToCart` and call `getCart(user.id)`.
 
@@ -478,11 +457,12 @@ A rejected order fails with an `OrderRejectedError`, whether it was created with
 | `type` | `reason` | Also on the object |
 | --- | --- | --- |
 | `stock` | `out_of_stock` | `product`, `variant?`, `requested`, `available?` |
-| `line` | `unknown_variant`, `product_unavailable` (the product is not `active`) | `product`, `variant?` |
+| `line` | `unknown_variant`, `product_unavailable` (the product is not `active` or does not exist) | `product`, `variant?` |
 | `coupon` | `not_found`, `inactive`, `not_yet_valid`, `expired`, `usage_limit`, `customer_required`, `customer_limit`, `min_purchase`, `not_applicable` | `minPurchase?` |
 | `amount` | `subtotal_mismatch`: your server code passed an `orderData.subtotal` that differs from the cart's lines. Leave `subtotal` out | `expected`, `received` |
+| `cart` | `checkout_in_progress` (another `createOrderFromCart` call holds the cart), `already_ordered` (an order was made from the cart and it has not changed since) | |
 
-A cart rejects a new line with the same error when the product does not have the variant named or is not `active`, so `getOrderRejection` reads it from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
+A cart rejects a new line with the same error when the product does not have the variant named, does not exist or is not `active`, and a change to its lines while it is being checked out, so `getOrderRejection` reads it from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
 
 ## Database support
 
@@ -510,10 +490,9 @@ Payload's own plugin differs in three ways, according to its documentation and i
 
 Behaviour to plan for:
 
-- **Nothing prevents a double checkout** unless you guard it, as the [checkout route](#checkout) does.
+- **A second checkout of the same cart is rejected**, with `checkout_in_progress` or `already_ordered`. A checkout that stopped halfway, for example because the process died, holds its cart for 15 minutes.
 - **Unpaid orders keep their stock** until you cancel them. See [Connecting payments](#connecting-payments).
 - **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected.
-- **`addToCart` does not check that the product exists.** With the id of no product, the call fails with a database error on Postgres and SQLite and the cart loses the lines it had. On MongoDB the line is saved, and `createOrderFromCart` then throws `Product not found`. Look the product up first, as the [cart route](#checkout) does.
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
 - **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and create a new one instead.
 - **`getUserOrders` returns the 10 newest orders** and has no paging arguments. The [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-helpers) shows the `payload.find` call for the next page.

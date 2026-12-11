@@ -46,6 +46,7 @@ export type {
 export { getOrderRejection, OrderRejectedError } from './lib/orderRejection.js'
 export type {
   AmountOrderRejection,
+  CartOrderRejection,
   CouponOrderRejection,
   LineOrderRejection,
   OrderRejection,
@@ -60,6 +61,7 @@ export type { ProductHelpers } from './lib/products.js'
 export { isSameCartLine } from './lib/cart.js'
 export { getRelationshipId, isSameDocument } from './lib/relationships.js'
 export type { DocumentId } from './lib/relationships.js'
+export { CHECKOUT_CLAIM_MINUTES } from './lib/cartCheckout.js'
 export {
   CART_LIFETIME_DAYS,
   createDeleteExpiredCartsTask,
@@ -272,6 +274,19 @@ export const payloadEcommerce =
         // could not be worked out must not keep Payload from starting.
         payload.logger.debug(
           `[payload-ecommerce] Could not check whether the database has transactions: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
+
+      // The checkout claim on a cart is one statement sent straight to the cart's row.
+      // A collection with drafts is read from and written through its versions, which
+      // that statement does not touch, so the next save of the cart would put the old
+      // value back and the claim would protect nothing. Only a host's extender can turn
+      // drafts on for carts, and it is told here rather than after a double order.
+      const cartVersions = collections.carts.versions
+      if (typeof cartVersions === 'object' && cartVersions.drafts) {
+        payload.logger.warn(
+          `[payload-ecommerce] Collection "${slugs.carts}" has drafts enabled. createOrderFromCart cannot reliably claim such a cart, ` +
+            'so two simultaneous checkouts of one cart can both create an order. Turn drafts off for carts.',
         )
       }
     }
