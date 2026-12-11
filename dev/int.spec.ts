@@ -49,7 +49,8 @@ const usesMongoDB = process.env.DATABASE_ADAPTER === 'mongodb'
  * True when Payload runs its operations in database transactions: on MongoDB and on
  * Postgres (`pnpm test:postgres`). The default SQLite test database has none.
  */
-const usesTransactions = usesMongoDB || process.env.DATABASE_ADAPTER === 'postgres'
+const usesPostgres = process.env.DATABASE_ADAPTER === 'postgres'
+const usesTransactions = usesMongoDB || usesPostgres
 
 /**
  * Tells whether an operation failed with MongoDB's transient "write conflict": two
@@ -3798,6 +3799,53 @@ describe('Ecommerce Plugin integration tests', () => {
           throw error
         }
         expect(await readOutside()).toEqual({ ...before, stock: 0 })
+      },
+    )
+
+    // On Postgres a failed statement leaves its transaction unable to do anything but roll
+    // back, and answers the eventual COMMIT with a rollback, without an error. A host that
+    // catches the failure and carries on would lose everything the transaction wrote. The
+    // statement that fails here compares the numeric id column with text that is no number.
+    test.runIf(usesPostgres)(
+      'a statement the database refuses leaves the transaction of the request usable',
+      async () => {
+        const { coupon, product } = await createFixtures('refused')
+        const refused = () =>
+          adjustCouponUsage(payload, { couponId: 'not-a-number', couponsSlug: 'coupons', delta: 1, req })
+
+        const req = await createLocalReq({}, payload)
+        await initTransaction(req)
+        try {
+          expect(await adjustStock(payload, { delta: -1, productId: product.id, productsSlug: 'products', req })).toBe(true)
+          await expect(refused()).rejects.toThrow(/not-a-number/)
+
+          // What the transaction did before the failure is kept, and it takes more work.
+          expect(await adjustStock(payload, { delta: -1, productId: product.id, productsSlug: 'products', req })).toBe(true)
+          expect(await adjustCouponUsage(payload, { couponId: coupon.id, couponsSlug: 'coupons', delta: 1, req })).toBe(true)
+          await payload.update({ id: product.id, collection: 'products', data: { price: 12 }, req })
+
+          // Statements sent at the same time on one transaction each succeed or fail on
+          // their own: undoing a refused one must not take a successful one with it.
+          const take = () => adjustStock(payload, { delta: -1, productId: product.id, productsSlug: 'products', req })
+          const outcomes = await Promise.allSettled([take(), refused(), take(), refused(), take()])
+          expect(outcomes.map((outcome) => outcome.status)).toEqual([
+            'fulfilled',
+            'rejected',
+            'fulfilled',
+            'rejected',
+            'fulfilled',
+          ])
+
+          await commitTransaction(req)
+        } catch (error) {
+          await killTransaction(req)
+          throw error
+        }
+
+        // Five units of the fixture's five are taken: nothing was silently rolled back.
+        const stored = await payload.findByID({ id: product.id, collection: 'products' })
+        expect(stored).toMatchObject({ inventory: { quantity: 0 }, price: 12 })
+        expect((await payload.findByID({ id: coupon.id, collection: 'coupons' })).usageCount).toBe(1)
       },
     )
 

@@ -2,9 +2,9 @@ import { sql } from '@payloadcms/db-postgres'
 import { drizzle } from '@payloadcms/db-postgres/drizzle/node-postgres'
 
 /**
- * Vitest global setup for `pnpm test:postgres`: creates two empty databases on the Postgres
+ * Vitest global setup for `pnpm test:postgres`: creates three empty databases on the Postgres
  * server that DATABASE_URI points at, one for each Payload config the tests use, points
- * DATABASE_URI at the first before the test workers start, and drops both after the run.
+ * DATABASE_URI at the first before the test workers start, and drops them after the run.
  *
  * DATABASE_URI is only used to reach the server (the database in it is not written to), so
  * its user must be allowed to create databases. The databases are new on every run for the
@@ -27,8 +27,9 @@ export default async function setup() {
 
   // Unique per run, so two runs against the same server do not share or drop each other's data.
   const mainDatabase = `payload_ecommerce_test_${Date.now()}_${process.pid}`
-  // The name dev/payload.renamed.config.ts derives from DATABASE_URI.
-  const databases = [mainDatabase, `${mainDatabase}_renamed`]
+  // The other names are the ones dev/payload.renamed.config.ts and
+  // dev/payload.textIds.config.ts derive from DATABASE_URI.
+  const databases = [mainDatabase, `${mainDatabase}_renamed`, `${mainDatabase}_textids`]
 
   const server = drizzle(serverUri)
   // CREATE and DROP DATABASE take no bound parameters; the names are built above from digits
