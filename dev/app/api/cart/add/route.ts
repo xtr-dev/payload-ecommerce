@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import { ensureCartSession } from '../../../../lib/cartSession';
-import { toCartView } from '../../../../lib/cartView';
 import configPromise from '@payload-config';
-import { getOrderRejection, resolveUnitPrice, getEcommerce } from 'payload-ecommerce';
+import { getOrderRejection, getEcommerce } from 'payload-ecommerce';
 
 export async function POST(request: Request) {
   try {
@@ -22,50 +21,17 @@ export async function POST(request: Request) {
     // cookie is set on the response below.
     const { sessionId, setCookie } = ensureCartSession(request);
 
-    // Add item to cart using the plugin's utility
-    // The plugin handles finding or creating the cart internally
-    const updatedCart = await ecommerce.cart.addToCart({
+    // The helper finds or creates the cart, and its default result holds picked fields
+    // only, so it goes to the browser as it is. No options from the request are passed
+    // on: `fullDocument` is for server code that keeps the documents to itself.
+    const cart = await ecommerce.cart.addToCart({
       sessionId,
       productId,
       quantity,
       variant,
     });
 
-    // Calculate and update subtotal
-    const cartWithDetails = await payload.findByID({
-      collection: 'carts',
-      id: updatedCart.id,
-      depth: 2,
-    });
-
-    let subtotal = 0;
-    if (cartWithDetails.items) {
-      for (const item of cartWithDetails.items) {
-        const product = typeof item.product === 'object' ? item.product : null;
-        if (product) {
-          subtotal += resolveUnitPrice(product, item.variant) * item.quantity;
-        }
-      }
-    }
-
-    await payload.update({
-      collection: 'carts',
-      id: updatedCart.id,
-      data: { subtotal },
-    });
-
-    // Refetch cart with full product details for response
-    const finalCart = await payload.findByID({
-      collection: 'carts',
-      id: updatedCart.id,
-      depth: 2,
-    });
-
-    // Only the fields the storefront shows go to the browser (see toCartView).
-    const response = NextResponse.json({
-      success: true,
-      cart: toCartView(finalCart),
-    });
+    const response = NextResponse.json({ success: true, cart });
     if (setCookie) {
       response.headers.append('Set-Cookie', setCookie);
     }

@@ -1,7 +1,6 @@
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
-import { getOrderRejection, getRelationshipId, getEcommerce, resolveUnitPrice } from 'payload-ecommerce';
-import type { DocumentId } from 'payload-ecommerce';
+import { getOrderRejection, getEcommerce } from 'payload-ecommerce';
 import {NextResponse} from "next/server"
 import { readCartSession } from '../../../../lib/cartSession';
 
@@ -24,18 +23,9 @@ export async function POST(request: Request) {
     // body or headers can name another cart.
     const sessionId = readCartSession(request);
 
-    const { docs: carts } = sessionId === undefined ? { docs: [] } : await payload.find({
-      collection: 'carts',
-      where: {
-        sessionId: {
-          equals: sessionId,
-        },
-      },
-      limit: 1,
-      depth: 2,
-    });
+    const cart = sessionId === undefined ? null : await ecommerce.cart.getCart(undefined, sessionId);
 
-    if (carts.length === 0) {
+    if (!cart) {
       return NextResponse.json(
         { error: 'Cart not found' },
         { status: 404 }
@@ -45,36 +35,25 @@ export async function POST(request: Request) {
     // An empty cart is not answered here. createOrderFromCart tells a cart that an order
     // just emptied (the second half of a double submit) from one nobody put anything in,
     // and the two get different answers below.
-    const cart = carts[0];
 
-    // The subtotal at the products' current prices, used here only to preview the coupon
-    // and to decide the shipping cost. It is not passed to createOrderFromCart: the plugin
-    // prices the lines itself, and the subtotal stored on the cart can be out of date when
-    // a price changed after the cart was last saved.
-    let subtotal = 0;
-    for (const item of cart.items ?? []) {
-      if (item.product && typeof item.product === 'object') {
-        subtotal += resolveUnitPrice(item.product, item.variant) * (item.quantity || 1);
-      }
-    }
-    let couponId: DocumentId | undefined;
+    // The helper's subtotal is priced from the products as they are now. It is used here
+    // only to preview the coupon and to decide the shipping cost, and is not passed to
+    // createOrderFromCart: the plugin prices the lines itself.
+    const subtotal = cart.subtotal;
+    let validCouponCode: string | undefined;
 
     // Check the coupon first so that an invalid code is ignored instead of failing the
     // checkout. The plugin validates it again and applies the discount (or free shipping)
-    // when the order is created with the coupon's id.
+    // when the order is created with the code.
     if (couponCode) {
-      const productIds: DocumentId[] = (cart.items ?? [])
-        .map((item: any) => getRelationshipId(item.product))
-        .filter((id: DocumentId | undefined) => id !== undefined);
-
       const couponResult = await ecommerce.coupons.validateCoupon({
         code: couponCode,
         cartTotal: subtotal,
-        productIds,
+        productIds: cart.items.map((item) => item.product.id),
       });
 
       if (couponResult.valid) {
-        couponId = couponResult.coupon.id;
+        validCouponCode = couponResult.code;
       }
     }
 
@@ -92,7 +71,7 @@ export async function POST(request: Request) {
         paymentMethod: paymentMethod || 'credit_card',
         paymentStatus: 'pending',
         shipping,
-        coupon: couponId,
+        couponCode: validCouponCode,
         status: 'pending',
       },
     });

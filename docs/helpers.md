@@ -26,18 +26,89 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `OrderRejectedError` for a quantity that is not a whole number of at least 1 (`invalid_quantity`), for a variant the product does not have, a product that does not exist or is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)), or a cart that is being checked out |
-| `getCart` | `(userId?: Id, sessionId?: string)` | The owner's most recently changed cart that has not expired, or `null`. For a guest: `getCart(undefined, sessionId)` | `Either userId or sessionId is required` |
-| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart`, `OrderRejectedError` for a quantity above 0 that is not a whole number (`invalid_quantity`) and for a cart that is being checked out |
-| `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string, owner?: CartOwner }` | The cart. Does nothing when the cart has no such line | `Cart not found`, `OrderRejectedError` for a cart that is being checked out, unless the line is its last |
-| `clearCart` | `(cartId: Id, owner?: CartOwner)` | The cart, with no lines | `Cart not found` |
+| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }`, `{ fullDocument }?` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `OrderRejectedError` for a quantity that is not a whole number of at least 1 (`invalid_quantity`), for a variant the product does not have, a product that does not exist or is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)), or a cart that is being checked out |
+| `getCart` | `(userId?: Id, sessionId?: string, { fullDocument }?)` | The owner's most recently changed cart that has not expired, or `null`. For a guest: `getCart(undefined, sessionId)` | `Either userId or sessionId is required` |
+| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }`, `{ fullDocument }?` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart`, `OrderRejectedError` for a quantity above 0 that is not a whole number (`invalid_quantity`) and for a cart that is being checked out |
+| `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string, owner?: CartOwner }`, `{ fullDocument }?` | The cart. Does nothing when the cart has no such line | `Cart not found`, `OrderRejectedError` for a cart that is being checked out, unless the line is its last |
+| `clearCart` | `(cartId: Id, owner?: CartOwner, { fullDocument }?)` | The cart, with no lines | `Cart not found` |
 | `deleteExpiredCarts` | `({ now?: Date, req? })` | `{ deleted: number }`. The same function as the exported `deleteExpiredCarts(payload, options?)`, bound to this `payload` | An error listing the carts that could not be deleted |
 
 `variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use.
 
-`addToCart` does not check stock. That happens when the order is created.
+`addToCart` does not check stock. That happens when the order is created. The `availability` of each line in the returned cart tells you beforehand.
+
+"The cart" in the table is a `CartView`, described next, or the cart document when the last argument is `{ fullDocument: true }`.
 
 A quantity may arrive as text, as it does from a form: `'2'` is read as 2, and text that is not a number is rejected like a fraction. With the `allowFractionalQuantities` option the rule is a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities).
+
+### What the cart helpers return
+
+By default a cart helper returns a `CartView`: what a storefront needs to show the cart. You can send it as it is to the customer the cart belongs to.
+
+```typescript
+interface CartView {
+  id: Id
+  items: CartViewLine[]
+  subtotal: number // the sum of the lines' totals
+}
+
+interface CartViewLine {
+  id?: string // the id of the line's row in the cart
+  product: CartViewProduct
+  variant?: CartViewVariant // absent on a line for the product itself
+  quantity: number
+  unitPrice: number // one unit at the current price, the variant's own price included
+  total: number // unitPrice × quantity, rounded with roundMoney
+  availability: 'available' | 'insufficient_stock' | 'out_of_stock' | 'unavailable'
+}
+
+interface CartViewProduct {
+  id: Id
+  title?: string
+  slug?: string // absent when the product has none
+  price?: number // the product's own price
+  image?: OrderLineImage // the product's first picture, absent when it has none
+  categories?: Id[] // ids, for validateCoupon's categoryIds
+  available: boolean // for sale and, bought without a variant, not sold out
+}
+
+interface CartViewVariant {
+  name: string
+  price?: number // one unit in this variant: its own price, or the product's
+  available: boolean // the product is for sale, has this variant, and the variant is not sold out
+}
+```
+
+`availability` says whether the line can be ordered as it stands:
+
+| `availability` | Meaning |
+| --- | --- |
+| `available` | The product is for sale and there is stock for the line's quantity, or the line draws from no stock number |
+| `insufficient_stock` | There is stock, but less than the line's quantity |
+| `out_of_stock` | There is no stock |
+| `unavailable` | The product was deleted, is not `active`, cannot be read by the user the helpers run as, or no longer has the line's variant |
+
+Stock is read when the result is built and is not reserved, so a line that is `available` can still be rejected when the order is created.
+
+An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, available: false }` and the variant `{ name, available: false }`: a visitor can no longer read that product, so the cart does not show its title or price either. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+
+`subtotal` is priced from the products when the result is built. The `subtotal` field of the cart document is the one computed at the cart's last save, which differs when a price changed since.
+
+The result is built by copying these fields by name. The following are never in it:
+
+- the cart's `sessionId`, `user`, `expiresAt` and `checkoutClaimedAt`. The session id is the only key to a guest cart and belongs in an `httpOnly` cookie, and the caller already knows whose cart it asked for
+- stock numbers, `sku`, `barcode`, `compareAtPrice`, `description`, `status`, the product's other variants and its other pictures
+- any field you added to the carts or products collection with a collection extender. To show one, read it yourself, or use `fullDocument`
+
+`{ fullDocument: true }` as the last argument returns the cart document instead, as the Local API returns it at its default depth: with `sessionId`, the whole `user` document and whole product documents.
+
+```typescript
+const cart = await ecommerce.cart.getCart(user.id) // CartView | null
+const document = await ecommerce.cart.getCart(user.id, undefined, { fullDocument: true }) // Cart | null
+await ecommerce.cart.clearCart(cartId, owner, { fullDocument: true })
+```
+
+Only the boolean `true` switches it on. The text `'true'` from a query string or a form does not, and neither does a `fullDocument` among the first argument's fields, so a request cannot ask for the documents when its values are passed on as they came in. A cart document is not for a browser. Pick the fields you send from it.
 
 ### Cart expiry and cleanup
 
@@ -157,13 +228,15 @@ Every order gets an `accessToken` when it is created: 32 random bytes written as
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `validateCoupon` | `{ code: string, cartTotal: number, userId?: Id, productIds?: Id[], categoryIds?: Id[] }` | An `ApplyCouponResult`, see [Previewing a coupon](#previewing-a-coupon). Does not use the coupon | Nothing for a refused coupon |
-| `applyCoupon` | `(code, cartTotal, userId?, productIds?, categoryIds?)` | The same as `validateCoupon`, with positional arguments. Despite its name it applies nothing and counts no use. Use `validateCoupon` in new code | |
-| `findCouponByCode` | `(code: string)` | The coupon or `null` | |
-| `incrementCouponUsage` | `(id: Id, { req }?)` | The coupon. Counts one use. Orders do this themselves; call it only for uses that are not orders | `Coupon not found or its usage limit is reached` |
-| `decrementCouponUsage` | `(id: Id, { req }?)` | The coupon. Releases one use, never below 0 | `NotFound` when the coupon does not exist |
+| `validateCoupon` | `{ code: string, cartTotal: number, userId?: Id, productIds?: Id[], categoryIds?: Id[] }`, `{ fullDocument }?` | A `CouponPreview`, see [Previewing a coupon](#previewing-a-coupon). Does not use the coupon | Nothing for a refused coupon |
+| `applyCoupon` | `(code, cartTotal, userId?, productIds?, categoryIds?, { fullDocument }?)` | The same as `validateCoupon`, with positional arguments. Despite its name it applies nothing and counts no use. Use `validateCoupon` in new code | |
+| `findCouponByCode` | `(code: string)` | The coupon document or `null` | |
+| `incrementCouponUsage` | `(id: Id, { req }?)` | The coupon document. Counts one use. Orders do this themselves; call it only for uses that are not orders | `Coupon not found or its usage limit is reached` |
+| `decrementCouponUsage` | `(id: Id, { req }?)` | The coupon document. Releases one use, never below 0 | `NotFound` when the coupon does not exist |
 
 `cartTotal` is the subtotal before discount, tax and shipping: the same amount an order calls `subtotal`.
+
+`findCouponByCode`, `incrementCouponUsage` and `decrementCouponUsage` are bookkeeping for server code and always return the whole coupon document, with its usage count and limits. Do not send it to a browser.
 
 ### Previewing a coupon
 
@@ -177,16 +250,45 @@ const result = await ecommerce.coupons.validateCoupon({
   productIds, // needed for product-restricted coupons
   categoryIds, // needed for category-restricted coupons
 })
-// { valid: true, discount: 10, freeShipping: false, coupon }
-// { valid: true, discount: 0, freeShipping: true, coupon }   for a free shipping coupon
-// { valid: false, discount: 0, freeShipping: false, reason: 'expired', error: 'Coupon has expired', coupon }
+// { valid: true, code: 'SAVE10', type: 'percentage', value: 10, discount: 10, freeShipping: false }
+// { valid: true, code: 'SHIPFREE', type: 'freeShipping', discount: 0, freeShipping: true }
+// { valid: false, code: 'SAVE10', reason: 'expired', error: 'Coupon has expired', discount: 0, freeShipping: false }
 ```
+
+This is a `CouponPreview`, and you can send it as it is to whoever typed the code:
+
+```typescript
+type CouponPreview =
+  | {
+      valid: true
+      code: string // as stored, in upper case
+      type: 'percentage' | 'fixed' | 'freeShipping'
+      value?: number // the percentage or the fixed amount; absent for freeShipping
+      discount: number // what the coupon takes off this cart, rounded with roundMoney
+      freeShipping: boolean
+    }
+  | {
+      valid: false
+      code: string // as stored, or as it was looked up when no coupon has it
+      reason: CouponRefusalReason
+      error: string
+      discount: number // always 0
+      freeShipping: boolean // always false
+      minPurchase?: number // only with the reason min_purchase
+    }
+```
+
+It is built by copying these fields by name. The coupon's id, `usageCount`, `usageLimit`, `customerLimit`, `maxDiscount`, `validFrom`, `validUntil`, `status`, `description`, product and category restrictions, and any field you added to the coupons collection are never in it. A `reason` does tell the visitor something about the coupon: that the code exists, or that its limit is reached.
+
+To apply the coupon, pass the code to `createOrderFromCart` as `orderData.couponCode`. The order runs the same checks again.
+
+`{ fullDocument: true }` as the second argument returns an `ApplyCouponResult` instead: `{ valid, discount, freeShipping, reason?, error?, minPurchase?, coupon }`, where `coupon` is the whole coupon document, also on a refusal (except `not_found`). Only the boolean `true` switches it on, as for the [cart helpers](#what-the-cart-helpers-return). That result is not for a browser.
 
 A refusal has a `reason` to word your own message from. `error` is an English description meant for logs. The first check that fails is reported.
 
 | `reason` | The coupon is refused because |
 | --- | --- |
-| `not_found` | no coupon has this code (the only refusal without `coupon`) |
+| `not_found` | no coupon has this code |
 | `inactive` | its status is `inactive` |
 | `not_yet_valid` | `validFrom` is in the future |
 | `expired` | `validUntil` has passed, or its status is `expired` |
@@ -196,7 +298,7 @@ A refusal has a `reason` to word your own message from. `error` is an English de
 | `min_purchase` | `cartTotal` is below `minPurchase`. The result also has `minPurchase`, the stored amount, to format as your shop formats money |
 | `not_applicable` | it has `appliesToProducts` and none of `productIds` is one of them, or it has `appliesToCategories` and none of `categoryIds` is one of them. A coupon with both has to match both |
 
-The result type is exported as `ApplyCouponResult`, and the reasons as `CouponRefusalReason`. `coupon` is the whole coupon document, also on a refusal. Send a browser only the fields you picked, such as `valid`, `discount`, `freeShipping` and `reason`.
+The result types are exported as `CouponPreview` and `ApplyCouponResult`, and the reasons as `CouponRefusalReason`.
 
 ## Product helpers
 
@@ -221,8 +323,9 @@ The inventory helpers are for stock movements that are not orders. Orders move s
 With [generated types](https://payloadcms.com/docs/typescript/generating-types) and the default collection slugs, the helpers return your generated document types:
 
 ```typescript
-const cart = await ecommerce.cart.getCart(user.id) // Cart | null
-const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData }) // Order
+const cart = await ecommerce.cart.getCart(user.id) // CartView | null
+const document = await ecommerce.cart.getCart(user.id, undefined, { fullDocument: true }) // Cart | null
+const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData }) // OrderResult<Order>
 const { docs } = await ecommerce.products.getProducts() // Product[]
 ```
 
@@ -236,7 +339,9 @@ const ecommerce = getEcommerce<{ carts: ShopCart; orders: ShopOrder }>(payload)
 
 Do the same when your config has an unrelated collection with one of those four slugs. Without generated types, and for a renamed collection without a type argument, documents are untyped (`JsonObject & TypeWithID`).
 
-The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams`, `GetOrderByTokenParams`, `CartOwner`, `OrderResult`, `OrderLineProduct` and `OrderLineImage` are exported too.
+The helper types are exported as `EcommerceHelpers`, `CartHelpers`, `OrderHelpers`, `CouponHelpers` and `ProductHelpers`, and each takes the document type as a type argument. `OrderAddress`, `ValidateCouponParams`, `GetOrderByTokenParams`, `CartOwner`, `OrderResult`, `OrderLineProduct` and `OrderLineImage` are exported too, as are the default results of the cart and coupon helpers (`CartView`, `CartViewLine`, `CartViewProduct`, `CartViewVariant`, `CartLineAvailability`, `CouponPreview`, `AcceptedCouponPreview`, `RefusedCouponPreview`, `CouponType`) and the option types `FullDocumentOptions` and `CustomerSafeOptions`.
+
+The return type of a cart helper and of `validateCoupon` follows the option: the document type with `{ fullDocument: true }`, the default result without it. The option has to be the literal `true` or `false` for that. A variable of type `boolean` does not compile, so branch on it and make two calls.
 
 ## Other exports
 

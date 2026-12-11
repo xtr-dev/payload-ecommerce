@@ -1,13 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import { readCartSession } from '../../../../lib/cartSession';
-import { toCartView } from '../../../../lib/cartView';
 import configPromise from '@payload-config';
-import { isSameCartLine, resolveUnitPrice } from 'payload-ecommerce';
+import { getEcommerce } from 'payload-ecommerce';
 
 export async function POST(request: Request) {
   try {
     const payload = await getPayload({ config: configPromise });
+    const ecommerce = getEcommerce(payload);
 
     const body = await request.json();
     const { productId, variant } = body;
@@ -19,65 +19,15 @@ export async function POST(request: Request) {
     // The cart is always the one of the visitor's own session cookie, never one named
     // in the request.
     const sessionId = readCartSession(request);
-    if (!sessionId) {
+    const cart = sessionId ? await ecommerce.cart.getCart(undefined, sessionId) : null;
+    if (!cart) {
       return NextResponse.json({ error: 'Cart not found' }, { status: 404 });
     }
 
-    // Find cart
-    const { docs: carts } = await payload.find({
-      collection: 'carts',
-      where: {
-        sessionId: {
-          equals: sessionId,
-        },
-      },
-      limit: 1,
-    });
-
-    if (carts.length === 0) {
-      return NextResponse.json({ error: 'Cart not found' }, { status: 404 });
-    }
-
-    const cart = carts[0];
-
-    // Remove item manually
-    const items = (cart.items || []).filter((item: any) => !isSameCartLine(item, productId, variant));
-
-    // Calculate subtotal
-    const cartWithDetails = await payload.findByID({
-      collection: 'carts',
-      id: cart.id,
-      depth: 2,
-    });
-
-    let subtotal = 0;
-    for (const item of items) {
-      // Find the product details from the fetched cart
-      const cartItem = cartWithDetails.items?.find((ci: any) => isSameCartLine(ci, item.product, item.variant));
-
-      if (cartItem) {
-        const product = typeof cartItem.product === 'object' ? cartItem.product : null;
-        if (product) {
-          subtotal += resolveUnitPrice(product, item.variant) * item.quantity;
-        }
-      }
-    }
-
-    await payload.update({
-      collection: 'carts',
-      id: cart.id,
-      data: { items, subtotal },
-    });
-
-    // Refetch cart with full product details for response
-    const finalCart = await payload.findByID({
-      collection: 'carts',
-      id: cart.id,
-      depth: 2,
-    });
-
-    // Only the fields the storefront shows go to the browser (see toCartView).
-    return NextResponse.json(toCartView(finalCart));
+    // The helper's default result holds picked fields only, so it goes to the browser as it is.
+    return NextResponse.json(
+      await ecommerce.cart.removeFromCart({ cartId: cart.id, owner: { sessionId }, productId, variant }),
+    );
   } catch (error: any) {
     console.error('Error removing from cart:', error);
     return NextResponse.json(

@@ -390,7 +390,7 @@ export default function CheckoutPage() {
                 {cart.items.map((item: any, index: number) => (
                   <div key={index} className="flex gap-3">
                     <img
-                      src={item.product.imageUrl || '/placeholder-product.jpg'}
+                      src={item.product.image?.url || '/placeholder-product.jpg'}
                       alt={item.product.title}
                       className="w-16 h-16 object-cover rounded border border-gray-200"
                     />

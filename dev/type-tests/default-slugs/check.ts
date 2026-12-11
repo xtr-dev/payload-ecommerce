@@ -3,7 +3,13 @@
 // Nothing here runs; the file passes when it compiles.
 import type {
   ApplyCouponResult,
+  CartLineAvailability,
+  CartView,
+  CartViewProduct,
+  CartViewVariant,
+  CouponPreview,
   CouponRefusalReason,
+  CouponType,
   DocumentId,
   EcommerceHelpers,
   OrderLineImage,
@@ -23,11 +29,13 @@ declare const payload: Payload
 const ecommerce = getEcommerce(payload)
 type Result<TFunction extends (...args: never[]) => unknown> = Awaited<ReturnType<TFunction>>
 
+// Without options a cart helper returns the customer-safe cart, whose id has the type of
+// the generated cart's id. (`ReturnType` reads the last overload, which is that call.)
+expectTrue<Equal<Result<typeof ecommerce.cart.addToCart>, CartView<number>>>()
+expectTrue<Equal<Result<typeof ecommerce.cart.updateCartItem>, CartView<number>>>()
+expectTrue<Equal<Result<typeof ecommerce.cart.removeFromCart>, CartView<number>>>()
+expectTrue<Equal<Result<typeof ecommerce.cart.clearCart>, CartView<number>>>()
 // Every document comes back as the generated type of its collection, without a cast.
-expectTrue<Equal<Result<typeof ecommerce.cart.addToCart>, Cart>>()
-expectTrue<Equal<Result<typeof ecommerce.cart.updateCartItem>, Cart>>()
-expectTrue<Equal<Result<typeof ecommerce.cart.removeFromCart>, Cart>>()
-expectTrue<Equal<Result<typeof ecommerce.cart.clearCart>, Cart>>()
 expectTrue<Equal<Result<typeof ecommerce.orders.createOrderFromCart>, OrderResult<Order>>>()
 expectTrue<Equal<Result<typeof ecommerce.orders.updateOrderStatus>, OrderResult<Order>>>()
 expectTrue<Equal<Result<typeof ecommerce.orders.getOrder>, OrderResult<Order>>>()
@@ -40,7 +48,7 @@ expectTrue<Equal<Result<typeof ecommerce.coupons.incrementCouponUsage>, Coupon>>
 expectTrue<Equal<Result<typeof ecommerce.coupons.decrementCouponUsage>, Coupon>>()
 
 // The lookups that can find nothing say so.
-expectTrue<Equal<Result<typeof ecommerce.cart.getCart>, Cart | null>>()
+expectTrue<Equal<Result<typeof ecommerce.cart.getCart>, CartView<number> | null>>()
 expectTrue<Equal<Result<typeof ecommerce.coupons.findCouponByCode>, Coupon | null>>()
 expectTrue<Equal<Result<typeof ecommerce.orders.getOrderByToken>, null | OrderResult<Order>>>()
 
@@ -48,8 +56,85 @@ expectTrue<Equal<Result<typeof ecommerce.orders.getOrderByToken>, null | OrderRe
 expectTrue<Equal<typeof ecommerce, EcommerceHelpers>>()
 expectTrue<Equal<ReturnType<typeof useEcommerce>, EcommerceHelpers>>()
 
+// The cart helpers return picked fields by default and the cart document with
+// `fullDocument: true`, and the type follows the option.
+export const cartResult = async (): Promise<void> => {
+  const params = { productId: 1, quantity: 1, sessionId: 'session' }
+  const line = { cartId: 1, productId: 1 }
+
+  const cart = await ecommerce.cart.addToCart(params)
+  expectTrue<Equal<typeof cart, CartView<number>>>()
+  expectTrue<Equal<typeof cart.id, number>>()
+  expectTrue<Equal<typeof cart.subtotal, number>>()
+  expectTrue<Equal<(typeof cart.items)[number]['product'], CartViewProduct>>()
+  expectTrue<Equal<(typeof cart.items)[number]['variant'], CartViewVariant | undefined>>()
+  expectTrue<Equal<(typeof cart.items)[number]['availability'], CartLineAvailability>>()
+  expectTrue<Equal<(typeof cart.items)[number]['product']['available'], boolean>>()
+  // @ts-expect-error -- the session id is not part of the default result.
+  void cart.sessionId
+  // @ts-expect-error -- neither is the cart's user.
+  void cart.user
+  // @ts-expect-error -- the product's stock is not part of the default result.
+  void cart.items[0].product.inventory
+
+  const readCart = async () => await ecommerce.cart.getCart(undefined, 'session')
+  const explicitlySafe = await ecommerce.cart.updateCartItem({ ...line, quantity: 2 }, { fullDocument: false })
+  const fullAdd = await ecommerce.cart.addToCart(params, { fullDocument: true })
+  const fullGet = await ecommerce.cart.getCart(undefined, 'session', { fullDocument: true })
+  const fullUpdate = await ecommerce.cart.updateCartItem({ ...line, quantity: 2 }, { fullDocument: true })
+  const fullRemove = await ecommerce.cart.removeFromCart(line, { fullDocument: true })
+  const fullClear = await ecommerce.cart.clearCart(1, undefined, { fullDocument: true })
+  expectTrue<Equal<Awaited<ReturnType<typeof readCart>>, CartView<number> | null>>()
+  expectTrue<Equal<typeof explicitlySafe, CartView<number>>>()
+
+  // With the option every helper returns the generated cart document.
+  expectTrue<Equal<typeof fullAdd, Cart>>()
+  expectTrue<Equal<typeof fullGet, Cart | null>>()
+  expectTrue<Equal<typeof fullUpdate, Cart>>()
+  expectTrue<Equal<typeof fullRemove, Cart>>()
+  expectTrue<Equal<typeof fullClear, Cart>>()
+  void fullAdd.sessionId
+
+  // @ts-expect-error -- the option is the boolean `true`, so a value from a query string does not compile.
+  await ecommerce.cart.addToCart(params, { fullDocument: 'true' })
+  // @ts-expect-error -- and it is not one of the parameters.
+  await ecommerce.cart.addToCart({ ...params, fullDocument: true })
+}
+
+// validateCoupon returns the outcome without the coupon document by default.
+export const couponPreview = async (): Promise<void> => {
+  const preview = await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'SAVE10' })
+  expectTrue<Equal<typeof preview, CouponPreview>>()
+  expectTrue<Equal<typeof preview.code, string>>()
+  // Reading the refusal fields needs no narrowing.
+  expectTrue<Equal<typeof preview.error, string | undefined>>()
+  // @ts-expect-error -- the coupon document is not part of the default result.
+  void preview.coupon
+
+  if (preview.valid) {
+    expectTrue<Equal<typeof preview.type, CouponType>>()
+    expectTrue<Equal<typeof preview.value, number | undefined>>()
+    expectTrue<Equal<typeof preview.reason, undefined>>()
+  } else {
+    expectTrue<Equal<typeof preview.reason, CouponRefusalReason>>()
+    expectTrue<Equal<typeof preview.minPurchase, number | undefined>>()
+    expectTrue<Equal<typeof preview.type, undefined>>()
+  }
+
+  const applied = await ecommerce.coupons.applyCoupon('SAVE10', 100)
+  expectTrue<Equal<typeof applied, CouponPreview>>()
+  const appliedFull = await ecommerce.coupons.applyCoupon('SAVE10', 100, undefined, undefined, undefined, {
+    fullDocument: true,
+  })
+  expectTrue<Equal<typeof appliedFull, ApplyCouponResult<Coupon>>>()
+
+  // @ts-expect-error -- the option is the boolean `true`.
+  await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'SAVE10' }, { fullDocument: 'true' })
+}
+
+// With `fullDocument: true` the result carries the generated coupon document.
 export const couponResult = async (): Promise<void> => {
-  const result = await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'SAVE10' })
+  const result = await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'SAVE10' }, { fullDocument: true })
   expectTrue<Equal<typeof result, ApplyCouponResult<Coupon>>>()
   expectTrue<Equal<ApplyCouponResult, ApplyCouponResult<Coupon>>>()
 
@@ -82,7 +167,7 @@ interface ExtendedOrder extends Order {
 }
 const extended = getEcommerce<{ orders: ExtendedOrder }>(payload)
 expectTrue<Equal<Result<typeof extended.orders.getOrder>, OrderResult<ExtendedOrder>>>()
-expectTrue<Equal<Result<typeof extended.cart.getCart>, Cart | null>>()
+expectTrue<Equal<Result<typeof extended.cart.getCart>, CartView<number> | null>>()
 
 // An order from the helpers never holds the user, coupon or product documents: the
 // relationships are ids, and a line's product is the short form for an order page.

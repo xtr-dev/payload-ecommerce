@@ -74,13 +74,26 @@ export { isValidQuantity, QUANTITY_DECIMALS } from './lib/quantity.js'
 export type { RoundMoney } from './lib/money.js'
 export type { OrderAddress } from './lib/orders.js'
 export type {
+  AcceptedCouponPreview,
   AcceptedCouponResult,
   ApplyCouponResult,
   CouponHelpers,
+  CouponPreview,
   CouponRefusalReason,
+  CouponType,
+  RefusedCouponPreview,
   RefusedCouponResult,
   ValidateCouponParams,
 } from './lib/coupons.js'
+export type { CustomerSafeOptions, FullDocumentOptions } from './lib/resultOptions.js'
+export type {
+  CartLineAvailability,
+  CartView,
+  CartViewLine,
+  CartViewProduct,
+  CartViewVariant,
+  DocumentIdOf,
+} from './lib/cartView.js'
 export { getOrderRejection, OrderRejectedError } from './lib/orderRejection.js'
 export type {
   AmountOrderRejection,

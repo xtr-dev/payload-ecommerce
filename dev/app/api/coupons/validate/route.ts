@@ -2,7 +2,6 @@ import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
 import { getEcommerce } from 'payload-ecommerce';
-import { toCouponPreview } from '@/lib/couponPreview';
 
 export async function POST(request: Request) {
   try {
@@ -24,8 +23,10 @@ export async function POST(request: Request) {
       userId,
     });
 
-    // The result contains the whole coupon document; the browser only gets a selection.
-    return NextResponse.json(toCouponPreview(result));
+    // The helper's default result says whether the code is valid, what it takes off and
+    // why it was refused, and nothing else about the coupon, so it goes to the browser
+    // as it is.
+    return NextResponse.json(result);
   } catch (error: any) {
     console.error('Error validating coupon:', error);
     return NextResponse.json(

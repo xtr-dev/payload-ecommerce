@@ -37,16 +37,31 @@ export default buildConfig({
       // Scheduled every second on its own queue, so the test can let Payload queue it.
       cartCleanupTask: { schedule: [{ cron: '* * * * * *', queue: 'cart-cleanup' }] },
       collections: {
-        carts: 'baskets',
+        // The baskets, products and vouchers each get a field of the host's own, which the
+        // plugin knows nothing about: the tests check that none of them reaches a
+        // customer through the cart and coupon helpers.
+        carts: (base) => ({
+          ...base,
+          slug: 'baskets',
+          fields: [...base.fields, { name: 'staffRemark', type: 'text' }],
+        }),
         categories: 'shop-categories',
         // Renamed from inside an extender, which the plugin only learns by calling it.
-        coupons: (base) => ({ ...base, slug: 'vouchers' }),
+        coupons: (base) => ({
+          ...base,
+          slug: 'vouchers',
+          fields: [...base.fields, { name: 'campaignBudget', type: 'number' }],
+        }),
         orders: (base) => ({
           ...base,
           slug: 'shopOrders',
           fields: [...base.fields, { name: 'reference', type: 'text' }],
         }),
-        products: 'shop-products',
+        products: (base) => ({
+          ...base,
+          slug: 'shop-products',
+          fields: [...base.fields, { name: 'purchaseCost', type: 'number' }],
+        }),
       },
       hooks: {
         calculateTax: ({ discount, subtotal }) => (subtotal - discount) * 0.21,
