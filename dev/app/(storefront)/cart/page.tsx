@@ -220,6 +220,13 @@ export default function CartPage() {
                           {item.product.title ?? 'This product is no longer available'}
                         </h3>
                       </Link>
+                      {/* A product that was archived while it sat in the cart still has the
+                          title the cart line stored, so the customer can be told what to remove. */}
+                      {item.availability === 'unavailable' && item.product.title && (
+                        <p className="text-sm font-medium text-red-600 mb-2">
+                          No longer available. Remove it to check out.
+                        </p>
+                      )}
                       {variantName && (
                         <p className="text-sm text-gray-600 mb-2">
                           <span className="font-medium">Variant:</span> {variantName}

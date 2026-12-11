@@ -16,6 +16,7 @@ import {
   hasSameCartLines,
 } from '../lib/cartCheckout.js'
 import { cartExpiryFrom } from '../lib/cartExpiry.js'
+import { CART_LINE_TITLE_FIELD } from '../lib/cartView.js'
 import { calculateLineTotal, getRoundMoney } from '../lib/money.js'
 import { OrderRejectedError } from '../lib/orderRejection.js'
 import { resolveUnitPrice } from '../lib/pricing.js'
@@ -69,6 +70,20 @@ export const createCarts = (
           type: 'text',
         },
         quantityField(allowFractionalQuantities),
+        {
+          // The product's title as it was when this line was last saved while the product
+          // was for sale. A cart shows it for a line whose product has been archived or
+          // deleted since, so the customer can be told which item to remove: the product
+          // itself can no longer be read by them. The hook below is the only writer: it
+          // replaces whatever a write of the cart puts here, a customer's and an admin's alike.
+          name: CART_LINE_TITLE_FIELD,
+          type: 'text',
+          admin: {
+            description:
+              "The product's title when this line was last saved while the product was for sale. Set by the plugin.",
+            readOnly: true,
+          },
+        },
       ],
     },
     {
@@ -273,6 +288,23 @@ export const createCarts = (
                 rejection: quantityProblem.rejection,
                 req,
               })
+            }
+
+            // The line's title is decided here and never taken from the write. While
+            // the product is for sale it is the product's title, which the customer can
+            // read anyway, so a line from before the field existed gets one at its next
+            // save and a renamed product is followed. Once the product is not for sale,
+            // or is gone, the line keeps what the stored cart holds for it: that is the
+            // name the customer saw, and a name the product was given afterwards is not
+            // theirs to see. Text that a request sends in this field is dropped either way.
+            if (product?.status === 'active') {
+              item[CART_LINE_TITLE_FIELD] = typeof product.title === 'string' ? product.title : null
+            } else {
+              const storedLine = storedLines.find((line) => isSameCartLine(line as StoredCartLine, productId, item.variant)) as
+                | Record<string, unknown>
+                | undefined
+              const storedTitle = storedLine?.[CART_LINE_TITLE_FIELD]
+              item[CART_LINE_TITLE_FIELD] = typeof storedTitle === 'string' ? storedTitle : null
             }
 
             // A stored line whose product was deleted since adds nothing to the subtotal.
