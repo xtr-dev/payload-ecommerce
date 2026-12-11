@@ -110,8 +110,8 @@ const quoteIdentifier = (name: string): string => `"${name.replace(/"/g, '""')}"
 
 /**
  * Values are inlined into the SQL text because the adapter's `execute` takes no
- * parameters, so every value is validated or escaped here: numbers must be finite, ids may
- * only hold word characters and dashes, and other strings get their quotes doubled.
+ * parameters, so every value is validated or escaped here: numbers must be finite, and
+ * text (variant names, text ids) is written by `textLiteral`.
  */
 const numberLiteral = (value: number): string => {
   if (!Number.isFinite(value)) {
@@ -120,22 +120,52 @@ const numberLiteral = (value: number): string => {
   return String(value)
 }
 
-const idLiteral = (id: DocumentId): string => {
-  if (typeof id === 'number') {
-    return numberLiteral(id)
+/**
+ * Text as an SQL literal for the database of `payload`, whatever the text holds: its
+ * single quotes are doubled, and a backslash is written in a form the database takes
+ * literally.
+ */
+const textLiteral = (payload: Payload, value: string): string => {
+  if (typeof value !== 'string') {
+    throw new Error(`Expected text but got ${typeof value}`)
   }
-  if (!/^[\w-]+$/.test(id)) {
-    throw new Error(`Unexpected document id: ${id}`)
-  }
-  return `'${id}'`
-}
-
-const stringLiteral = (value: string): string => {
   if (value.includes('\0')) {
     throw new Error('Unexpected NUL character in a text value')
   }
-  return `'${value.replace(/'/g, "''")}'`
+  const quoted = value.replace(/'/g, "''")
+  if (!value.includes('\\')) {
+    return `'${quoted}'`
+  }
+
+  // Payload's Postgres adapters (node-postgres, Vercel Postgres) all call themselves
+  // `postgres`, and its SQLite ones (libSQL, D1) `sqlite`.
+  const adapterName = internals(payload).name
+  if (adapterName === 'postgres') {
+    // How Postgres reads a backslash in an ordinary literal depends on the setting
+    // `standard_conforming_strings`, which a server, a role or a single connection can
+    // turn off: the backslash then escapes the character after it, and `\'` no longer ends
+    // the literal. An escape string (`E'…'`) with every backslash doubled is read the same
+    // way under either setting, so nothing has to be known about the connection the
+    // statement will run on. The space keeps the `E` from merging with a word in front.
+    return ` E'${quoted.replace(/\\/g, '\\\\')}'`
+  }
+  if (adapterName === 'sqlite') {
+    // SQLite never treats a backslash as special, and has no escape strings.
+    return `'${quoted}'`
+  }
+  // Some databases read a backslash as an escape character and some do not, so there is
+  // no form that is safe on a database whose rules are not known.
+  throw new Error(
+    `Cannot write text with a backslash as an SQL literal for database adapter "${adapterName ?? 'unknown'}"`,
+  )
 }
+
+/**
+ * A document id as an SQL literal: a number as a number, a text id (a UUID, a custom id
+ * of any content) as quoted text.
+ */
+const idLiteral = (payload: Payload, id: DocumentId): string =>
+  typeof id === 'number' ? numberLiteral(id) : textLiteral(payload, id)
 
 /**
  * Resolves the SQL table of a collection (or of one of its array fields) and checks that
@@ -173,19 +203,80 @@ const resolveSqlTable = (
     : quoteIdentifier(tableName)
 }
 
-/** Runs one `UPDATE … RETURNING` statement and tells whether it changed a row. */
+// The name of the savepoint around a statement that joins a Postgres transaction. One
+// name is enough because the statements of a transaction are sent one after another (see
+// `inOrder`), so two of these savepoints are never open at the same time.
+const SAVEPOINT = quoteIdentifier('payload_ecommerce_statement')
+
+/** The last statement sent on each open transaction, by the transaction's database handle. */
+const lastStatementBySession = new WeakMap<object, Promise<unknown>>()
+
+/**
+ * Runs `statement` after every statement sent earlier on the same transaction has
+ * finished. A statement that joins a Postgres transaction is sent between a savepoint and
+ * its release; were two of them sent at once, undoing a failed one would also undo the
+ * other.
+ */
+const inOrder = <T>(session: object, statement: () => Promise<T>): Promise<T> => {
+  const previous = lastStatementBySession.get(session) ?? Promise.resolve()
+  const result = previous.then(statement)
+  // The next statement waits for this one whether it succeeds or fails.
+  lastStatementBySession.set(
+    session,
+    result.catch(() => undefined),
+  )
+  return result
+}
+
+/**
+ * Runs one `UPDATE … RETURNING` statement and tells whether it changed a row.
+ *
+ * When the database refuses the statement, the transaction it had joined stays usable. On
+ * Postgres a failed statement otherwise leaves its transaction unable to do anything but
+ * roll back, and a later COMMIT is answered with a rollback, without an error: a caller
+ * that catches the failure and carries on would lose everything the transaction wrote.
+ * There the statement runs inside a savepoint that is rolled back when it fails.
+ */
 const runSqlUpdate = async (payload: Payload, raw: string, req?: PayloadRequest): Promise<boolean> => {
   const db = internals(payload)
   const key = await transactionKey(payload, req)
   // Use the transaction's own connection when there is one, so the statement is part of
   // that transaction and does not wait on a lock the transaction itself holds.
-  const session = key === undefined ? undefined : (db.sessions?.[key] as { db?: unknown } | undefined)?.db
+  const session = key === undefined ? undefined : (db.sessions?.[key] as { db?: object } | undefined)?.db
 
-  const result = (await db.execute!({ db: session, drizzle: db.drizzle, raw })) as
-    | { rows?: unknown[] }
-    | undefined
+  const send = async (statement: string): Promise<boolean> => {
+    const result = (await db.execute!({ db: session, drizzle: db.drizzle, raw: statement })) as
+      | { rows?: unknown[] }
+      | undefined
 
-  return (result?.rows?.length ?? 0) > 0
+    return (result?.rows?.length ?? 0) > 0
+  }
+
+  // SQLite undoes a failed statement on its own and leaves the transaction as it was.
+  if (!session || db.name !== 'postgres') {
+    return await send(raw)
+  }
+
+  return await inOrder(session, async () => {
+    // When this fails the transaction was already unusable, and the statement would fail
+    // the same way.
+    await send(`SAVEPOINT ${SAVEPOINT}`)
+    let changed: boolean
+    try {
+      changed = await send(raw)
+    } catch (error) {
+      try {
+        await send(`ROLLBACK TO SAVEPOINT ${SAVEPOINT}`)
+        await send(`RELEASE SAVEPOINT ${SAVEPOINT}`)
+      } catch {
+        // The connection is gone, and the transaction with it. The reason the statement
+        // failed is the error worth reporting.
+      }
+      throw error
+    }
+    await send(`RELEASE SAVEPOINT ${SAVEPOINT}`)
+    return changed
+  })
 }
 
 const runMongoUpdate = async (
@@ -287,8 +378,8 @@ export const adjustStock = async (
     const column = quoteIdentifier(variant !== undefined ? 'inventory' : 'inventory_quantity')
     const row =
       variant !== undefined
-        ? `"_parent_id" = ${idLiteral(productId)} AND "name" = ${stringLiteral(variant)}`
-        : `"id" = ${idLiteral(productId)}`
+        ? `"_parent_id" = ${idLiteral(payload, productId)} AND "name" = ${textLiteral(payload, variant)}`
+        : `"id" = ${idLiteral(payload, productId)}`
     const enough = needed > 0 ? ` AND COALESCE(${column}, 0) >= ${numberLiteral(needed)}` : ''
 
     return await runSqlUpdate(
@@ -405,7 +496,7 @@ export const adjustCouponUsage = async (
 
     return await runSqlUpdate(
       payload,
-      `UPDATE ${table} SET "usage_count" = COALESCE("usage_count", 0) + (${numberLiteral(delta)}) WHERE "id" = ${idLiteral(couponId)} AND ${condition} RETURNING "id"`,
+      `UPDATE ${table} SET "usage_count" = COALESCE("usage_count", 0) + (${numberLiteral(delta)}) WHERE "id" = ${idLiteral(payload, couponId)} AND ${condition} RETURNING "id"`,
       req,
     )
   }
@@ -481,7 +572,7 @@ export const claimOrderRelease = async (
 
     return await runSqlUpdate(
       payload,
-      `UPDATE ${table} SET ${column} = FALSE WHERE "id" = ${idLiteral(orderId)} AND ${column} = TRUE RETURNING "id"`,
+      `UPDATE ${table} SET ${column} = FALSE WHERE "id" = ${idLiteral(payload, orderId)} AND ${column} = TRUE RETURNING "id"`,
       req,
     )
   }
