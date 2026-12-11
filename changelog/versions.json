@@ -3,6 +3,202 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.4.0",
+      "date": "2026-12-11",
+      "commit": "b706b39",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "createOrderFromCart claims the cart, so a second call for the same cart creates no second order (#42)",
+            "commit": "8890ccb",
+            "hash": "8890ccb3b66e3e47f1623e5af04cd36500c7c8e7",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "order helpers return customer-facing fields only, and cart helpers can check the cart's owner (#40)",
+            "commit": "da3fd47",
+            "hash": "da3fd47d0f0463389c6bf5c1da73a6cd5570b74d",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal (#38)",
+            "commit": "7b6bdca",
+            "hash": "7b6bdca146423842853519cc6c3c28376a498c15",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "use @xtr-dev/payload-tx for transaction handling and warn at startup when the database has no transactions (#35)",
+            "commit": "b9f847e",
+            "hash": "b9f847e1f72f167c7f391b22077d961256ac3883",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "createOrderFromCart claims the cart, so a second call for the same cart creates no second order (#42)",
+            "commit": "8890ccb",
+            "hash": "8890ccb3b66e3e47f1623e5af04cd36500c7c8e7",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "order helpers return customer-facing fields only, and cart helpers can check the cart's owner (#40)",
+            "commit": "da3fd47",
+            "hash": "da3fd47d0f0463389c6bf5c1da73a6cd5570b74d",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal (#38)",
+            "commit": "7b6bdca",
+            "hash": "7b6bdca146423842853519cc6c3c28376a498c15",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "refuse cart and order lines for a variant the product does not have, and inactive products in carts and at checkout (#37)",
+            "commit": "c7bf552",
+            "hash": "c7bf552a7bd710f61fde66a3b300d5b64abb33e5",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "name the upgrade notes for 0.4.0 (#43)",
+            "commit": "b706b39",
+            "hash": "b706b3919e7c32afadb9449b9ddbb1697ef0e59e",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "make the README quick start safe for customer accounts, add concepts and a helper list (#41)",
+            "commit": "82ff019",
+            "hash": "82ff019c8376f28fe0ac527c67f6483b61c95ec5",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "shorten the README, add a secure checkout example and move the reference tables to docs/ (#39)",
+            "commit": "e06b23a",
+            "hash": "e06b23ad3512f92f4ff5abac1f30aae0fe075956",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "rewrite the README around a working quick start, with reference tables, payments and security sections (#36)",
+            "commit": "0f42930",
+            "hash": "0f4293033080935212f2b3b3561c8de9dba82606",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "version": "0.3.2",
       "date": "2026-12-11",
       "commit": "4e70302",

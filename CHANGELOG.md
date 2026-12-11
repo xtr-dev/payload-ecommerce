@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.4.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.3.2...v0.4.0) - 2026-12-11
+
+### Breaking
+- createOrderFromCart claims the cart, so a second call for the same cart creates no second order ([#42](https://github.com/xtr-dev/payload-ecommerce/issues/42)) ([8890ccb](https://github.com/xtr-dev/payload-ecommerce/commit/8890ccb3b66e3e47f1623e5af04cd36500c7c8e7))
+- order helpers return customer-facing fields only, and cart helpers can check the cart's owner ([#40](https://github.com/xtr-dev/payload-ecommerce/issues/40)) ([da3fd47](https://github.com/xtr-dev/payload-ecommerce/commit/da3fd47d0f0463389c6bf5c1da73a6cd5570b74d))
+- createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal ([#38](https://github.com/xtr-dev/payload-ecommerce/issues/38)) ([7b6bdca](https://github.com/xtr-dev/payload-ecommerce/commit/7b6bdca146423842853519cc6c3c28376a498c15))
+
+### Features
+- use @xtr-dev/payload-tx for transaction handling and warn at startup when the database has no transactions ([#35](https://github.com/xtr-dev/payload-ecommerce/issues/35)) ([b9f847e](https://github.com/xtr-dev/payload-ecommerce/commit/b9f847e1f72f167c7f391b22077d961256ac3883))
+
+### Fixes
+- refuse cart and order lines for a variant the product does not have, and inactive products in carts and at checkout ([#37](https://github.com/xtr-dev/payload-ecommerce/issues/37)) ([c7bf552](https://github.com/xtr-dev/payload-ecommerce/commit/c7bf552a7bd710f61fde66a3b300d5b64abb33e5))
+
+### Other
+- name the upgrade notes for 0.4.0 ([#43](https://github.com/xtr-dev/payload-ecommerce/issues/43)) ([b706b39](https://github.com/xtr-dev/payload-ecommerce/commit/b706b3919e7c32afadb9449b9ddbb1697ef0e59e))
+- make the README quick start safe for customer accounts, add concepts and a helper list ([#41](https://github.com/xtr-dev/payload-ecommerce/issues/41)) ([82ff019](https://github.com/xtr-dev/payload-ecommerce/commit/82ff019c8376f28fe0ac527c67f6483b61c95ec5))
+- shorten the README, add a secure checkout example and move the reference tables to docs/ ([#39](https://github.com/xtr-dev/payload-ecommerce/issues/39)) ([e06b23a](https://github.com/xtr-dev/payload-ecommerce/commit/e06b23ad3512f92f4ff5abac1f30aae0fe075956))
+- rewrite the README around a working quick start, with reference tables, payments and security sections ([#36](https://github.com/xtr-dev/payload-ecommerce/issues/36)) ([0f42930](https://github.com/xtr-dev/payload-ecommerce/commit/0f4293033080935212f2b3b3561c8de9dba82606))
+
 ## [0.3.2](https://github.com/xtr-dev/payload-ecommerce/compare/v0.3.1...v0.3.2) - 2026-12-11
 
 ### Fixes
