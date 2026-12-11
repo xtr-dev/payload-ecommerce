@@ -7,10 +7,11 @@ import { Input } from '../../../components/ui/Input';
 import { Card } from '../../../components/ui/Card';
 import { LoadingSpinner } from '../../../components/storefront/LoadingSpinner';
 import { formatPrice } from '../../../lib/formatters';
-import type { CartView } from '../../../lib/cartView';
+import type { CartView } from 'payload-ecommerce';
 
-// What the cart routes send: picked fields with prices worked out on the server.
-type Cart = CartView;
+// What the cart routes send: the cart helpers' default result. A visitor without a cart
+// gets the same shape without an id.
+type Cart = Omit<CartView, 'id'>;
 
 export default function CartPage() {
   const [cart, setCart] = useState<Cart | null>(null);
@@ -98,7 +99,7 @@ export default function CartPage() {
         setAppliedCoupon(result);
         setCouponError('');
       } else {
-        setCouponError(result.message || 'Invalid coupon code');
+        setCouponError(result.error || 'Invalid coupon code');
         setAppliedCoupon(null);
       }
     } catch (error) {
@@ -170,9 +171,9 @@ export default function CartPage() {
           <Card>
             <div className="divide-y divide-gray-200">
               {cart.items.map((item, index) => {
-                const imageUrl = item.product.imageUrl || '/placeholder-product.jpg';
-                // A line's variant is the variant's name.
-                const variantName = item.variant;
+                const imageUrl = item.product.image?.url || '/placeholder-product.jpg';
+                // The routes that change a line identify it by product and variant name.
+                const variantName = item.variant?.name;
 
                 return (
                   <div key={index} className="py-6 flex gap-6">
@@ -189,7 +190,7 @@ export default function CartPage() {
                     <div className="flex-1 min-w-0">
                       <Link href={`/products/${item.product.slug}`}>
                         <h3 className="text-lg font-semibold text-gray-900 hover:text-blue-600 mb-1">
-                          {item.product.title}
+                          {item.product.title ?? 'This product is no longer available'}
                         </h3>
                       </Link>
                       {variantName && (
@@ -205,7 +206,7 @@ export default function CartPage() {
                     {/* Quantity and Remove */}
                     <div className="flex flex-col items-end justify-between">
                       <button
-                        onClick={() => removeItem(item.product.id, item.variant)}
+                        onClick={() => removeItem(item.product.id, variantName)}
                         className="text-red-600 hover:text-red-700 text-sm font-medium"
                       >
                         Remove
@@ -214,7 +215,7 @@ export default function CartPage() {
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() =>
-                            updateQuantity(item.product.id, Math.max(1, item.quantity - 1), item.variant)
+                            updateQuantity(item.product.id, Math.max(1, item.quantity - 1), variantName)
                           }
                           className="w-8 h-8 rounded-md border border-gray-300 flex items-center justify-center hover:bg-gray-50"
                         >
@@ -223,7 +224,7 @@ export default function CartPage() {
                         <span className="w-12 text-center font-medium">{item.quantity}</span>
                         <button
                           onClick={() =>
-                            updateQuantity(item.product.id, item.quantity + 1, item.variant)
+                            updateQuantity(item.product.id, item.quantity + 1, variantName)
                           }
                           className="w-8 h-8 rounded-md border border-gray-300 flex items-center justify-center hover:bg-gray-50"
                         >
@@ -276,7 +277,8 @@ export default function CartPage() {
               {couponError && <p className="mt-2 text-sm text-red-600">{couponError}</p>}
               {appliedCoupon && (
                 <p className="mt-2 text-sm text-green-600">
-                  ✓ Coupon applied: {appliedCoupon.message}
+                  ✓ Coupon applied: {appliedCoupon.code}
+                  {appliedCoupon.freeShipping ? ' (free shipping)' : ''}
                 </p>
               )}
             </div>

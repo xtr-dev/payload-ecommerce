@@ -197,20 +197,28 @@ When the order cannot be created (not enough stock, an invalid coupon, a product
 
 | Helper | What it does |
 | --- | --- |
-| `cart.addToCart({ productId, quantity, variant?, userId?, sessionId? })` | Adds a line to the customer's cart, or adds to the quantity of the line when the cart has it. Creates the cart when there is none |
+| `cart.addToCart({ productId, quantity, variant?, userId?, sessionId? })` | Adds a line to the customer's cart, or adds to the quantity of the line when the cart has it. Creates the cart when there is none. Returns the cart |
 | `cart.getCart(userId?, sessionId?)` | The customer's cart, or `null`. The arguments are positional: `getCart(userId)` or `getCart(undefined, sessionId)` |
-| `cart.updateCartItem({ cartId, productId, quantity, variant?, owner? })` | Sets the quantity of a line. 0 removes the line |
-| `cart.removeFromCart({ cartId, productId, variant?, owner? })` | Removes a line |
-| `cart.clearCart(cartId, owner?)` | Removes every line |
+| `cart.updateCartItem({ cartId, productId, quantity, variant?, owner? })` | Sets the quantity of a line. 0 removes the line. Returns the cart |
+| `cart.removeFromCart({ cartId, productId, variant?, owner? })` | Removes a line. Returns the cart |
+| `cart.clearCart(cartId, owner?)` | Removes every line. Returns the cart |
 | `orders.createOrderFromCart({ cartId, orderData, owner? })` | Creates an order from the cart's lines, takes the stock, counts the coupon use and empties the cart |
 | `orders.getOrder(orderId)` | The order. Throws Payload's `NotFound` when there is none |
 | `orders.getOrderByToken({ orderNumber, token })` | The order when `token` is its access token, otherwise `null`. Takes `orderId` in place of `orderNumber` |
 | `orders.getUserOrders(userId)` | The customer's 10 newest orders, without paging (see [Limits](#limits-and-what-is-not-included)) |
 | `orders.updateOrderStatus({ orderId, status, trackingNumber?, trackingUrl? })` | Sets the `status`, the same as a `payload.update`, and returns the order as the other order helpers do |
-| `coupons.validateCoupon({ code, cartTotal, userId?, productIds?, categoryIds? })` | Checks a coupon code for a cart without using it. See [Coupons](#coupons) |
+| `coupons.validateCoupon({ code, cartTotal, userId?, productIds?, categoryIds? })` | Checks a coupon code for a cart without using it. Returns whether it is valid, the discount and the reason for a refusal. See [Coupons](#coupons) |
 | `products.getProducts({ category?, search?, minPrice?, maxPrice?, limit?, page? })` | A page of `active` products. See [Showing products](#showing-products) |
 
-Pass `userId` or `sessionId`, not both: with neither the cart helpers throw, and with both they look the cart up by `userId`. `owner` is `{ userId }` or `{ sessionId }`. With it, a helper rejects a cart that belongs to someone else. Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, and each line's `product` is `{ id, title, slug, sku, images }`. The order includes its `accessToken`. The other helpers (`cart.deleteExpiredCarts`, `orders.calculateTotal`, `coupons.findCouponByCode`, `products.getProduct`, and the helpers that check, take and give back stock or coupon uses outside an order), and all arguments, return values and errors, are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
+Pass `userId` or `sessionId`, not both: with neither the cart helpers throw, and with both they look the cart up by `userId`. `owner` is `{ userId }` or `{ sessionId }`. With it, a helper rejects a cart that belongs to someone else.
+
+The cart helpers and `validateCoupon` return results made for the customer, built from fields picked by name:
+
+- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability }`, with the product as `{ id, title, slug, price, image, categories, available }` and the variant as `{ name, price, available }`. `availability` is `available`, `insufficient_stock`, `out_of_stock` or `unavailable`. Stock numbers, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in it. A product that is no longer `active` is reduced to `{ id, available: false }`.
+- `validateCoupon` returns `{ valid, code, type, value, discount, freeShipping }`, or `{ valid: false, code, reason, error, discount, freeShipping, minPurchase? }`.
+- To get the stored documents from a cart helper or from `validateCoupon`, pass `{ fullDocument: true }` as the last argument: `getCart(userId, undefined, { fullDocument: true })`. Only the boolean `true` counts. The exact shapes are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#what-the-cart-helpers-return).
+
+Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, and each line's `product` is `{ id, title, slug, sku, images }`. The order includes its `accessToken`. The other helpers (`cart.deleteExpiredCarts`, `orders.calculateTotal`, `coupons.findCouponByCode`, `products.getProduct`, and the helpers that check, take and give back stock or coupon uses outside an order), and all arguments, return values and errors, are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
 
 ## Security
 
@@ -219,7 +227,12 @@ Read this before you connect the helpers to a browser. [Checkout](#checkout) app
 - **The helpers do not check whose cart or order an id is.** They act on whatever `cartId`, `orderId`, `userId` or `sessionId` they get. Ids are sequential numbers on Postgres and SQLite, so a `cartId` taken from a request body lets a customer change someone else's cart. Find the cart with `getCart` from the signed-in user or from your own session cookie. Where a cart id does come from a request, pass `owner`.
 - **A guest `sessionId` is the only key to a guest cart.** Make it an unguessable random value, such as `crypto.randomUUID()`, and keep it in an `httpOnly` cookie.
 - **Build `orderData` in server code.** `createOrderFromCart` prices the lines from the products and computes the subtotal itself. It stores `tax`, `shipping`, `discount`, `status` and `paymentStatus` as given, so values copied from a request body let a customer order with free shipping or as `paid`. Passing `overrideAccess: false` does not change this: the order is still created with full access.
-- **Pick the fields you send to a browser.** An order from an order helper is safe to send to the customer who placed it. A cart from a cart helper contains whole product documents, also of a product that was archived after it was added, and the result of `validateCoupon` contains the whole coupon. Every field of an `active` product is public through REST anyway, stock numbers included (see [Showing products](#showing-products)).
+- **Know which results are made for the customer.** Three kinds of result can be sent as they are to the customer they belong to: a cart from a cart helper, the result of `validateCoupon`, and an order from an order helper. A cart or an order still has to be the customer's own, which the first rule covers. Everything else is a stored document, and you pick the fields you send:
+  - Anything a helper returns with `fullDocument: true`: the cart with its `sessionId`, the whole `user` document and whole products, or the whole coupon with its usage count and limits. Never set the option from a request.
+  - Products from `getProducts` and `getProduct`, with their stock numbers, SKUs and every field you added. An `active` product is public through REST in full anyway (see [Showing products](#showing-products)), so this matters once you close that read or pass `allowAnyStatus: true`.
+  - Coupons from `findCouponByCode`, `incrementCouponUsage` and `decrementCouponUsage`.
+  - Documents you read with `payload.find` and the other Local API calls.
+  - An order's `accessToken` is in the order result on purpose. It goes to the customer who placed the order and to nobody else.
 - **A line without a variant is accepted, also for a product that has variants.** It is priced at the product's `price` and draws from the product's stock. A signed-in customer can save such a line to their own cart through Payload's REST API, so a check in your own route does not cover it. Give the product a `price` you are willing to sell at, or reject those lines in a `beforeValidate` hook that you add to the carts collection with a [collection extender](#concepts).
 - **Quantities are whole numbers.** A quantity that is not a whole number of at least 1 is rejected with `{ type: 'line', reason: 'invalid_quantity' }` wherever a cart or an order is saved: the helpers, the Local API, REST, GraphQL and the admin panel. A shop that sells by weight or length sets the option `allowFractionalQuantities: true`. See [Quantities](#quantities).
 - **Keep order creation closed.** The access rules let only shop admins create orders through REST or GraphQL, because the caller of a create decides the prices. Keep it that way if you change the rules.
@@ -232,7 +245,7 @@ Two Next.js route handlers for a guest storefront. The first adds a product to t
 ```typescript
 // app/api/cart/route.ts
 import config from '@payload-config'
-import { getEcommerce, getOrderRejection, getRelationshipId } from '@xtr-dev/payload-ecommerce'
+import { getEcommerce, getOrderRejection } from '@xtr-dev/payload-ecommerce'
 import { randomUUID } from 'crypto'
 import { type NextRequest, NextResponse } from 'next/server'
 import { getPayload } from 'payload'
@@ -260,12 +273,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'This product is not available' }, { status: 400 })
   }
 
-  // A line's `product` is the whole product document here, so only its id is sent.
-  // getRelationshipId returns the id of a relationship value, whether that is a document or an id.
-  const response = NextResponse.json({
-    items: (cart.items ?? []).map(({ product, quantity, variant }) => ({ product: getRelationshipId(product), quantity, variant })),
-    subtotal: cart.subtotal,
-  })
+  // The cart is the helper's default result: lines with picked product fields, prices and
+  // availability, and no session id or stock numbers. It can go to the browser as it is.
+  const response = NextResponse.json(cart)
   const thirtyDays = 60 * 60 * 24 * 30 // the lifetime of a cart
   // A `secure` cookie needs https, which a development server on http://localhost does not have.
   const secure = process.env.NODE_ENV === 'production'
@@ -295,7 +305,7 @@ export async function POST(request: NextRequest) {
   // The cart is found from the cookie. A cart id from the request body is never used.
   const sessionId = request.cookies.get('cart-session')?.value
   const cart = sessionId ? await ecommerce.cart.getCart(undefined, sessionId) : null
-  if (!cart?.items?.length) return NextResponse.json({ error: 'Your cart is empty' }, { status: 400 })
+  if (!cart?.items.length) return NextResponse.json({ error: 'Your cart is empty' }, { status: 400 })
 
   try {
     const order = await ecommerce.orders.createOrderFromCart({
@@ -476,10 +486,10 @@ To show the discount before the order exists, run the same checks with `ecommerc
 
 - `cartTotal`: the cart's `subtotal`.
 - `userId`: the id of the signed-in customer. Leave it out for a guest.
-- `productIds`: the `id` of each line's `product`. `getCart` returns the lines with whole product documents.
-- `categoryIds`: the ids in the `categories` of each of those products. `getRelationshipId(category)` gives the id whether the category is a document or an id.
+- `productIds`: the `product.id` of each line.
+- `categoryIds`: the ids in `product.categories` of each line.
 
-It returns `{ valid, discount, freeShipping, reason?, coupon? }`. `reason` says why a coupon is not valid, and is one of the `coupon` reasons under [When an order is rejected](#when-an-order-is-rejected). `coupon` is the whole coupon document, which is not for the browser.
+It returns `{ valid: true, code, type, value, discount, freeShipping }` for a coupon that can be used, and `{ valid: false, code, reason, error, discount: 0, freeShipping: false }` for one that cannot. `discount` is the amount the coupon takes off this cart. `reason` says why a coupon is not valid, and is one of the `coupon` reasons under [When an order is rejected](#when-an-order-is-rejected). With the reason `min_purchase` the result also has `minPurchase`. The result holds nothing else about the coupon, so a route can answer the browser with it. Server code that needs the coupon document passes `{ fullDocument: true }` as the second argument and gets it as `coupon`.
 
 ## Quantities
 
@@ -557,7 +567,7 @@ Behaviour to plan for:
 - **A second checkout of the same cart is rejected**, with `checkout_in_progress` or `already_ordered`. A checkout that stopped halfway, for example because the process died, holds its cart for 15 minutes.
 - **Unpaid orders keep their stock** until you cancel them. See [Connecting payments](#connecting-payments).
 - **Carts and orders cannot have drafts.** The plugin claims a cart for checkout, and an order for the release of its stock, with a statement that Payload's drafts would undo. A config that turns `versions.drafts` on for the carts or the orders collection throws at startup with an error that names the collection. Versions without drafts work, and so do drafts on products, categories and coupons.
-- **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected.
+- **`addToCart` does not check stock.** A cart can hold more units than are in stock, and the order is then rejected. Each line of the returned cart says so in its `availability`.
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
 - **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and [create a new one](#connecting-payments) instead.
 - **`getUserOrders` returns the 10 newest orders** and has no paging arguments. The [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-helpers) shows the `payload.find` call for the next page.

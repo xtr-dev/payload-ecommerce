@@ -3,6 +3,7 @@ import type { Payload, PayloadRequest } from 'payload'
 import type { HelperAccessOptions } from './access.js'
 import type { EcommerceDocument, EcommerceDocumentTypes, UntypedDocument } from './documents.js'
 import type { DocumentId } from './relationships.js'
+import type { CustomerSafeOptions, FullDocumentOptions } from './resultOptions.js'
 import type { EcommerceSlugs } from './slugs.js'
 
 import { resolveLocalApiAccess } from './access.js'
@@ -10,6 +11,7 @@ import { adjustCouponUsage } from './atomic.js'
 import { toDocumentId } from './ids.js'
 import { getRoundMoney } from './money.js'
 import { isSameDocument } from './relationships.js'
+import { wantsFullDocument } from './resultOptions.js'
 
 export interface ValidateCouponParams {
   code: string
@@ -104,6 +106,115 @@ export interface RefusedCouponResult<TCoupon = UntypedDocument> {
    * without looking the coupon up again.
    */
   coupon?: TCoupon
+}
+
+/** What a coupon does: a percentage of the subtotal, a fixed amount, or free shipping. */
+export type CouponType = 'fixed' | 'freeShipping' | 'percentage'
+
+/**
+ * What `validateCoupon` returns by default: whether a code can be used for a cart and
+ * what it takes off, or why it is refused. It can be sent as it is to whoever typed the
+ * code.
+ *
+ * It is built by copying the fields named here, so the coupon document's other fields
+ * are not in it: how often the coupon was used, its usage and per-customer limits, its
+ * dates, its maximum discount, the products and categories it is restricted to, the
+ * shop's internal description, and any field a host added to the coupons collection.
+ * The coupon's id is left out as well; `createOrderFromCart` takes the code
+ * (`orderData.couponCode`).
+ */
+export type CouponPreview = AcceptedCouponPreview | RefusedCouponPreview
+
+export interface AcceptedCouponPreview {
+  valid: true
+  /** The code as stored (upper case). */
+  code: string
+  type: CouponType
+  /**
+   * The coupon's own value: the percentage for `percentage`, the amount for `fixed`.
+   * Absent for `freeShipping`. What it comes to for this cart is `discount`.
+   */
+  value?: number
+  /**
+   * Amount to take off the subtotal, rounded with the plugin's `roundMoney` option. Never
+   * more than `cartTotal`, and 0 for a free shipping coupon.
+   */
+  discount: number
+  /** True when the coupon is of type `freeShipping`: the order ships for 0. */
+  freeShipping: boolean
+  // The refusal fields are declared as absent, so code that reads them without checking
+  // `valid` first still compiles.
+  error?: undefined
+  reason?: undefined
+  minPurchase?: undefined
+}
+
+export interface RefusedCouponPreview {
+  valid: false
+  /** The code as stored, or as it was looked up (trimmed, upper case) when no coupon has it. */
+  code: string
+  reason: CouponRefusalReason
+  /**
+   * English description of the refusal, for logs. To show a customer a message, word it
+   * from `reason`.
+   */
+  error: string
+  /** Always 0. */
+  discount: number
+  /** Always false. */
+  freeShipping: boolean
+  /**
+   * The coupon's minimum subtotal. Only set when `reason` is `min_purchase`, so a message
+   * can tell the customer how much more to order.
+   */
+  minPurchase?: number
+  // Declared as absent for the same reason as the refusal fields of an accepted preview.
+  type?: undefined
+  value?: undefined
+}
+
+const COUPON_TYPES: readonly unknown[] = ['fixed', 'freeShipping', 'percentage']
+
+/** A coupon code in the form it is stored and looked up in: trimmed, upper case. */
+const normalizeCouponCode = (code: unknown): string => (typeof code === 'string' ? code.trim().toUpperCase() : '')
+
+/**
+ * Reduces the outcome of `evaluateCoupon` to a `CouponPreview`. `requestedCode` is the
+ * code that was looked up, reported when no coupon has it.
+ *
+ * Each field is copied by name and nothing is spread from the coupon document, so a
+ * field this function does not name cannot appear in the result, whoever added it to the
+ * collection.
+ */
+export const toCouponPreview = (result: ApplyCouponResult<any>, requestedCode: unknown): CouponPreview => {
+  const coupon: Record<string, unknown> | undefined =
+    typeof result.coupon === 'object' && result.coupon !== null ? result.coupon : undefined
+  const code = typeof coupon?.code === 'string' ? coupon.code : normalizeCouponCode(requestedCode)
+
+  if (!result.valid) {
+    return {
+      valid: false,
+      code,
+      reason: result.reason,
+      error: result.error,
+      discount: 0,
+      freeShipping: false,
+      ...(typeof result.minPurchase === 'number' ? { minPurchase: result.minPurchase } : {}),
+    }
+  }
+
+  // `evaluateCoupon` gives any type it does not know a discount of 0 and no free
+  // shipping, which is what a fixed coupon worth nothing does.
+  const type = (COUPON_TYPES.includes(coupon?.type) ? coupon?.type : 'fixed') as CouponType
+
+  return {
+    valid: true,
+    code,
+    type,
+    ...(type !== 'freeShipping' && typeof coupon?.value === 'number' ? { value: coupon.value } : {}),
+    discount: result.discount,
+    freeShipping: result.freeShipping,
+  }
 }
 
 export interface EvaluateCouponParams extends Omit<ValidateCouponParams, 'code'> {
@@ -272,38 +383,60 @@ export const evaluateCoupon = async (
   return { valid: true, discount, freeShipping: false, coupon }
 }
 
-/** The helpers of `getEcommerce(payload).coupons`. `TCoupon` is the type of a coupon document. */
+/**
+ * The helpers of `getEcommerce(payload).coupons`. `TCoupon` is the type of a coupon document.
+ *
+ * `validateCoupon` and `applyCoupon` return a `CouponPreview` by default, which is safe
+ * to send to whoever typed the code. With `{ fullDocument: true }` they return an
+ * `ApplyCouponResult` with the whole coupon document. The other helpers are bookkeeping
+ * for server code and always return the coupon document, which must not be sent to a
+ * browser.
+ */
 export interface CouponHelpers<TCoupon = UntypedDocument> {
   /** `validateCoupon` with positional arguments. */
-  applyCoupon: (
-    code: string,
-    cartTotal: number,
-    userId?: DocumentId,
-    productIds?: DocumentId[],
-    categoryIds?: DocumentId[],
-  ) => Promise<ApplyCouponResult<TCoupon>>
+  applyCoupon: {
+    (
+      code: string,
+      cartTotal: number,
+      userId: DocumentId | undefined,
+      productIds: DocumentId[] | undefined,
+      categoryIds: DocumentId[] | undefined,
+      options: FullDocumentOptions,
+    ): Promise<ApplyCouponResult<TCoupon>>
+    (
+      code: string,
+      cartTotal: number,
+      userId?: DocumentId,
+      productIds?: DocumentId[],
+      categoryIds?: DocumentId[],
+      options?: CustomerSafeOptions,
+    ): Promise<CouponPreview>
+  }
   /**
-   * Gives back one use of a coupon (never below 0) and returns the coupon. The orders
-   * collection calls this when an order with a coupon is cancelled or refunded.
+   * Gives back one use of a coupon (never below 0) and returns the coupon document. The
+   * orders collection calls this when an order with a coupon is cancelled or refunded.
    */
   decrementCouponUsage: (id: DocumentId, options?: { req?: PayloadRequest }) => Promise<TCoupon>
   /**
-   * Finds a coupon by its code, or returns null when no coupon has it. Codes are stored
-   * in upper case and matched ignoring case.
+   * Finds a coupon by its code and returns the coupon document, or null when no coupon
+   * has it. Codes are stored in upper case and matched ignoring case.
    */
   findCouponByCode: (code: string) => Promise<null | TCoupon>
   /**
-   * Counts one use of a coupon in a single atomic step and returns the coupon. Throws
-   * when the coupon's `usageLimit` is already reached or the coupon does not exist. The
-   * orders collection calls this for every order created with a coupon, so call it
-   * yourself only for uses that are not orders.
+   * Counts one use of a coupon in a single atomic step and returns the coupon document.
+   * Throws when the coupon's `usageLimit` is already reached or the coupon does not
+   * exist. The orders collection calls this for every order created with a coupon, so
+   * call it yourself only for uses that are not orders.
    */
   incrementCouponUsage: (id: DocumentId, options?: { req?: PayloadRequest }) => Promise<TCoupon>
   /**
-   * Previews a coupon for a cart without using it. Creating an order with the returned
-   * `coupon.id` applies the same rules again.
+   * Previews a coupon for a cart without using it. Creating an order with the same code
+   * (`orderData.couponCode`) applies the same rules again.
    */
-  validateCoupon: (params: ValidateCouponParams) => Promise<ApplyCouponResult<TCoupon>>
+  validateCoupon: {
+    (params: ValidateCouponParams, options: FullDocumentOptions): Promise<ApplyCouponResult<TCoupon>>
+    (params: ValidateCouponParams, options?: CustomerSafeOptions): Promise<CouponPreview>
+  }
 }
 
 export const createCouponHelpers = <TCoupon = UntypedDocument>(
@@ -326,7 +459,7 @@ export const createCouponHelpers = <TCoupon = UntypedDocument>(
       limit: 1,
       where: {
         code: {
-          equals: code.trim().toUpperCase(),
+          equals: normalizeCouponCode(code),
         },
       },
     })
@@ -336,21 +469,20 @@ export const createCouponHelpers = <TCoupon = UntypedDocument>(
 
   /**
    * Previews a coupon for a cart without using it. See `evaluateCoupon` for the rules.
-   * Creating an order with the returned `coupon.id` applies the same rules again.
+   * Creating an order with the same code applies the same rules again.
    */
-  const validateCoupon = async ({
-    code,
-    ...params
-  }: ValidateCouponParams): Promise<ApplyCouponResult<any>> => {
+  const validateCoupon = async ({ code, ...params }: ValidateCouponParams, options?: unknown): Promise<any> => {
     const coupon = await findCouponByCode(code)
 
-    return await evaluateCoupon(payload, coupon, {
+    const result = await evaluateCoupon(payload, coupon, {
       ...params,
       ordersSlug,
       req: trusted.req,
       // An id that arrived as text has to match the type of the stored `user` to be counted.
       userId: toDocumentId(payload, slugs.users, params.userId),
     })
+
+    return wantsFullDocument(options) ? result : toCouponPreview(result, code)
   }
 
   const applyCoupon = async (
@@ -359,8 +491,9 @@ export const createCouponHelpers = <TCoupon = UntypedDocument>(
     userId?: DocumentId,
     productIds?: DocumentId[],
     categoryIds?: DocumentId[],
-  ) => {
-    return await validateCoupon({ code, cartTotal, userId, productIds, categoryIds })
+    options?: unknown,
+  ): Promise<any> => {
+    return await validateCoupon({ code, cartTotal, userId, productIds, categoryIds }, options)
   }
 
   /**

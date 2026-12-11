@@ -11,7 +11,6 @@ import { createOrders as createOrdersCollection } from '../src/collections/Order
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import { claimCartForCheckout } from '../src/lib/cartCheckout.js'
 import { isOrderNumberCollision } from '../src/lib/orderNumber.js'
-import { toCouponPreview } from './lib/couponPreview.js'
 import {
   createPlaceholderImage,
   PLACEHOLDER_IMAGE_HEIGHT,
@@ -871,7 +870,7 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     })
 
-    test('validateCoupon names the reason of every refusal and returns the refused coupon', async () => {
+    test('validateCoupon names the reason of every refusal, and returns the refused coupon with fullDocument', async () => {
       const ecommerce = getEcommerce(payload)
       const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
       const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
@@ -901,7 +900,15 @@ describe('Ecommerce Plugin integration tests', () => {
 
       for (const [index, [reason, extra]] of refusals.entries()) {
         const coupon = await createCoupon(`REFUSED${index}`, extra)
-        const result = await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: coupon.code })
+        const preview = await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: coupon.code })
+        expect(preview, reason).toMatchObject({ code: coupon.code, discount: 0, reason, valid: false })
+        expect(preview, reason).not.toHaveProperty('coupon')
+        expect(preview.minPurchase, reason).toBe(reason === 'min_purchase' ? 4000 : undefined)
+
+        const result = await ecommerce.coupons.validateCoupon(
+          { cartTotal: 20, code: coupon.code },
+          { fullDocument: true },
+        )
 
         expect(result, reason).toMatchObject({
           coupon: { id: coupon.id, code: coupon.code },
@@ -936,7 +943,10 @@ describe('Ecommerce Plugin integration tests', () => {
       ).toMatchObject({ error: 'Coupon is not active', reason: 'inactive', valid: false })
 
       // No coupon has the code, so there is no document to return.
-      const missing = await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: 'REFUSEDMISSING' })
+      const missing = await ecommerce.coupons.validateCoupon(
+        { cartTotal: 20, code: 'REFUSEDMISSING' },
+        { fullDocument: true },
+      )
       expect(missing).toMatchObject({ error: 'Coupon not found', reason: 'not_found', valid: false })
       expect(missing.coupon).toBeUndefined()
 
@@ -948,14 +958,14 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(allowed.reason).toBeUndefined()
 
       await createOrderWith(product, { coupon: limited.id, user: user.id })
-      expect(await ecommerce.coupons.validateCoupon(preview)).toMatchObject({
+      expect(await ecommerce.coupons.validateCoupon(preview, { fullDocument: true })).toMatchObject({
         coupon: { id: limited.id },
         reason: 'customer_limit',
         valid: false,
       })
     })
 
-    test('the demo coupon route tells the browser the outcome and nothing else about the coupon', async () => {
+    test('validateCoupon tells the outcome and nothing else about the coupon', async () => {
       const ecommerce = getEcommerce(payload)
       await payload.create({
         collection: 'coupons',
@@ -971,33 +981,72 @@ describe('Ecommerce Plugin integration tests', () => {
         },
       })
 
-      const accepted = toCouponPreview(
-        await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'previewsecret' }),
-      )
-      expect(accepted).toEqual({
+      // toEqual compares the whole object, so a key that is not listed here fails the test.
+      expect(await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: ' previewsecret ' })).toEqual({
         code: 'PREVIEWSECRET',
         discount: 10,
         freeShipping: false,
-        message: 'PREVIEWSECRET',
+        type: 'percentage',
         valid: true,
+        value: 10,
       })
 
-      const refused = toCouponPreview(
-        await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: 'previewsecret' }),
-      )
-      expect(refused).toEqual({
+      expect(await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: 'previewsecret' })).toEqual({
         code: 'PREVIEWSECRET',
         discount: 0,
+        error: 'Minimum purchase amount of 50 required',
         freeShipping: false,
-        message: 'Minimum purchase amount of 50 required',
         minPurchase: 50,
         reason: 'min_purchase',
         valid: false,
       })
 
-      const unknown = toCouponPreview(await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: 'NOSUCHCODE' }))
-      expect(unknown).toMatchObject({ message: 'Coupon not found', reason: 'not_found', valid: false })
-      expect(unknown.code).toBeUndefined()
+      // No coupon has the code: the code that was looked up is reported.
+      expect(await ecommerce.coupons.validateCoupon({ cartTotal: 20, code: ' nosuchcode' })).toEqual({
+        code: 'NOSUCHCODE',
+        discount: 0,
+        error: 'Coupon not found',
+        freeShipping: false,
+        reason: 'not_found',
+        valid: false,
+      })
+
+      await payload.create({
+        collection: 'coupons',
+        data: { code: 'PREVIEWSHIPPING', status: 'active', type: 'freeShipping', usageLimit: 3 },
+      })
+      expect(await ecommerce.coupons.applyCoupon('previewshipping', 20)).toEqual({
+        code: 'PREVIEWSHIPPING',
+        discount: 0,
+        freeShipping: true,
+        type: 'freeShipping',
+        valid: true,
+      })
+
+      // Only the boolean switches the documents on, in the options and nowhere else.
+      for (const options of [{ fullDocument: 'true' }, { fullDocument: 1 }, 'true', true]) {
+        expect(
+          await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'PREVIEWSECRET' }, options as never),
+        ).not.toHaveProperty('coupon')
+      }
+      expect(
+        await ecommerce.coupons.validateCoupon({ cartTotal: 100, code: 'PREVIEWSECRET', fullDocument: true } as never),
+      ).not.toHaveProperty('coupon')
+
+      const full = await ecommerce.coupons.validateCoupon(
+        { cartTotal: 100, code: 'PREVIEWSECRET' },
+        { fullDocument: true },
+      )
+      expect(full).toMatchObject({
+        coupon: { description: 'Internal: for the spring campaign', usageCount: 2, usageLimit: 7 },
+        discount: 10,
+        valid: true,
+      })
+      expect(
+        await ecommerce.coupons.applyCoupon('PREVIEWSECRET', 100, undefined, undefined, undefined, {
+          fullDocument: true,
+        }),
+      ).toMatchObject({ coupon: { usageCount: 2 }, valid: true })
     })
 
     test('createOrderFromCart takes the address from orderData only', async () => {
@@ -1763,11 +1812,10 @@ describe('Ecommerce Plugin integration tests', () => {
       const ecommerce = getEcommerce(payload)
       const product = await createProduct('Expiry New Cart Product')
 
-      const cart = await ecommerce.cart.addToCart({
-        productId: product.id,
-        quantity: 1,
-        sessionId: 'expiry-new-session',
-      })
+      const cart = await ecommerce.cart.addToCart(
+        { productId: product.id, quantity: 1, sessionId: 'expiry-new-session' },
+        { fullDocument: true },
+      )
 
       expect(daysUntil(cart.expiresAt)).toBeGreaterThan(CART_LIFETIME_DAYS - 0.01)
       expect(daysUntil(cart.expiresAt)).toBeLessThanOrEqual(CART_LIFETIME_DAYS)
@@ -1788,7 +1836,10 @@ describe('Ecommerce Plugin integration tests', () => {
       })
       expect(daysUntil(closing.expiresAt)).toBeLessThan(2.01)
 
-      const updated = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId })
+      const updated = await ecommerce.cart.addToCart(
+        { productId: product.id, quantity: 1, sessionId },
+        { fullDocument: true },
+      )
       expect(updated.id).toBe(cart.id)
       expect(updated.items[0].quantity).toBe(2)
       expect(daysUntil(updated.expiresAt)).toBeGreaterThan(CART_LIFETIME_DAYS - 0.01)
@@ -2096,8 +2147,8 @@ describe('Ecommerce Plugin integration tests', () => {
       return { cart, ecommerce, product }
     }
 
-    const quantities = (cart: { items: Array<{ quantity: number; variant?: null | string }> }) =>
-      Object.fromEntries(cart.items.map((item) => [item.variant || 'none', item.quantity]))
+    const quantities = (cart: { items: Array<{ quantity: number; variant?: { name: string } }> }) =>
+      Object.fromEntries(cart.items.map((item) => [item.variant?.name || 'none', item.quantity]))
 
     test('isSameCartLine compares product and variant, treating an empty variant as none', () => {
       expect(isSameCartLine({ product: 1, variant: 'Large' }, '1', 'Large')).toBe(true)
@@ -4703,8 +4754,9 @@ describe('Ecommerce Plugin integration tests', () => {
         code: code.toUpperCase(),
         discount: 5,
         freeShipping: false,
-        message: code.toUpperCase(),
+        type: 'percentage',
         valid: true,
+        value: 10,
       })
       expect((await call(validateCoupon, { cartTotal: 50 })).status).toBe(400)
 
@@ -4845,21 +4897,26 @@ describe('Ecommerce Plugin integration tests', () => {
         data: { price: 5, status: 'active', title: `Demo Route Picked Fields Other ${run}` },
       })
       const line = {
-        product: { id: product.id, slug: product.slug, title: product.title },
+        id: expect.any(String),
+        availability: 'available',
+        product: { id: product.id, available: true, categories: [], price: 25, slug: product.slug, title: product.title },
         quantity: 2,
         total: 60,
         unitPrice: 30,
-        variant: 'Large',
+        variant: { name: 'Large', available: true, price: 30 },
       }
       const otherLine = {
-        product: { id: other.id, slug: other.slug, title: other.title },
+        id: expect.any(String),
+        availability: 'available',
+        product: { id: other.id, available: true, categories: [], price: 5, slug: other.slug, title: other.title },
         quantity: 1,
         total: 5,
         unitPrice: 5,
       }
 
       const added = await call(addToCart, { productId: product.id, quantity: 2, variant: 'Large' })
-      expect(added.json).toEqual({ cart: { items: [line], subtotal: 60 }, success: true })
+      const id = added.json.cart.id
+      expect(added.json).toEqual({ cart: { id, items: [line], subtotal: 60 }, success: true })
       await call(addToCart, { productId: other.id, quantity: 1 })
 
       const responses = [
@@ -4867,15 +4924,16 @@ describe('Ecommerce Plugin integration tests', () => {
         await call(updateCart, { productId: product.id, quantity: 3, variant: 'Large' }),
         await call(removeFromCart, { productId: other.id }),
       ]
-      expect(responses[0].json).toEqual({ items: [line, otherLine], subtotal: 65 })
+      expect(responses[0].json).toEqual({ id, items: [line, otherLine], subtotal: 65 })
       expect(responses[1].json).toEqual({
+        id,
         items: [{ ...line, quantity: 3, total: 90 }, otherLine],
         subtotal: 95,
       })
-      expect(responses[2].json).toEqual({ items: [{ ...line, quantity: 3, total: 90 }], subtotal: 90 })
+      expect(responses[2].json).toEqual({ id, items: [{ ...line, quantity: 3, total: 90 }], subtotal: 90 })
 
-      // Nothing of the product document beyond the picked fields, and nothing that
-      // identifies the cart: its id, or the session id that is the key to it.
+      // Nothing of the product document beyond the picked fields, and not the session id
+      // that is the key to the cart. The cart's id is no key: no route takes one.
       const sessionId = cookies.get('cart-session') as string
       const storedCart = (await payload.find({ collection: 'carts', where: { sessionId: { equals: sessionId } } })).docs[0]
       for (const { json } of [added, ...responses]) {
@@ -4883,15 +4941,30 @@ describe('Ecommerce Plugin integration tests', () => {
         for (const secret of ['SECRET-', 'BARCODE-', 'inventory', 'variants', 'compareAtPrice', 'status', sessionId]) {
           expect(text).not.toContain(secret)
         }
-        expect(Object.keys(json.cart ?? json).sort()).toEqual(['items', 'subtotal'])
+        expect(Object.keys(json.cart ?? json).sort()).toEqual(['id', 'items', 'subtotal'])
       }
+      expect(storedCart.id).toBe(id)
       expect(storedCart.items).toHaveLength(1)
 
       // A product that was archived while it sat in the cart is one visitors can no
-      // longer read; its line still shows by title, without the rest of the document.
+      // longer read: its line stays, marked as unavailable, with the product's id only.
       await payload.update({ id: product.id, collection: 'products', data: { status: 'archived' } })
       const afterArchive = await call(readCart)
-      expect(afterArchive.json).toEqual({ items: [{ ...line, quantity: 3, total: 90 }], subtotal: 90 })
+      expect(afterArchive.json).toEqual({
+        id,
+        items: [
+          {
+            id: expect.any(String),
+            availability: 'unavailable',
+            product: { id: product.id, available: false },
+            quantity: 3,
+            total: 0,
+            unitPrice: 0,
+            variant: { name: 'Large', available: false },
+          },
+        ],
+        subtotal: 0,
+      })
     })
 
     test('a checkout request that is sent twice is answered 409 and creates no second order', async () => {
@@ -4941,7 +5014,7 @@ describe('Ecommerce Plugin integration tests', () => {
       ).toBe(1)
 
       // The visitor keeps the cart, now empty, and can fill it again.
-      expect((await call(readCart)).json).toEqual({ items: [], subtotal: 0 })
+      expect((await call(readCart)).json).toEqual({ id: cart.id, items: [], subtotal: 0 })
       expect((await call(addToCart, { productId: product.id, quantity: 1 })).status).toBe(200)
       expect((await call(createOrder, body)).status).toBe(200)
       expect(await stock()).toBe(2)
@@ -5183,7 +5256,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const productId = String(product.id)
       const userId = String(user.id)
 
-      const cart = await ecommerce.cart.addToCart({ productId, quantity: 1, userId })
+      const cart = await ecommerce.cart.addToCart({ productId, quantity: 1, userId }, { fullDocument: true })
       expect(getRelationshipId(cart.user)).toBe(user.id)
       expect(getRelationshipId(cart.items[0].product)).toBe(product.id)
       const cartId = String(cart.id)

@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
 import { readCartSession } from '../../../../lib/cartSession';
 import configPromise from '@payload-config';
-import { toCartView } from '../../../../lib/cartView';
+import { getEcommerce } from 'payload-ecommerce';
 
 export async function GET(request: Request) {
   try {
@@ -11,32 +11,11 @@ export async function GET(request: Request) {
     // A visitor without a session cookie has never added anything, so there is no cart
     // to look for.
     const sessionId = readCartSession(request);
-    if (!sessionId) {
-      return NextResponse.json({ items: [], subtotal: 0 });
-    }
+    const cart = sessionId ? await getEcommerce(payload).cart.getCart(undefined, sessionId) : null;
 
-    // Find cart for this session
-    const { docs: carts } = await payload.find({
-      collection: 'carts',
-      where: {
-        sessionId: {
-          equals: sessionId,
-        },
-      },
-      limit: 1,
-      depth: 2, // Populate product and variant details
-    });
-
-    if (carts.length === 0) {
-      // Return empty cart structure
-      return NextResponse.json({
-        items: [],
-        subtotal: 0,
-      });
-    }
-
-    // Only the fields the cart and checkout pages show go to the browser (see toCartView).
-    return NextResponse.json(toCartView(carts[0]));
+    // The helper's default result holds picked fields only (no session id, no stock
+    // numbers, no product documents), so it goes to the browser as it is.
+    return NextResponse.json(cart ?? { items: [], subtotal: 0 });
   } catch (error: any) {
     console.error('Error fetching cart:', error);
     return NextResponse.json(

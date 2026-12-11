@@ -13,6 +13,7 @@ import {
 } from '../src/index.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import config from './payload.renamed.config.js'
+import { createPlaceholderImage } from './seed-data/placeholderImage.js'
 
 /**
  * Runs the plugin with every collection renamed (see payload.renamed.config.ts) and
@@ -213,7 +214,10 @@ describe('renamed collections', () => {
     })
 
     const ecommerce = getEcommerce(payload)
-    const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, userId: customer.id })
+    const cart = await ecommerce.cart.addToCart(
+      { productId: product.id, quantity: 1, userId: customer.id },
+      { fullDocument: true },
+    )
     expect(getRelationshipId(cart.user)).toBe(customer.id)
 
     const order = await ecommerce.orders.createOrderFromCart({
@@ -439,5 +443,352 @@ describe('plugin options', () => {
       'coupons',
     ])
     expect(built.custom?.mine).toBe(1)
+  })
+})
+
+// The renamed config gives baskets, products and vouchers a field of the host's own
+// (`staffRemark`, `purchaseCost`, `campaignBudget`). The default results of the cart and
+// coupon helpers are compared whole or by their key sets, so any field that is not part
+// of the documented shape, the plugin's or the host's, fails these tests.
+describe('customer-safe results of the cart and coupon helpers', () => {
+  const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const IMAGE_KEYS = ['alt', 'filename', 'height', 'id', 'mimeType', 'sizes', 'thumbnailURL', 'url', 'width']
+  const keys = (value: object): string[] => Object.keys(value).sort()
+
+  const createShopProduct = async (title: string, extra: Record<string, unknown> = {}) =>
+    await payload.create({
+      collection: 'shop-products',
+      data: {
+        barcode: '8710000000017',
+        inventory: { lowStockThreshold: 2, quantity: 5, trackQuantity: true },
+        price: 1250,
+        purchaseCost: 400,
+        sku: `SAFE-SKU-${title}`,
+        status: 'active',
+        title: `${title} ${run}`,
+        variants: [
+          { name: 'Large', inventory: 1, price: 1500, sku: 'SAFE-VARIANT-SKU' },
+          { name: 'Small', inventory: 0 },
+        ],
+        ...extra,
+      },
+    })
+
+  test('a cart holds exactly the documented fields, from every cart helper', async () => {
+    const { cart: carts } = getEcommerce(payload)
+    const image = await createPlaceholderImage('Safe Cart Picture')
+    const picture = await payload.create({
+      collection: 'uploads',
+      data: {},
+      file: { name: `safe-cart-${run}.jpg`, data: image, mimetype: 'image/jpeg', size: image.length },
+    })
+    const category = await payload.create({ collection: 'shop-categories', data: { name: `Safe Cart Category ${run}` } })
+    const product = await createShopProduct('Safe Cart Product', { categories: [category.id], images: [picture.id] })
+    const sessionId = `safe-cart-session-${run}`
+
+    await carts.addToCart({ productId: product.id, quantity: 2, sessionId, variant: 'Large' })
+    const cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
+    await payload.update({ id: cart.id, collection: 'baskets', data: { staffRemark: 'called about delivery' } })
+
+    const expectSafeCart = (result: any) => {
+      expect(keys(result)).toEqual(['id', 'items', 'subtotal'])
+      for (const line of result.items) {
+        expect(keys(line)).toEqual(
+          ['availability', 'id', 'product', 'quantity', 'total', 'unitPrice', ...(line.variant ? ['variant'] : [])].sort(),
+        )
+        expect(keys(line.product)).toEqual(['available', 'categories', 'id', 'image', 'price', 'slug', 'title'])
+        expect(IMAGE_KEYS).toEqual(expect.arrayContaining(keys(line.product.image)))
+        if (line.variant) {
+          expect(keys(line.variant)).toEqual(['available', 'name', 'price'])
+        }
+      }
+
+      const text = JSON.stringify(result)
+      for (const secret of [
+        'purchaseCost',
+        'staffRemark',
+        'called about delivery',
+        'inventory',
+        'lowStockThreshold',
+        'trackQuantity',
+        'sessionId',
+        sessionId,
+        'Safe Cart Category',
+        'user',
+        'sku',
+        'SAFE-',
+        'barcode',
+        '8710000000017',
+        'variants',
+        'Small',
+        'status',
+        'expiresAt',
+        'checkoutClaimedAt',
+      ]) {
+        expect(text, secret).not.toContain(secret)
+      }
+    }
+
+    expectSafeCart(cart)
+    const productView = {
+      id: product.id,
+      available: true,
+      // Ids only: the category documents are not part of the result.
+      categories: [category.id],
+      image: expect.objectContaining({ id: picture.id, url: expect.any(String) }),
+      price: 1250,
+      slug: product.slug,
+      title: product.title,
+    }
+    expect(cart).toEqual({
+      id: cart.id,
+      items: [
+        {
+          id: expect.any(String),
+          // One Large is in stock and two are asked for. The number itself is not told.
+          availability: 'insufficient_stock',
+          product: productView,
+          quantity: 2,
+          total: 3000,
+          unitPrice: 1500,
+          variant: { name: 'Large', available: true, price: 1500 },
+        },
+        {
+          id: expect.any(String),
+          availability: 'available',
+          product: productView,
+          quantity: 1,
+          total: 1250,
+          unitPrice: 1250,
+        },
+      ],
+      subtotal: 4250,
+    })
+
+    const read = await carts.getCart(undefined, sessionId)
+    expectSafeCart(read)
+    expect(read).toEqual(cart)
+
+    const owner = { sessionId }
+    const updated = await carts.updateCartItem({ cartId: cart.id, owner, productId: product.id, quantity: 1, variant: 'Large' })
+    expectSafeCart(updated)
+    expect(updated.items[0]).toMatchObject({ availability: 'available', quantity: 1, total: 1500 })
+    expect(updated.subtotal).toBe(2750)
+
+    const removed = await carts.removeFromCart({ cartId: cart.id, owner, productId: product.id })
+    expectSafeCart(removed)
+    expect(removed.items).toHaveLength(1)
+
+    expect(await carts.clearCart(cart.id, owner)).toEqual({ id: cart.id, items: [], subtotal: 0 })
+  })
+
+  test('fullDocument: true returns the cart document, and nothing but the boolean does', async () => {
+    const { cart: carts } = getEcommerce(payload)
+    const product = await createShopProduct('Full Cart Product')
+    const sessionId = `full-cart-session-${run}`
+    const params = { productId: product.id, quantity: 1, sessionId }
+
+    const full = await carts.addToCart(params, { fullDocument: true })
+    expect(full.sessionId).toBe(sessionId)
+    expect(full.expiresAt).toEqual(expect.any(String))
+    // The document comes back populated, as the Local API returns it.
+    expect(full.items[0].product).toMatchObject({ inventory: { quantity: 5 }, purchaseCost: 400 })
+
+    const owner = { sessionId }
+    const line = { cartId: full.id, owner, productId: product.id }
+    expect((await carts.getCart(undefined, sessionId, { fullDocument: true }))?.sessionId).toBe(sessionId)
+    expect((await carts.updateCartItem({ ...line, quantity: 2 }, { fullDocument: true })).sessionId).toBe(sessionId)
+    expect((await carts.removeFromCart(line, { fullDocument: true })).sessionId).toBe(sessionId)
+    expect((await carts.clearCart(full.id, owner, { fullDocument: true })).sessionId).toBe(sessionId)
+
+    // A request's own values are text or JSON; none of them switches the documents on,
+    // whether they arrive as the options or inside the parameters.
+    for (const options of [{ fullDocument: 'true' }, { fullDocument: 1 }, { fullDocument: {} }, 'true', true, 1]) {
+      const results = [
+        await carts.addToCart(params, options as never),
+        await carts.getCart(undefined, sessionId, options as never),
+        await carts.updateCartItem({ ...line, quantity: 1 }, options as never),
+        await carts.removeFromCart({ ...line, variant: 'Large' }, options as never),
+        await carts.clearCart(full.id, owner, options as never),
+      ]
+      for (const result of results) {
+        expect(Object.keys(result ?? {}).sort(), JSON.stringify(options)).toEqual(['id', 'items', 'subtotal'])
+      }
+    }
+    expect(
+      Object.keys(await carts.addToCart({ ...params, fullDocument: true } as never)).sort(),
+    ).toEqual(['id', 'items', 'subtotal'])
+  })
+
+  test('a line says whether it can be ordered without telling the stock', async () => {
+    const { cart: carts } = getEcommerce(payload)
+    const product = await createShopProduct('Availability Product')
+    const archived = await createShopProduct('Availability Archived Product', { variants: [] })
+    const sessionId = `availability-session-${run}`
+
+    await carts.addToCart({ productId: product.id, quantity: 5, sessionId })
+    await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
+    await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Small' })
+    const filled = await carts.addToCart({ productId: archived.id, quantity: 2, sessionId })
+    expect(filled.items.map((line) => line.availability)).toEqual([
+      'available',
+      'available',
+      // The Small variant has a stock number of 0.
+      'out_of_stock',
+      'available',
+    ])
+    expect(filled.items[2].variant).toEqual({ name: 'Small', available: false, price: 1250 })
+    expect(filled.subtotal).toBe(5 * 1250 + 1500 + 1250 + 2 * 1250)
+
+    // The product sells out, its Large variant is renamed and the other product is archived
+    // while they are in the cart.
+    await payload.update({
+      id: product.id,
+      collection: 'shop-products',
+      data: {
+        inventory: { quantity: 0, trackQuantity: true },
+        variants: [{ name: 'Extra Large', inventory: 3, price: 1500 }, { name: 'Small', inventory: 0 }],
+      },
+    })
+    await payload.update({ id: archived.id, collection: 'shop-products', data: { status: 'archived' } })
+
+    const cart = await carts.getCart(undefined, sessionId)
+    expect(cart?.items.map((line) => line.availability)).toEqual([
+      'out_of_stock',
+      'unavailable',
+      'out_of_stock',
+      'unavailable',
+    ])
+    expect(cart?.items[0].product.available).toBe(false)
+    // A variant the product no longer has is not priced as the product itself.
+    expect(cart?.items[1]).toMatchObject({ total: 0, unitPrice: 0, variant: { name: 'Large', available: false } })
+    expect(cart?.items[1].variant).toEqual({ name: 'Large', available: false })
+    // A product that is no longer for sale is what a visitor can no longer read: only its id is left.
+    expect(cart?.items[3]).toEqual({
+      id: expect.any(String),
+      availability: 'unavailable',
+      product: { id: archived.id, available: false },
+      quantity: 2,
+      total: 0,
+      unitPrice: 0,
+    })
+    expect(JSON.stringify(cart)).not.toContain('Availability Archived Product')
+    // Lines that cannot be ordered add nothing: 5 × 1250 and the Small line at 1250.
+    expect(cart?.subtotal).toBe(5 * 1250 + 1250)
+  })
+
+  test('a cart helper that runs as a customer returns that customer\'s cart in the same shape', async () => {
+    const password = 'safe-cart-password'
+    const customer = await payload.create({
+      collection: 'customers',
+      data: { email: `safe-cart-${run}@example.com`, password },
+    })
+    const product = await createShopProduct('Customer Cart Product')
+    const asCustomer = getEcommerce(payload, {
+      overrideAccess: false,
+      user: { ...customer, collection: 'customers' },
+    })
+
+    const cart = await asCustomer.cart.addToCart({ productId: product.id, quantity: 1, userId: customer.id })
+    expect(Object.keys(cart).sort()).toEqual(['id', 'items', 'subtotal'])
+    expect(cart.items[0]).toMatchObject({ availability: 'available', product: { title: product.title }, total: 1250 })
+    expect(JSON.stringify(cart)).not.toContain(customer.email)
+  })
+
+  test('validateCoupon holds exactly the documented fields', async () => {
+    const { coupons } = getEcommerce(payload)
+    const code = `SAFE${run.replace(/\D/g, '')}`
+    const coupon = await payload.create({
+      collection: 'vouchers',
+      data: {
+        campaignBudget: 90000,
+        code,
+        customerLimit: 0,
+        description: 'Internal: partner campaign',
+        maxDiscount: 300,
+        minPurchase: 1000,
+        status: 'active',
+        type: 'percentage',
+        usageCount: 3,
+        usageLimit: 8,
+        validUntil: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        value: 20,
+      },
+    })
+
+    const accepted = await coupons.validateCoupon({ cartTotal: 4000, code: code.toLowerCase() })
+    // 20% of 4000 is 800, capped by the coupon's maximum, which is itself not reported.
+    expect(accepted).toEqual({ code, discount: 300, freeShipping: false, type: 'percentage', valid: true, value: 20 })
+
+    const refused = await coupons.validateCoupon({ cartTotal: 500, code })
+    expect(refused).toEqual({
+      code,
+      discount: 0,
+      error: 'Minimum purchase amount of 1000 required',
+      freeShipping: false,
+      minPurchase: 1000,
+      reason: 'min_purchase',
+      valid: false,
+    })
+
+    await payload.update({ id: coupon.id, collection: 'vouchers', data: { usageCount: 8 } })
+    const usedUp = await coupons.applyCoupon(code, 4000)
+    expect(usedUp).toEqual({
+      code,
+      discount: 0,
+      error: 'Coupon usage limit reached',
+      freeShipping: false,
+      reason: 'usage_limit',
+      valid: false,
+    })
+
+    for (const result of [accepted, refused, usedUp]) {
+      const text = JSON.stringify(result)
+      for (const secret of ['campaignBudget', '90000', 'usageCount', 'usageLimit', 'description', 'partner', 'maxDiscount', 'validUntil', '"id"']) {
+        expect(text, secret).not.toContain(secret)
+      }
+    }
+
+    // With the option the caller gets the document, host field included.
+    const full = await coupons.validateCoupon({ cartTotal: 4000, code }, { fullDocument: true })
+    expect(full).toMatchObject({
+      coupon: { id: coupon.id, campaignBudget: 90000, usageCount: 8, usageLimit: 8 },
+      reason: 'usage_limit',
+      valid: false,
+    })
+    expect(await coupons.validateCoupon({ cartTotal: 4000, code }, { fullDocument: 'true' } as never)).toEqual(usedUp)
+  })
+
+  test('an order is made from the default results: the cart id and the coupon code', async () => {
+    const ecommerce = getEcommerce(payload)
+    const code = `SAFEORDER${run.replace(/\D/g, '')}`
+    const product = await createShopProduct('Safe Checkout Product')
+    await payload.create({
+      collection: 'vouchers',
+      data: { code, status: 'active', type: 'fixed', usageLimit: 1, value: 250 },
+    })
+    const sessionId = `safe-checkout-session-${run}`
+
+    const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId })
+    const preview = await ecommerce.coupons.validateCoupon({
+      cartTotal: cart.subtotal,
+      code,
+      productIds: cart.items.map((line) => line.product.id),
+    })
+    expect(preview).toMatchObject({ discount: 250, valid: true })
+
+    const order = await ecommerce.orders.createOrderFromCart({
+      cartId: cart.id,
+      orderData: { couponCode: preview.code, shippingAddress: address },
+      owner: { sessionId },
+    })
+    expect(order).toMatchObject({ discount: 250, subtotal: 2500 })
+    expect(order.items[0]).toMatchObject({ price: 1250, quantity: 2, total: 2500 })
+
+    // The checkout read the stored documents itself: stock was taken and the use counted.
+    const stored = await payload.findByID({ id: product.id, collection: 'shop-products', depth: 0 })
+    expect(stored.inventory.quantity).toBe(3)
+    expect((await ecommerce.coupons.findCouponByCode(code))?.usageCount).toBe(1)
+    expect(await ecommerce.cart.getCart(undefined, sessionId)).toEqual({ id: cart.id, items: [], subtotal: 0 })
   })
 })

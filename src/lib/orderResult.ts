@@ -86,7 +86,11 @@ const pick = <TPicked>(
   return picked as Partial<TPicked>
 }
 
-const toOrderLineImage = (image: unknown): OrderLineImage | undefined => {
+/**
+ * Reduces a media relationship value (an id or a populated upload document) to the
+ * fields of `OrderLineImage`, or returns `undefined` when it holds no id.
+ */
+export const toOrderLineImage = (image: unknown): OrderLineImage | undefined => {
   const id = getRelationshipId(image)
   if (id === undefined) {
     return undefined
