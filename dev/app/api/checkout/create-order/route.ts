@@ -1,8 +1,9 @@
 import { getPayload } from 'payload';
 import configPromise from '@payload-config';
-import { getOrderRejection, getRelationshipId, getEcommerce } from 'payload-ecommerce';
+import { getOrderRejection, getRelationshipId, getEcommerce, resolveUnitPrice } from 'payload-ecommerce';
 import type { DocumentId } from 'payload-ecommerce';
 import {NextResponse} from "next/server"
+import { readCartSession } from '../../../../lib/cartSession';
 
 export async function POST(request: Request) {
   try {
@@ -19,10 +20,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // Get cart from session
-    const sessionId = request.headers.get('x-session-id') || 'demo-session';
+    // The cart is the one of the visitor's own session cookie. Nothing in the request
+    // body or headers can name another cart.
+    const sessionId = readCartSession(request);
 
-    const { docs: carts } = await payload.find({
+    const { docs: carts } = sessionId === undefined ? { docs: [] } : await payload.find({
       collection: 'carts',
       where: {
         sessionId: {
@@ -49,8 +51,16 @@ export async function POST(request: Request) {
       );
     }
 
-    // Calculate totals
-    const subtotal = cart.subtotal || 0;
+    // The subtotal at the products' current prices, used here only to preview the coupon
+    // and to decide the shipping cost. It is not passed to createOrderFromCart: the plugin
+    // prices the lines itself, and the subtotal stored on the cart can be out of date when
+    // a price changed after the cart was last saved.
+    let subtotal = 0;
+    for (const item of cart.items) {
+      if (item.product && typeof item.product === 'object') {
+        subtotal += resolveUnitPrice(item.product, item.variant) * (item.quantity || 1);
+      }
+    }
     let couponId: DocumentId | undefined;
 
     // Check the coupon first so that an invalid code is ignored instead of failing the
@@ -85,7 +95,6 @@ export async function POST(request: Request) {
         billingAddress,
         paymentMethod: paymentMethod || 'credit_card',
         paymentStatus: 'pending',
-        subtotal,
         shipping,
         coupon: couponId,
         status: 'pending',
@@ -156,12 +165,16 @@ export async function POST(request: Request) {
       },
     });
 
+    // Only what the checkout page needs goes to the browser. The order document itself
+    // holds more than a customer should see, and its access token travels in the two
+    // links, which are meant for this visitor.
     return NextResponse.json({
       success: true,
-      order,
       orderId: order.id,
       orderNumber: order.orderNumber,
+      total: order.total,
       redirectUrl,
+      confirmationUrl: `/orders/${order.id}/confirmation?token=${order.accessToken}`,
       payment: payment ? {
         id: payment.id,
         status: payment.status,

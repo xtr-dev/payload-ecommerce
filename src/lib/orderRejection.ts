@@ -61,14 +61,37 @@ export interface LineOrderRejection {
 }
 
 /**
+ * An order that `createOrderFromCart` refused because of an amount its caller passed.
+ * Unlike the other kinds this is not something the customer can resolve: it means the
+ * server code that calls the helper passed a subtotal it should have left out.
+ */
+export interface AmountOrderRejection {
+  type: 'amount'
+  /**
+   * - `subtotal_mismatch`: `orderData.subtotal` is not the sum of the cart's lines at the
+   *   products' current prices, after rounding both with the plugin's `roundMoney`.
+   */
+  reason: 'subtotal_mismatch'
+  /** The subtotal of the cart's lines as the plugin priced them. */
+  expected: number
+  /** The `orderData.subtotal` that was passed. */
+  received: number
+}
+
+/**
  * Why the plugin refused to create an order, for code that reacts to the cause or words
  * its own message instead of showing the English one. `type` tells the kinds apart;
  * `reason` is unique across them, so it can be switched on directly as well.
  */
-export type OrderRejection = CouponOrderRejection | LineOrderRejection | StockOrderRejection
+export type OrderRejection =
+  | AmountOrderRejection
+  | CouponOrderRejection
+  | LineOrderRejection
+  | StockOrderRejection
 
 /**
- * The error that rejects an order because of its stock, its coupon or one of its lines.
+ * The error that rejects an order because of its stock, its coupon, one of its lines or a
+ * subtotal passed to `createOrderFromCart` that is not the subtotal of the cart's lines.
  * The carts collection throws the same error for a line it refuses (`type: 'line'`), so
  * adding to a cart and checking out report an unknown variant or an unavailable product
  * in one way.
@@ -89,7 +112,7 @@ export class OrderRejectedError extends ValidationError {
   constructor(args: {
     collection: string
     message: string
-    path: 'coupon' | 'items'
+    path: 'coupon' | 'items' | 'subtotal'
     rejection: OrderRejection
     req?: PayloadRequest
   }) {
@@ -105,7 +128,8 @@ export class OrderRejectedError extends ValidationError {
 
 /**
  * Returns why an order was rejected when `error` is the plugin's rejection of an order
- * for its stock, its coupon or one of its lines, or of a cart for one of its lines, and
+ * for its stock, its coupon, one of its lines or a subtotal that does not match its lines,
+ * or of a cart for one of its lines, and
  * `undefined` for any other error (a missing address, a failing hook, a database error).
  *
  * Prefer this over `instanceof OrderRejectedError`: it reads the rejection from the
@@ -123,7 +147,10 @@ export const getOrderRejection = (error: unknown): OrderRejection | undefined =>
   if (
     typeof candidate === 'object' &&
     candidate !== null &&
-    (candidate.type === 'coupon' || candidate.type === 'line' || candidate.type === 'stock') &&
+    (candidate.type === 'amount' ||
+      candidate.type === 'coupon' ||
+      candidate.type === 'line' ||
+      candidate.type === 'stock') &&
     typeof candidate.reason === 'string'
   ) {
     return candidate as OrderRejection

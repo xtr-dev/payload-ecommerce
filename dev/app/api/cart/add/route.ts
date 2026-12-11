@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
+import { ensureCartSession } from '../../../../lib/cartSession';
 import configPromise from '@payload-config';
 import { resolveUnitPrice, getEcommerce } from 'payload-ecommerce';
 
@@ -15,9 +16,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Product ID is required' }, { status: 400 });
     }
 
-    // For demo purposes, we'll use a session-based cart (no user authentication required)
-    // In a real app, you would get the user ID from the session/auth
-    const sessionId = request.headers.get('x-session-id') || 'demo-session';
+    // The demo has no sign-in, so every visitor is a guest whose cart is found by the
+    // random session id in their cookie. A first-time visitor gets a new id here, and the
+    // cookie is set on the response below.
+    const { sessionId, setCookie } = ensureCartSession(request);
 
     // Add item to cart using the plugin's utility
     // The plugin handles finding or creating the cart internally
@@ -68,13 +70,18 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json({
+    const response = NextResponse.json({
       success: true,
       cart: {
         ...finalCart,
         subtotal: finalSubtotal,
       }
     });
+    if (setCookie) {
+      response.headers.append('Set-Cookie', setCookie);
+    }
+
+    return response;
   } catch (error: any) {
     console.error('Error adding to cart:', error);
     return NextResponse.json(

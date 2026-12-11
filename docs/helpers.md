@@ -74,7 +74,7 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `createOrderFromCart` | `{ cartId: Id, orderData }`, see below | The new order, relationships populated, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon or a refused line (see [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md)), a tax error (see [Tax](https://github.com/xtr-dev/payload-ecommerce#tax)), Payload validation errors for missing address fields |
+| `createOrderFromCart` | `{ cartId: Id, orderData }`, see below | The new order, relationships populated, including `accessToken`. Empties the cart | `Shipping address is required: pass it as orderData.shippingAddress`, `Cart has expired`, `Cart is empty or not found`, `OrderRejectedError` for stock, coupon, a refused line or an `orderData.subtotal` that does not match the lines (see [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md)), a tax error (see [Tax](https://github.com/xtr-dev/payload-ecommerce#tax)), Payload validation errors for missing address fields |
 | `getOrder` | `(orderId: Id)` | The order, depth 2 | `NotFound` |
 | `getOrderByToken` | `{ orderId?: unknown, orderNumber?: unknown, token: unknown }`, exactly one of the first two | The order, depth 2, or `null` | Nothing |
 | `getUserOrders` | `(userId: Id)` | The first page of that user's orders, newest first, depth 2: at most 10 orders, with `totalDocs` and `hasNextPage`. It takes no paging arguments; see below | |
@@ -91,11 +91,11 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 | `paymentMethod`, `notes` | `string` | none | |
 | `couponCode` | `string` | none | Looked up ignoring case. An unknown code rejects the order with `not_found` |
 | `coupon` | `Id` | none | The coupon's id, as an alternative to `couponCode`. When both are passed, `coupon` is used and the code is not looked up |
-| `shipping` | `number` | 0 | Trusted. See [Security](https://github.com/xtr-dev/payload-ecommerce#security) |
-| `tax` | `number` | 0 | Trusted. Replaced by the `calculateTax` hook when one is configured |
-| `discount` | `number` | 0 | Trusted. Ignored when the order has a coupon |
-| `subtotal` | `number` | sum of the line totals | Trusted. Leave it out |
-| `status`, `paymentStatus` | `string` | `'pending'` | Trusted |
+| `shipping` | `number` | 0 | Stored as given. Must never come from the client, see [Security](https://github.com/xtr-dev/payload-ecommerce#security) |
+| `tax` | `number` | 0 | Stored as given. Must never come from the client. Replaced by the `calculateTax` hook when one is configured |
+| `discount` | `number` | 0 | Must never come from the client. Lowered to the subtotal when it is larger. Ignored when the order has a coupon |
+| `subtotal` | `number` | sum of the line totals | Leave it out. A value that differs from the sum of the line totals, after rounding both with `roundMoney`, rejects the order with `subtotal_mismatch`. The computed subtotal is what is stored |
+| `status`, `paymentStatus` | `string` | `'pending'` | Stored as given. Must never come from the client |
 
 `createOrderFromCart` is two writes: the order is created, then the cart is emptied. When emptying the cart fails, the call throws that error and the order exists. It has no protection against being called twice for the same cart at the same moment. See [Checkout](https://github.com/xtr-dev/payload-ecommerce#checkout) in the README for both.
 

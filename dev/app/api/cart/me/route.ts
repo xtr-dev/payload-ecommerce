@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getPayload } from 'payload';
+import { readCartSession } from '../../../../lib/cartSession';
 import configPromise from '@payload-config';
 import { resolveUnitPrice } from 'payload-ecommerce';
 
@@ -7,7 +8,12 @@ export async function GET(request: Request) {
   try {
     const payload = await getPayload({ config: configPromise });
 
-    const sessionId = request.headers.get('x-session-id') || 'demo-session';
+    // A visitor without a session cookie has never added anything, so there is no cart
+    // to look for.
+    const sessionId = readCartSession(request);
+    if (!sessionId) {
+      return NextResponse.json({ items: [], subtotal: 0 });
+    }
 
     // Find cart for this session
     const { docs: carts } = await payload.find({

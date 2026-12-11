@@ -50,7 +50,6 @@ export function AddToCartForm({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-session-id': 'demo-session',
         },
         body: JSON.stringify({
           productId: typeof productId === 'string' ? parseInt(productId, 10) : productId,

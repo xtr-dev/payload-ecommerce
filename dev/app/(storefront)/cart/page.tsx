@@ -42,11 +42,7 @@ export default function CartPage() {
   const fetchCart = async () => {
     try {
       setLoading(true);
-      const response = await fetch('/api/cart/me', {
-        headers: {
-          'x-session-id': 'demo-session',
-        },
-      });
+      const response = await fetch('/api/cart/me');
       const data = await response.json();
       setCart(data);
     } catch (error) {
@@ -62,7 +58,6 @@ export default function CartPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-session-id': 'demo-session',
         },
         body: JSON.stringify({ productId, quantity, variant }),
       });
@@ -79,7 +74,6 @@ export default function CartPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-session-id': 'demo-session',
         },
         body: JSON.stringify({ productId, variant }),
       });
