@@ -2,22 +2,24 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Button } from '../../../components/ui/Button';
 import { Input } from '../../../components/ui/Input';
 import { Card } from '../../../components/ui/Card';
 import { LoadingSpinner } from '../../../components/storefront/LoadingSpinner';
 import { formatPrice } from '../../../lib/formatters';
-import type { CartView } from 'payload-ecommerce';
+import type { CartView, CouponPreview } from 'payload-ecommerce';
 
 // What the cart routes send: the cart helpers' default result. A visitor without a cart
 // gets the same shape without an id.
 type Cart = Omit<CartView, 'id'>;
 
 export default function CartPage() {
+  const router = useRouter();
   const [cart, setCart] = useState<Cart | null>(null);
   const [loading, setLoading] = useState(true);
   const [couponCode, setCouponCode] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<any>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponPreview | null>(null);
   const [couponError, setCouponError] = useState('');
   const [isValidatingCoupon, setIsValidatingCoupon] = useState(false);
 
@@ -48,7 +50,17 @@ export default function CartPage() {
         body: JSON.stringify({ productId, quantity, variant }),
       });
       const data = await response.json();
+      if (!response.ok) {
+        // A refused change (for example more units than are in stock) leaves the cart as
+        // it is; the answer then holds an error, not a cart.
+        alert(data.error || 'Failed to update the cart');
+        return;
+      }
       setCart(data);
+      // The discount was worked out for the old subtotal, so the code has to be applied again.
+      setAppliedCoupon(null);
+      // The item count in the navigation is rendered on the server.
+      router.refresh();
     } catch (error) {
       console.error('Error updating cart:', error);
     }
@@ -64,7 +76,15 @@ export default function CartPage() {
         body: JSON.stringify({ productId, variant }),
       });
       const data = await response.json();
+      if (!response.ok) {
+        alert(data.error || 'Failed to remove the item');
+        return;
+      }
       setCart(data);
+      // The discount was worked out for the old subtotal, so the code has to be applied again.
+      setAppliedCoupon(null);
+      // The item count in the navigation is rendered on the server.
+      router.refresh();
     } catch (error) {
       console.error('Error removing item:', error);
     }
@@ -317,7 +337,8 @@ export default function CartPage() {
             </div>
 
             {/* Checkout Button */}
-            <Link href="/checkout">
+            {/* The checkout page applies the coupon again from the code in its address. */}
+            <Link href={appliedCoupon ? `/checkout?coupon=${encodeURIComponent(appliedCoupon.code)}` : '/checkout'}>
               <Button variant="primary" size="lg" className="w-full mb-4">
                 Proceed to Checkout
               </Button>

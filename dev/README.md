@@ -45,7 +45,7 @@ This demo demonstrates a complete ecommerce solution with:
 dev/
 ├── app/
 │   ├── (storefront)/              # Customer-facing pages
-│   │   ├── layout.tsx              # Storefront layout with nav/footer
+│   │   ├── layout.tsx              # Root layout of the storefront (Tailwind, nav/footer)
 │   │   ├── page.tsx                # Homepage
 │   │   ├── products/
 │   │   │   ├── page.tsx            # Products listing
@@ -67,7 +67,7 @@ dev/
 │   │   ├── cart/                   # Cart API routes
 │   │   ├── checkout/               # Checkout API routes
 │   │   └── coupons/                # Coupon validation
-│   └── (payload)/                  # Payload admin
+│   └── (payload)/                  # Payload admin, with its own root layout
 ├── components/
 │   ├── ui/                         # Reusable UI components
 │   └── storefront/                 # Storefront components
@@ -160,7 +160,7 @@ Coupon codes to try:
 
 ### 5. Order Management
 - View order confirmation
-- Check order history at `/account/orders`
+- Check order history at `/account/orders` (the orders placed from this browser)
 - View detailed order information
 
 ## 🎨 UI Components
