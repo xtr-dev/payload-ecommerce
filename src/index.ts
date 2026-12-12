@@ -197,6 +197,19 @@ export type PayloadEcommerceConfig = {
   allowFractionalQuantities?: boolean
 
   /**
+   * Lets a cart or order line name no variant for a product that has variants. Default:
+   * `false`, where such a line is refused with `{ type: 'line', reason:
+   * 'variant_required' }` when it is added to a cart, ordered from one, or written to a
+   * new order directly.
+   *
+   * With `true` the line is accepted as the product itself: priced at the product's
+   * `price` and drawing from the product's own stock, never from a variant's. It applies
+   * to the whole shop, not per product. Only the boolean `true` switches it on. A product
+   * without variants is not affected by either value.
+   */
+  allowLinesWithoutVariant?: boolean
+
+  /**
    * The highest `maxQuantity` a cart result reports. Default: `10`.
    *
    * The cart helpers tell per line how many units the customer can order now
@@ -279,6 +292,7 @@ export const payloadEcommerce =
     } = pluginOptions
 
     const allowFractionalQuantities = pluginOptions.allowFractionalQuantities === true
+    const allowLinesWithoutVariant = pluginOptions.allowLinesWithoutVariant === true
     // Checked before anything is built, so a wrong value stops the config with a message
     // that names the option. Read also when the plugin is disabled: the cart helpers work
     // in that state too.
@@ -357,7 +371,13 @@ export const payloadEcommerce =
     // and hooks and helpers the money rounding and the quantity options. Recorded also
     // when the plugin is disabled, because the collections still exist. `custom` is never sent to the browser, so it
     // can hold a function.
-    const customConfig: EcommerceCustomConfig = { allowFractionalQuantities, maxQuantityCap, roundMoney, slugs }
+    const customConfig: EcommerceCustomConfig = {
+      allowFractionalQuantities,
+      allowLinesWithoutVariant,
+      maxQuantityCap,
+      roundMoney,
+      slugs,
+    }
     config.custom = { ...config.custom, [ECOMMERCE_CUSTOM_KEY]: customConfig }
 
     /**

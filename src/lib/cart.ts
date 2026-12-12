@@ -158,7 +158,10 @@ export interface CartHelpers<TCart = UntypedDocument> {
    * is none or the existing one has expired. Every change to a cart moves its expiry to
    * 30 days from now. Throws an `OrderRejectedError` (`{ type: 'line', reason:
    * 'invalid_quantity' }`) for a quantity the shop does not sell in, before anything is
-   * read or written.
+   * read or written. The carts collection refuses the line with the same error when the
+   * product is not for sale (`product_unavailable`), does not have the variant
+   * (`unknown_variant`), or has variants and none is named (`variant_required`, unless
+   * the plugin runs with `allowLinesWithoutVariant`).
    */
   addToCart: {
     (params: AddToCartParams, options: FullDocumentOptions): Promise<TCart>
@@ -200,7 +203,8 @@ export interface CartHelpers<TCart = UntypedDocument> {
    * when the quantity is 0 or less. Throws `Item not found in cart` when the cart has no
    * line for exactly this product + variant combination, and an `OrderRejectedError`
    * (`{ type: 'line', reason: 'invalid_quantity' }`) for a quantity the shop does not
-   * sell in.
+   * sell in. A stored line without a variant for a product that has variants can only be
+   * removed: another quantity above 0 is refused with `variant_required`.
    */
   updateCartItem: {
     (params: UpdateCartItemParams, options: FullDocumentOptions): Promise<TCart>

@@ -4,6 +4,42 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **Breaking: a cart or order line for a product that has variants has to name one of them.** Until 0.6.1 a line without a variant was accepted for such a product, priced at the product's `price` and taken from the product's stock, while no variant's stock changed. It is now refused with an `OrderRejectedError` whose rejection is `{ type: 'line', reason: 'variant_required', product, variantChoices }`. A product without variants is ordered as before.
+  - It is refused by `addToCart`, by a save of the carts collection that adds such a line (Local API, REST, GraphQL, the admin panel), by `createOrderFromCart`, and by a direct create of an order. `variantChoices` lists the product's variants as `{ name, price, available, maxQuantity }`, the shape of a cart line's `variant`, so a route can send them to the storefront to ask for a choice.
+  - To keep the old behaviour, set the plugin option `allowLinesWithoutVariant: true`. It applies to the whole shop, there is no setting per product, and it changes no schema.
+  - TypeScript: `LineOrderRejection['reason']` and `CartLineAvailability` each have the new value `'variant_required'`. A `switch` over either that has to be exhaustive needs a case for it.
+  - Carts stored before the upgrade keep such a line. Nothing removes it. The cart helpers return it with `availability: 'variant_required'`, `unitPrice` 0, `total` 0, `maxQuantity` 0 and the product's variants as `variantChoices`, and it adds nothing to the cart's `subtotal`. The other lines of the cart can still be changed. The line itself can be removed (`removeFromCart`, or `updateCartItem` with quantity 0) but not given another quantity, and `createOrderFromCart` refuses the cart until it is gone. Show it on your cart page the way you show an `unavailable` line, with the choices: add the chosen variant with `addToCart`, then remove the line.
+  - To find the stored carts that hold such a line, run this once with the Local API (use your own slugs if you renamed the collections):
+
+    ```ts
+    const products = await payload.find({
+      collection: 'products',
+      depth: 0,
+      pagination: false,
+      where: { 'variants.name': { exists: true } },
+    })
+    const productIds = products.docs.map((product) => product.id)
+    const carts = await payload.find({
+      collection: 'carts',
+      depth: 0,
+      pagination: false,
+      where: { 'items.product': { in: productIds } },
+    })
+    const affected = carts.docs.filter((cart) =>
+      (cart.items ?? []).some(
+        (line) => !line.variant && productIds.some((id) => String(id) === String(line.product)),
+      ),
+    )
+    ```
+
+    The list includes expired carts, which the helpers ignore. Leave the carts as they are and let the customer choose, or remove the lines yourself with `removeFromCart`.
+  - Existing orders are not checked again. An order that holds such a line can still be updated, cancelled and refunded, and its stock goes back to the product's number, where it came from.
+  - `product.available` and `product.maxQuantity` on a cart line still describe the product's own stock. They do not say that the product can be ordered without a variant.
+  - With `disabled: true` the carts and orders collections check nothing, as before. `createOrderFromCart` does refuse the line in that state.
+  - The demo's cart route no longer has a check of its own. It answers 400 with `{ error, rejection }`, where it answered `{ error, code: 'variant_required', variants }`.
+
 ## 0.6.1
 
 - **Generated order numbers end in six random digits, not three**: `ORD-1797001548698-790412` where it was `ORD-1797001548698-790`. Two servers that write an order in the same millisecond now draw the same number once in a million times, where it was once in a thousand. That matters for a direct create (`payload.create`, REST, GraphQL, the admin panel), which fails on such a collision; `createOrderFromCart` already wrote its order again. Change code that checks or parses a generated number by its length or with a pattern like `/^ORD-\d{13}-\d{3}$/`. Stored orders keep their numbers, an `orderNumber` you pass yourself is stored as given, and the column needs no migration.

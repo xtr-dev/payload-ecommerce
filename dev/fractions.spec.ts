@@ -3,12 +3,20 @@ import type { Payload } from 'payload'
 import { getPayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
-import { getEcommerce, getOrderRejection, isValidQuantity, QUANTITY_DECIMALS } from '../src/index.js'
+import {
+  ECOMMERCE_CUSTOM_KEY,
+  getEcommerce,
+  getOrderRejection,
+  isValidQuantity,
+  payloadEcommerce,
+  QUANTITY_DECIMALS,
+} from '../src/index.js'
 import config from './payload.fractions.config.js'
 
 /**
  * Runs the plugin with `allowFractionalQuantities: true` (see payload.fractions.config.ts):
- * a shop that sells by weight or length.
+ * a shop that sells by weight or length. The same config sets `allowLinesWithoutVariant:
+ * true`, so the product fixture, which has variants, is also ordered without one.
  */
 
 let payload: Payload
@@ -264,5 +272,41 @@ describe('the plugin with allowFractionalQuantities: true', () => {
     const order = await ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
     expect(order.items[0]).toMatchObject({ quantity: 3, total: 30 })
     expect((await stockOf(product)).quantity).toBe(1)
+  })
+})
+
+describe('the plugin with allowLinesWithoutVariant: true', () => {
+  test('the option is recorded in the config, and only the boolean true switches it on', async () => {
+    expect((payload.config.custom[ECOMMERCE_CUSTOM_KEY] as any).allowLinesWithoutVariant).toBe(true)
+
+    for (const value of [undefined, false, 'true', 1]) {
+      const built = payloadEcommerce({ allowLinesWithoutVariant: value as boolean })({ collections: [] } as never)
+      expect((built.custom?.[ECOMMERCE_CUSTOM_KEY] as any).allowLinesWithoutVariant, String(value)).toBe(false)
+    }
+  })
+
+  test('a line without a variant is accepted everywhere, as the product itself', async () => {
+    const ecommerce = getEcommerce(payload)
+    const product = await createProduct({ inventory: { quantity: 4, trackQuantity: true }, price: 10 })
+    const sessionId = `without-variant-${Date.now()}`
+
+    const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId })
+    expect(cart.items[0]).toMatchObject({ availability: 'available', maxQuantity: 2.5, total: 10, unitPrice: 10 })
+    expect(cart.items[0]).not.toHaveProperty('variantChoices')
+
+    const saved = await payload.update({
+      id: cart.id,
+      collection: 'carts',
+      data: { items: [{ product: product.id, quantity: 2 }] },
+    })
+    expect(saved.subtotal).toBe(20)
+
+    const order = await ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+    expect(order.items[0]).toMatchObject({ quantity: 2, total: 20 })
+    expect(order.items[0].variant ?? null).toBeNull()
+
+    await payload.create({ collection: 'orders', data: orderFor(product, [{ quantity: 1 }]) as any })
+    // Both orders took from the product's own number; the variants' numbers are untouched.
+    expect(await stockOf(product)).toEqual({ quantity: 1, Slice: null, Wheel: 0.3 })
   })
 })

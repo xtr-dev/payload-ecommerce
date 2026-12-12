@@ -226,6 +226,7 @@ export const orderRejection = (error: unknown): void => {
       | 'product_unavailable'
       | 'subtotal_mismatch'
       | 'unknown_variant'
+      | 'variant_required'
       | CouponRefusalReason
     >
   >()
@@ -235,10 +236,16 @@ export const orderRejection = (error: unknown): void => {
     expectTrue<Equal<typeof rejection.available, number | undefined>>()
     expectTrue<Equal<typeof rejection.variant, string | undefined>>()
   } else if (rejection.type === 'line') {
-    expectTrue<Equal<typeof rejection.reason, 'invalid_quantity' | 'product_unavailable' | 'unknown_variant'>>()
+    expectTrue<
+      Equal<
+        typeof rejection.reason,
+        'invalid_quantity' | 'product_unavailable' | 'unknown_variant' | 'variant_required'
+      >
+    >()
     expectTrue<Equal<typeof rejection.product, DocumentId>>()
     expectTrue<Equal<typeof rejection.variant, string | undefined>>()
     expectTrue<Equal<typeof rejection.quantity, number | undefined>>()
+    expectTrue<Equal<typeof rejection.variantChoices, CartViewVariant[] | undefined>>()
   } else if (rejection.type === 'amount') {
     expectTrue<Equal<typeof rejection.reason, 'subtotal_mismatch'>>()
     expectTrue<Equal<typeof rejection.expected, number>>()

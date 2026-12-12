@@ -178,8 +178,8 @@ When the order cannot be created (not enough stock, an invalid coupon, a product
 ## Concepts
 
 - **Customer, guest, shop admin.** A customer is whoever shops. A signed-in customer is a user of the auth collection named by the `userCollection` option (default `users`). A guest is a customer who is not signed in. A shop admin is a user for whom the `isAdmin` option returns `true`.
-- **Line.** One entry of the `items` array of a cart or an order: a product, a quantity and optionally a variant. A cart holds one line per product and variant. A quantity is a whole number of at least 1, unless the shop [sells fractions](#quantities).
-- **Variant.** One row of a product's `variants` array: `{ name, sku?, price?, inventory? }`. A line names a variant by its `name`, matched exactly. A variant without a `price` costs the product's `price`. A variant's `inventory` is a number, its own stock, unlike the product's `inventory`, which is the group `{ trackQuantity, quantity }`. A variant with the number can be ordered up to that number, whether or not the product's `inventory.trackQuantity` is on, and `0` means sold out. A variant without the number follows the product: it draws from `inventory.quantity` when `trackQuantity` is on and has no limit otherwise. See [Stock](#stock). There are no option dimensions such as size and colour.
+- **Line.** One entry of the `items` array of a cart or an order: a product, a quantity and, when the product has variants, one of them. A cart holds one line per product and variant. A quantity is a whole number of at least 1, unless the shop [sells fractions](#quantities).
+- **Variant.** One row of a product's `variants` array: `{ name, sku?, price?, inventory? }`. A line names a variant by its `name`, matched exactly, and a line for a product that has variants has to name one, unless the shop sets [`allowLinesWithoutVariant`](#options). A variant without a `price` costs the product's `price`. A variant's `inventory` is a number, its own stock, unlike the product's `inventory`, which is the group `{ trackQuantity, quantity }`. A variant with the number can be ordered up to that number, whether or not the product's `inventory.trackQuantity` is on, and `0` means sold out. A variant without the number follows the product: it draws from `inventory.quantity` when `trackQuantity` is on and has no limit otherwise. See [Stock](#stock). There are no option dimensions such as size and colour.
 - **Money.** Amounts are plain numbers, and there is no currency field. Use major units (`19.99`) or integer minor units (`1999` cents, with the option `roundMoney: Math.round`), and the same one for prices, shipping, tax and discounts. See [Prices, tax and totals](#prices-tax-and-totals).
 - **Guest session.** A cart belongs to a signed-in customer (`userId`) or to a guest session (`sessionId`). You create the `sessionId`, keep it in a cookie and pass it to the helpers. The plugin sets and reads no cookies.
 - **Order status and payment status.** An order's `status` is `pending`, `processing`, `shipped`, `delivered`, `cancelled` or `refunded`. Stock and coupon use follow it: `cancelled` and `refunded` release them. Its `paymentStatus` is `pending`, `paid`, `failed` or `refunded`. That one is yours to set, and the plugin never reads or changes it. Both start as `pending`.
@@ -214,7 +214,7 @@ Pass `userId` or `sessionId`, not both: with neither the cart helpers throw, and
 
 The cart helpers and `validateCoupon` return results made for the customer, built from fields picked by name:
 
-- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability, maxQuantity }`, with the product as `{ id, title, slug, price, image, categories, available, maxQuantity }` and the variant as `{ name, price, available, maxQuantity }`. `availability` is `available`, `insufficient_stock`, `out_of_stock` or `unavailable`. `maxQuantity` is the most the customer can order now, never more than the [`maxQuantityCap` option](#stock) (10 by default). Stock numbers above that cap, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in it. A product that is no longer `active` is reduced to `{ id, title, available: false, maxQuantity: 0 }`, where `title` is the one the cart line stored while the product was for sale.
+- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability, maxQuantity }`, with the product as `{ id, title, slug, price, image, categories, available, maxQuantity }` and the variant as `{ name, price, available, maxQuantity }`. `availability` is `available`, `insufficient_stock`, `out_of_stock`, `unavailable` or `variant_required`. `maxQuantity` is the most the customer can order now, never more than the [`maxQuantityCap` option](#stock) (10 by default). Stock numbers above that cap, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in it. A product that is no longer `active` is reduced to `{ id, title, available: false, maxQuantity: 0 }`, where `title` is the one the cart line stored while the product was for sale.
 - `validateCoupon` returns `{ valid, code, type, value, discount, freeShipping }`, or `{ valid: false, code, reason, error, discount, freeShipping, minPurchase? }`.
 - To get the stored documents from a cart helper or from `validateCoupon`, pass `{ fullDocument: true }` as the last argument: `getCart(userId, undefined, { fullDocument: true })`. Only the boolean `true` counts. The exact shapes are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#what-the-cart-helpers-return).
 
@@ -233,7 +233,7 @@ Read this before you connect the helpers to a browser. [Checkout](#checkout) app
   - Coupons from `findCouponByCode`, `incrementCouponUsage` and `decrementCouponUsage`.
   - Documents you read with `payload.find` and the other Local API calls.
   - An order's `accessToken` is in the order result on purpose. It goes to the customer who placed the order and to nobody else.
-- **A line without a variant is accepted, also for a product that has variants.** It is priced at the product's `price` and draws from the product's stock. A signed-in customer can save such a line to their own cart through Payload's REST API, so a check in your own route does not cover it. Give the product a `price` you are willing to sell at, or reject those lines in a `beforeValidate` hook that you add to the carts collection with a [collection extender](#concepts).
+- **A product that has variants is ordered as one of them.** A line without a variant for such a product is rejected with `{ type: 'line', reason: 'variant_required' }` wherever it enters a cart or an order: the helpers, the Local API, REST, GraphQL and the admin panel. The rejection lists the variants as `variantChoices`, so a storefront can ask the customer which one they want. A shop that also sells the product itself, at the product's `price` and from the product's stock, sets the option `allowLinesWithoutVariant: true`. See [When an order is rejected](#when-an-order-is-rejected).
 - **Quantities are whole numbers.** A quantity that is not a whole number of at least 1 is rejected with `{ type: 'line', reason: 'invalid_quantity' }` wherever a cart or an order is saved: the helpers, the Local API, REST, GraphQL and the admin panel. A shop that sells by weight or length sets the option `allowFractionalQuantities: true`. See [Quantities](#quantities).
 - **Keep order creation closed.** The access rules let only shop admins create orders through REST or GraphQL, because the caller of a create decides the prices. Keep it that way if you change the rules.
 - **The default `isAdmin` trusts the fields `role` and `roles`.** It accepts a user of any auth collection, not only of `userCollection`, whose `role` is `'admin'` or whose `roles` array contains `'admin'`. Every auth collection that has one of these two fields needs field access on it, such as the one in the [quick start](#2-add-the-plugin-and-say-who-the-shop-admin-is), to keep customers from setting it.
@@ -269,7 +269,12 @@ export async function POST(request: NextRequest) {
     // getOrderRejection returns the reason when the plugin rejected the line (a variant the
     // product does not have, a product that does not exist or is not active, a cart whose
     // checkout is running in the next route) and undefined for any other error.
-    if (!getOrderRejection(error)) throw error
+    const rejection = getOrderRejection(error)
+    if (!rejection) throw error
+    // The product has variants and the request named none: send the variants to choose from.
+    if (rejection.reason === 'variant_required') {
+      return NextResponse.json({ error: 'Choose a variant', variants: rejection.variantChoices }, { status: 400 })
+    }
     return NextResponse.json({ error: 'This product is not available' }, { status: 400 })
   }
 
@@ -395,7 +400,7 @@ const { subtotal, shipping, tax, shippingAddress, customerEmail, user } = old
 await payload.create({ collection: 'orders', data: { items, subtotal, shipping, tax, shippingAddress, customerEmail, user, paymentStatus: 'paid' } })
 ```
 
-A direct create trusts the caller with `items[].price`, `items[].total`, `subtotal`, `shipping`, a manual `discount` and, without the `calculateTax` option, `tax`. All three line fields and `subtotal` are required. The plugin checks the variant names and the stock, applies a `coupon`, takes the stock, and sets `total`, `orderNumber` and `accessToken` itself.
+A direct create trusts the caller with `items[].price`, `items[].total`, `subtotal`, `shipping`, a manual `discount` and, without the `calculateTax` option, `tax`. All three line fields and `subtotal` are required. The plugin checks the variant names, refuses a line without a variant for a product that has variants, checks the stock, applies a `coupon`, takes the stock, and sets `total`, `orderNumber` and `accessToken` itself.
 
 The demo in this repository wires this up with [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing): a Payload collection hook on the payments collection in [`dev/payload.config.ts`](https://github.com/xtr-dev/payload-ecommerce/blob/main/dev/payload.config.ts) copies the payment status to the order.
 
@@ -452,6 +457,7 @@ Every option is optional. The options type is exported as `PayloadEcommerceConfi
 | `collections.products`, `.categories`, `.orders`, `.carts`, `.coupons` | `string \| CollectionExtender` | `'products'`, `'categories'`, `'orders'`, `'carts'`, `'coupons'` | A string renames the collection, a function is a [collection extender](#concepts). The helpers follow a rename. Your own calls, such as `payload.update({ collection: 'orders' })`, have to use the new slug |
 | `roundMoney` | `(amount: number) => number` | two decimals | Rounds every amount the plugin calculates. Pass `Math.round` for prices in integer cents |
 | `allowFractionalQuantities` | `boolean` | `false` | With `true`, a cart or order line can have a quantity that is not a whole number, such as 0.25 or 1.5, for a shop that sells by weight or length. See [Quantities](#quantities) |
+| `allowLinesWithoutVariant` | `boolean` | `false` | With `true`, a cart or order line for a product that has variants can name none. It is then the product itself: priced at the product's `price` and drawing from the product's stock. By default such a line is rejected with `variant_required`. See [Stock](#stock) |
 | `maxQuantityCap` | `number \| false` | `10` | The highest `maxQuantity` a cart reports, so that a customer learns the stock of a product only when it is below this number. It limits what is reported, not what can be ordered. `false` leaves `maxQuantity` out. See [Stock](#stock) |
 | `hooks.calculateTax` | `(orderData) => number \| Promise<number>` | none | Returns the tax of an order. See [Prices, tax and totals](#prices-tax-and-totals) |
 | `hooks.beforeCreateOrder` | `(order) => Promise<order>` | none | Receives the data of a new order, with the fields of the orders collection, before its total is computed. Returns the data to save, for example with a handling fee added to `shipping`. A throw fails the create before anything is written |
@@ -520,6 +526,8 @@ A line draws from one stock number, or from none:
 | Names a variant whose `inventory` is empty | The product's `inventory.quantity` | No stock: any quantity can be ordered |
 | Names no variant | The product's `inventory.quantity` | No stock: any quantity can be ordered |
 
+The last row is a product without variants. For a product that has variants it only exists with the option `allowLinesWithoutVariant: true`; without it the line is rejected before any stock is looked at.
+
 <p align="center"><img src="https://raw.githubusercontent.com/xtr-dev/payload-ecommerce/main/.github/assets/screenshots/admin-product-variants-stock.png" width="820" alt="The Variants field of a product in the Payload admin panel: two variants, each with a name, SKU, optional price override and its own Inventory number."></p>
 
 A variant's own number always counts. `trackQuantity` only decides whether the product's `inventory.quantity` is used, and a variant number of `0` means that variant is sold out. To sell a variant without a limit, leave its `inventory` empty on a product with `trackQuantity` off. `inventory.lowStockThreshold` is a field for your own use and changes nothing here. There are no backorders: a line cannot be ordered beyond its stock number.
@@ -532,7 +540,7 @@ payloadEcommerce({ maxQuantityCap: 10 }) // the default
 
 - For a line that draws from a stock number, `maxQuantity` is that stock, less what the other lines of the same cart take from the same number. The line's own quantity is not subtracted.
 - It is never more than `maxQuantityCap`. A product with 4,000 in stock and a product whose stock is not tracked both report 10. A `maxQuantity` below the cap is the stock that is left for the line.
-- It is 0 for a line that cannot be ordered: sold out, no longer for sale, or a variant the product no longer has.
+- It is 0 for a line that cannot be ordered: sold out, no longer for sale, a variant the product no longer has, or no variant where the product has some.
 - The cap is not a purchase limit. A line for 25 units is accepted when there are 25 in stock.
 - `maxQuantityCap: false` leaves `maxQuantity` out of every cart. A cap of `0`, a negative number, `Infinity` or a fraction (without `allowFractionalQuantities`) throws when the config is built.
 
@@ -547,12 +555,12 @@ A rejected order fails with an `OrderRejectedError`, whether it was created with
 | `type` | `reason` | Also on the object |
 | --- | --- | --- |
 | `stock` | `out_of_stock` | `product`, `variant?`, `requested`, `available?` |
-| `line` | `unknown_variant`, `product_unavailable` (the product is not `active` or does not exist), `invalid_quantity` (see [Quantities](#quantities)) | `product`, `variant?`, `quantity?` |
+| `line` | `unknown_variant`, `variant_required` (the product has variants and the line names none), `product_unavailable` (the product is not `active` or does not exist), `invalid_quantity` (see [Quantities](#quantities)) | `product`, `variant?`, `quantity?`, `variantChoices?` |
 | `coupon` | `not_found`, `inactive`, `not_yet_valid`, `expired`, `usage_limit`, `customer_required`, `customer_limit`, `min_purchase`, `not_applicable` | `minPurchase?` |
 | `amount` | `subtotal_mismatch`: your server code passed an `orderData.subtotal` that differs from the cart's lines. Leave `subtotal` out | `expected`, `received` |
 | `cart` | `checkout_in_progress` (another `createOrderFromCart` call holds the cart), `already_ordered` (an order was made from the cart and it has not changed since) | |
 
-A cart rejects a new line with the same error when the product does not have the variant named, does not exist or is not `active`, and a new or changed line whose quantity is not valid. It also rejects a change to its lines while it is being checked out. `getOrderRejection` therefore reads the reason from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
+A cart rejects a new line with the same error when the product does not have the variant named, has variants while the line names none, does not exist or is not `active`, and a new or changed line whose quantity is not valid. It also rejects a change to its lines while it is being checked out. `getOrderRejection` therefore reads the reason from a failed `addToCart` too. A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. A cart read shows such a line with the `availability` `unavailable` or `variant_required`. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
 
 ## Database support
 

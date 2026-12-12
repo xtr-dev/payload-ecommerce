@@ -3,6 +3,7 @@ import type { PaginatedDocs, Payload, PayloadRequest } from 'payload'
 import { createLocalReq, NotFound } from 'payload'
 
 import type { HelperAccessOptions } from './access.js'
+import type { CartViewVariant } from './cartView.js'
 import type { UntypedDocument } from './documents.js'
 import type { LineOrderRejection } from './orderRejection.js'
 import type { DocumentId } from './relationships.js'
@@ -11,7 +12,17 @@ import type { EcommerceSlugs } from './slugs.js'
 import { resolveLocalApiAccess } from './access.js'
 import { adjustStock } from './atomic.js'
 import { toDocumentId } from './ids.js'
-import { describeQuantityRule, getAllowFractionalQuantities, isValidQuantity, toQuantity } from './quantity.js'
+import { resolveUnitPrice } from './pricing.js'
+import type { MaxQuantityRule } from './quantity.js'
+import {
+  describeQuantityRule,
+  getAllowFractionalQuantities,
+  getMaxQuantityRule,
+  isValidQuantity,
+  maxQuantityOf,
+  toQuantity,
+} from './quantity.js'
+import { ECOMMERCE_CUSTOM_KEY } from './slugs.js'
 
 /**
  * Lets `getProduct` and `getProducts` return products that are not for sale.
@@ -80,6 +91,9 @@ export interface StockTarget {
  * fallback for one remains for orders stored before that was checked and for products
  * whose variants were renamed afterwards: cancelling such an order has to put its units
  * back where they were taken from.
+ *
+ * Whether a line without a variant is accepted at all for a product that has variants is
+ * not decided here (see `findLineProblem` and the `allowLinesWithoutVariant` option).
  */
 export const resolveStockTarget = (product: any, variant?: null | string): StockTarget => {
   if (variant) {
@@ -96,6 +110,72 @@ export const resolveStockTarget = (product: any, variant?: null | string): Stock
   }
 
   return { available: product.inventory.quantity || 0, tracked: true }
+}
+
+/** Tells whether the product has at least one variant a line could name. */
+export const hasVariants = (product: any): boolean =>
+  Array.isArray(product?.variants) && product.variants.some((variant: any) => typeof variant?.name === 'string')
+
+/**
+ * Tells whether the plugin was configured with `allowLinesWithoutVariant: true`, read
+ * from the Payload config where the plugin recorded it, so hooks and helpers apply the
+ * same rule. Only the boolean `true` switches it on.
+ */
+export const getAllowLinesWithoutVariant = (payload: Payload): boolean => {
+  const custom = payload.config.custom?.[ECOMMERCE_CUSTOM_KEY] as { allowLinesWithoutVariant?: unknown } | undefined
+
+  return custom?.allowLinesWithoutVariant === true
+}
+
+/**
+ * The shop-wide settings `findLineProblem` and the cart result need to judge a line that
+ * names no variant.
+ */
+export interface VariantRule {
+  /** The plugin's `allowLinesWithoutVariant` option. */
+  allowLinesWithoutVariant: boolean
+  /** How the `maxQuantity` of each of `variantChoices` is worked out. */
+  maxQuantity: MaxQuantityRule
+}
+
+/** The `VariantRule` of the shop `payload` runs. */
+export const getVariantRule = (payload: Payload): VariantRule => ({
+  allowLinesWithoutVariant: getAllowLinesWithoutVariant(payload),
+  maxQuantity: getMaxQuantityRule(payload),
+})
+
+/**
+ * Tells whether a line for `product` has to name a variant and does not: the product has
+ * variants, the line has none, and the shop does not run with `allowLinesWithoutVariant`.
+ */
+export const isVariantMissing = (product: any, variant: null | string | undefined, rule: VariantRule): boolean =>
+  !variant && !rule.allowLinesWithoutVariant && hasVariants(product)
+
+/**
+ * The variants of `product` a customer can be asked to choose from, each in the shape a
+ * cart result gives the variant of a line: name, unit price, whether it is sold out, and
+ * the most an empty cart could order of it. Stock numbers and SKUs are left out.
+ *
+ * Empty for a product that is not `active`: nothing of a product that is not for sale is
+ * shown to a customer.
+ */
+export const toVariantChoices = (product: any, rule: MaxQuantityRule): CartViewVariant[] => {
+  if (product?.status !== 'active' || !Array.isArray(product.variants)) {
+    return []
+  }
+
+  return product.variants
+    .filter((variant: any) => typeof variant?.name === 'string')
+    .map((variant: { name: string }) => {
+      const target = resolveStockTarget(product, variant.name)
+
+      return {
+        name: variant.name,
+        price: resolveUnitPrice(product, variant.name),
+        available: !target.tracked || target.available > 0,
+        ...maxQuantityOf(rule, target.available),
+      }
+    })
 }
 
 export interface LineProblem {
@@ -115,9 +195,12 @@ export interface LineProblem {
  * while the order still reads as that variant to whoever ships it. A product without
  * variants has no names to match, so every variant name on a line for it is refused.
  *
- * A line without a variant (missing, null or empty) is always accepted, also for a
- * product that has variants: it is the product itself, at the product's price and from
- * the product's stock.
+ * A line without a variant (missing, null or empty) is refused for a product that has
+ * variants, with the variants to choose from in the rejection: it would be sold at the
+ * product's price and from the product's stock, which on such a product are usually
+ * only the fallback for its variants. With the plugin's `allowLinesWithoutVariant`
+ * option it is accepted as the product itself. A product without variants is always
+ * ordered without one.
  *
  * With `requireActive`, a product whose `status` is not `active` is refused first, so
  * that customers cannot buy drafts and archived products they know the id of. The message
@@ -127,7 +210,7 @@ export const findLineProblem = (
   product: any,
   productId: DocumentId,
   variant: null | string | undefined,
-  { requireActive = false }: { requireActive?: boolean } = {},
+  { requireActive = false, variantRule }: { requireActive?: boolean; variantRule: VariantRule },
 ): LineProblem | undefined => {
   if (requireActive && product?.status !== 'active') {
     return {
@@ -137,7 +220,22 @@ export const findLineProblem = (
   }
 
   if (!variant) {
-    return undefined
+    if (!isVariantMissing(product, variant, variantRule)) {
+      return undefined
+    }
+
+    // The title is only used for a product that is for sale: a direct order create also
+    // gets here for a draft, whose name the caller may not be allowed to read.
+    const label = product?.status === 'active' && product?.title ? `"${product.title}"` : `Product ${productId}`
+    return {
+      message: `${label} has variants and the line names none`,
+      rejection: {
+        type: 'line',
+        reason: 'variant_required',
+        product: productId,
+        variantChoices: toVariantChoices(product, variantRule.maxQuantity),
+      },
+    }
   }
 
   const names: unknown[] = (product?.variants || []).map((candidate: { name?: unknown }) => candidate?.name)

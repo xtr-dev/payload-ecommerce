@@ -227,6 +227,14 @@ export default function CartPage() {
                           No longer available. Remove it to check out.
                         </p>
                       )}
+                      {/* A line without a variant, stored before the plugin asked for one. It
+                          cannot be ordered; the product page is where a variant is chosen. */}
+                      {item.availability === 'variant_required' && (
+                        <p className="text-sm font-medium text-red-600 mb-2">
+                          Choose one of {(item.variantChoices ?? []).map(({ name }) => name).join(', ')} on the
+                          product page, then remove this line to check out.
+                        </p>
+                      )}
                       {variantName && (
                         <p className="text-sm text-gray-600 mb-2">
                           <span className="font-medium">Variant:</span> {variantName}

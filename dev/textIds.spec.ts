@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import { buildTextIdsConfig } from './payload.textIds.config.js'
+import { allowLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
 
 /**
  * Runs the plugin with custom text ids on products, coupons and orders (see
@@ -160,6 +161,7 @@ describe.each(modes)('text ids and names in the atomic statements on $name', ({ 
     const warn = vi.spyOn(payload.logger, 'warn')
 
     try {
+      allowLinesWithoutVariant(payload)
       const order = await payload.create({
         collection: 'orders',
         data: {
