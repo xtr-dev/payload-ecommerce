@@ -2,6 +2,7 @@ import type { CollectionConfig } from 'payload'
 
 import type { EcommerceSlugs } from '../lib/slugs.js'
 
+import { PRODUCT_DESCRIPTION_TEXT_FIELD, writeDescriptionText } from '../lib/descriptionText.js'
 import { createSlugHook } from '../lib/slug.js'
 
 export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
@@ -29,6 +30,20 @@ export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
     {
       name: 'description',
       type: 'richText',
+    },
+    {
+      // The text of `description` without its rich text structure, for `getProducts` to
+      // search: a rich text value is JSON, which SQLite matches including its node names,
+      // MongoDB does not match at all and Postgres refuses to compare with text. Written
+      // only by `writeDescriptionText`, and not shown in the admin form because nobody
+      // edits it there.
+      name: PRODUCT_DESCRIPTION_TEXT_FIELD,
+      type: 'text',
+      admin: {
+        description: 'The text of the description, which the product search looks in. Set by the plugin.',
+        hidden: true,
+        readOnly: true,
+      },
     },
     {
       name: 'price',
@@ -152,7 +167,7 @@ export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
     },
   ],
   hooks: {
-    beforeChange: [createSlugHook('title')],
+    beforeChange: [createSlugHook('title'), writeDescriptionText],
     beforeValidate: [
       ({ data }) => {
         if (data && data.price && data.compareAtPrice) {

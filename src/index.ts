@@ -10,6 +10,7 @@ import type { EcommerceCustomConfig, EcommerceSlugs } from './lib/slugs.js'
 import { createCarts, createCategories, createCoupons, createOrders, createProducts } from './collections/index.js'
 import { createEcommerceAccess, defaultIsAdmin } from './lib/access.js'
 import { createDeleteExpiredCartsTask, DELETE_EXPIRED_CARTS_TASK_SLUG } from './lib/cartExpiry.js'
+import { alignDescriptionTextField } from './lib/descriptionText.js'
 import { roundToTwoDecimals } from './lib/money.js'
 import { resolveMaxQuantityCap } from './lib/quantity.js'
 import { DEFAULT_ECOMMERCE_SLUGS, ECOMMERCE_CUSTOM_KEY } from './lib/slugs.js'
@@ -122,6 +123,8 @@ export {
   isCartExpired,
 } from './lib/cartExpiry.js'
 export type { CartCleanupSchedule, DeleteExpiredCartsOptions } from './lib/cartExpiry.js'
+export { backfillProductDescriptionText, PRODUCT_DESCRIPTION_TEXT_FIELD } from './lib/descriptionText.js'
+export type { BackfillProductDescriptionTextOptions } from './lib/descriptionText.js'
 export { resolveUnitPrice } from './lib/pricing.js'
 export type { PricedProduct } from './lib/pricing.js'
 export { slugify } from './lib/slug.js'
@@ -331,7 +334,7 @@ export const payloadEcommerce =
         categories: build('categories'),
         coupons: build('coupons'),
         orders: build('orders'),
-        products: build('products'),
+        products: alignDescriptionTextField(build('products')),
       }
     }
 

@@ -11,6 +11,7 @@ import type { EcommerceSlugs } from './slugs.js'
 
 import { resolveLocalApiAccess } from './access.js'
 import { adjustStock } from './atomic.js'
+import { hasDescriptionTextField, PRODUCT_DESCRIPTION_TEXT_FIELD } from './descriptionText.js'
 import { toDocumentId } from './ids.js'
 import { resolveUnitPrice } from './pricing.js'
 import type { MaxQuantityRule } from './quantity.js'
@@ -52,9 +53,11 @@ export interface GetProductsParams extends ProductStatusOptions {
   minPrice?: number
   maxPrice?: number
   /**
-   * Text to look for in the product's title and SKU (case-insensitive, anywhere in the
-   * value). The description is searched as well on databases that can match text inside a
-   * rich text value; Postgres cannot, see `getProducts`.
+   * Text to look for in the product's title, SKU and description (case-insensitive,
+   * anywhere in the value). The description is searched through `descriptionText`, the
+   * plain-text copy the products collection keeps of it, so a product that was last saved
+   * before that field existed is not found by its description until it is saved again or
+   * `backfillProductDescriptionText` has run.
    */
   search?: string
   limit?: number
@@ -384,13 +387,11 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
     if (search) {
       where.or = [{ title: { contains: search } }, { sku: { contains: search } }]
 
-      // The description is a rich text field. Postgres stores it as jsonb, which has no
-      // "contains text" operator: with the description in the query the database rejects
-      // the whole statement ("operator does not exist: jsonb ~~* unknown") and every search
-      // fails. So on Postgres the search covers the title and the SKU only. Other adapters
-      // keep matching the description as stored (SQLite keeps it as JSON text).
-      if (payload.db.name !== 'postgres') {
-        where.or.push({ description: { contains: search } })
+      // The description is searched through its plain-text copy, which is an ordinary
+      // text column on every database. A host can have removed the field from the
+      // collection, and a query that names a field the collection lacks fails.
+      if (hasDescriptionTextField(payload.collections[productsSlug].config.fields)) {
+        where.or.push({ [PRODUCT_DESCRIPTION_TEXT_FIELD]: { contains: search } })
       }
     }
 

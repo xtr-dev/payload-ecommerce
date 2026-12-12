@@ -3,6 +3,7 @@ import type { Payload } from 'payload'
 import { BasePayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
+import { backfillProductDescriptionText } from '../src/index.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import { buildTextIdsConfig } from './payload.textIds.config.js'
 import { allowLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
@@ -323,6 +324,23 @@ describe.each(modes)('text ids and names in the atomic statements on $name', ({ 
       expectNoFallback(warn)
     } finally {
       warn.mockRestore()
+    }
+  })
+
+  test('backfillProductDescriptionText walks products with text ids in batches', async () => {
+    const ids = ['backfill b', "backfill 'a'", 'backfill-C']
+    for (const id of ids) {
+      await payload.create({
+        collection: 'products',
+        data: { id, description: `Text of ${id}`, price: 1, status: 'active', title: `Product ${id}` },
+      })
+      await payload.db.updateOne({ collection: 'products', data: { descriptionText: null }, where: { id: { equals: id } } })
+    }
+    const total = (await payload.count({ collection: 'products' })).totalDocs
+
+    expect(await backfillProductDescriptionText(payload, { batchSize: 1 })).toEqual({ checked: total, updated: 3 })
+    for (const id of ids) {
+      expect((await payload.findByID({ id, collection: 'products' })).descriptionText).toBe(`Text of ${id}`)
     }
   })
 

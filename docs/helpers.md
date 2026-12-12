@@ -345,7 +345,26 @@ To find a product by slug, use `payload.find({ collection: 'products', where: { 
 
 `allowAnyStatus` has to be the boolean `true`. A value from a query string or a form is text, so `?status=draft&allowAnyStatus=true` passed on to `getProducts` as it came in is refused like `?status=draft` alone. This holds for helpers created with `overrideAccess: false` as well: a shop admin's helpers return drafts only with the option. Set it in server code that is meant to see products that are not for sale, and do not copy it from a request.
 
-`getProducts({ search })` looks for the text in the title and the SKU, ignoring case. On SQLite and MongoDB the query also includes the description field as stored. On Postgres it does not, because Postgres stores rich text as `jsonb` and cannot match it against text.
+`getProducts({ search })` looks for the text in the title, the SKU and the description, ignoring case, anywhere in the value. It works the same on SQLite, Postgres and MongoDB. The description is searched through `descriptionText`, the [plain-text copy](collections.md#the-plain-text-copy-of-the-description) the products collection keeps of it, so the text has to occur in the description as one run: `oak table` does not find "table of solid oak".
+
+### Filling `descriptionText` for existing products
+
+A product that was last saved before `descriptionText` existed (0.6.1 and earlier) has no copy, and `getProducts({ search })` finds it by its title and SKU only. Its next save writes the copy. To fill it for all products at once, run this once after the upgrade, from a script or a migration:
+
+```typescript
+import { backfillProductDescriptionText } from '@xtr-dev/payload-ecommerce'
+
+const { checked, updated } = await backfillProductDescriptionText(payload)
+```
+
+It reads every product in batches of 100 (`{ batchSize }` changes that) and writes the ones whose copy differs from the text of their description, so a second run writes nothing. The write goes straight to the database adapter:
+
+- No collection or field hook runs, yours included, and no access rule is checked.
+- `updatedAt` keeps its value.
+- No version is created. On a collection with versions, the stored versions stay as they are and the published product gets the copy.
+- With a localized description, every locale is filled.
+
+`{ req }` runs it in the transaction of that request, and `{ productsSlug }` names another collection than the one the plugin was configured with. A product that is saved while its batch is being processed can get the text of the description it had before that save, which its next save corrects.
 
 The inventory helpers are for stock movements that are not orders. Orders move stock themselves.
 
@@ -388,6 +407,7 @@ The return type of a cart helper and of `validateCoupon` follows the option: the
 | `DEFAULT_MAX_QUANTITY_CAP` | `10`, the `maxQuantityCap` a shop has when it does not set the option |
 | `getRoundMoney(payload)`, `roundToTwoDecimals` | The configured rounding function, and the default |
 | `deleteExpiredCarts(payload, options?)`, `isCartExpired(cart)`, `CART_LIFETIME_DAYS` | See [Cart expiry and cleanup](#cart-expiry-and-cleanup) |
+| `backfillProductDescriptionText(payload, options?)`, `PRODUCT_DESCRIPTION_TEXT_FIELD` | Fills the plain-text copy of the description for products saved before it existed, and the name of that field (`'descriptionText'`). See [Filling `descriptionText` for existing products](#filling-descriptiontext-for-existing-products) |
 | `getOrderRejection(error)`, `OrderRejectedError` | See [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md) |
 | `useEcommerce` | Deprecated name of `getEcommerce` |
 
