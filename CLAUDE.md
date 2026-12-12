@@ -23,6 +23,7 @@ pnpm typecheck:dev    # Type-check the demo app in dev/ against the built declar
 pnpm typecheck:specs  # Type-check dev/*.spec.ts and what they import, without the demo's generated Local API types (dev/tsconfig.specs.json)
 pnpm test:types       # Compile dev/type-tests against the built declarations in dist
 pnpm lint             # Run ESLint
+pnpm knip             # Report unused files, exports and dependencies, for the whole repository and for src/ alone (knip.jsonc)
 pnpm test             # Integration tests (vitest run) on SQLite
 pnpm test:mongo       # Same tests on a MongoDB replica set (in memory unless DATABASE_URI names one)
 pnpm test:postgres    # Same tests on a Postgres server; needs DATABASE_URI (see CONTRIBUTING.md)
