@@ -2,7 +2,8 @@
 
 # Packs the package, installs the tarball into an empty ESM project and imports every
 # subpath in the published `exports` map, so an export that points at a file missing
-# from the tarball fails here instead of in a consumer's build.
+# from the tarball fails here instead of in a consumer's build. Also fails when the
+# tarball holds a declaration map.
 
 set -eu
 
@@ -30,7 +31,7 @@ ln -s "$repository_directory/node_modules/payload" node_modules/payload
 
 node --input-type=module --eval '
   import { existsSync } from "node:fs"
-  import { readFile } from "node:fs/promises"
+  import { readdir, readFile } from "node:fs/promises"
   import { join } from "node:path"
 
   const packageDirectory = "node_modules/@xtr-dev/payload-ecommerce"
@@ -56,6 +57,15 @@ node --input-type=module --eval '
     if (!existsSync(join(packageDirectory, packageJson[field]))) {
       throw new Error(`"${field}" points at ${packageJson[field]}, which is not in the tarball`)
     }
+  }
+
+  // A declaration map (`.d.ts.map`) points an editor from a declaration to its TypeScript
+  // source in src/, which is not published, so "go to definition" would open a file that
+  // does not exist. The source maps of the JavaScript (`.js.map`) embed their source and stay.
+  const packedFiles = await readdir(join(packageDirectory, "dist"), { recursive: true })
+  const declarationMaps = packedFiles.filter((file) => file.endsWith(".d.ts.map"))
+  if (declarationMaps.length > 0) {
+    throw new Error(`The tarball holds declaration maps, which point at unpublished sources: ${declarationMaps.join(", ")}`)
   }
 
   const importSpecifiers = publishedSubpaths.map((subpath) =>
