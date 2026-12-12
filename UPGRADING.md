@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.8.0
 
 - **Breaking: `createDeleteExpiredCartsTask` is no longer exported.** It built the jobs task that deletes expired carts, for a host that added the task to `jobs.tasks` itself. Set the plugin option `cartCleanupTask` instead, which registers the same task under the same slug (`ecommerce-delete-expired-carts`, exported as `DELETE_EXPIRED_CARTS_TASK_SLUG`):
 
