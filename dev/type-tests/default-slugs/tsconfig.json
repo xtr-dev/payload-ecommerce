@@ -12,5 +12,5 @@
     "target": "ES2022",
     "types": []
   },
-  "files": ["check.ts", "../../payload-types.ts"]
+  "files": ["check.ts", "../../payload-types.ts", "../../payload-local-api.ts"]
 }

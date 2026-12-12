@@ -79,7 +79,7 @@ describe.each(modes)('text ids and names in the atomic statements on $name', ({ 
     return (await db.execute({ db: session, drizzle: db.drizzle, raw })).rows
   }
 
-  const stockOf = async (productId: string) => {
+  const stockOf = async (productId: number | string) => {
     const product = await payload.findByID({ id: productId, collection: 'products', depth: 0 })
     return {
       price: product.price,
@@ -93,7 +93,7 @@ describe.each(modes)('text ids and names in the atomic statements on $name', ({ 
     }
   }
 
-  const usageOf = async (couponId: string) =>
+  const usageOf = async (couponId: number | string) =>
     (await payload.findByID({ id: couponId, collection: 'coupons', depth: 0 })).usageCount ?? 0
 
   const createProduct = async (id: string, variants: string[] = []) =>

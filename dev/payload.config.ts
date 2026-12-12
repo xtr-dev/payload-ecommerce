@@ -285,6 +285,12 @@ export default buildConfig({
     // Types are regenerated explicitly with `pnpm generate:types`; generating them on every
     // config load would rewrite dev/payload-types.ts during test and dev runs.
     autoGenerate: false,
+    // The generated file only describes the collections. The statement that applies those
+    // types to Payload's Local API (`declare module 'payload'`) is in payload-generated.d.ts,
+    // so that a program can read the generated interfaces without the Local API being typed
+    // for the SQLite demo: the integration tests import this config and the seed, and run
+    // on three databases and with renamed slugs (see tsconfig.specs.json).
+    declare: false,
     outputFile: path.resolve(dirname, 'payload-types.ts'),
   },
 })
