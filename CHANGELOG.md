@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.6.1](https://github.com/xtr-dev/payload-ecommerce/compare/v0.6.0...v0.6.1) - 2026-12-12
+
+### Fixes
+- **dev:** product card asks for a variant instead of adding the bare product ([#59](https://github.com/xtr-dev/payload-ecommerce/issues/59)) ([7e268e6](https://github.com/xtr-dev/payload-ecommerce/commit/7e268e68d0af52d37d85e8cce2a45fc7418f5c76))
+- **dev:** type-check the demo app and run the check in CI ([#58](https://github.com/xtr-dev/payload-ecommerce/issues/58)) ([ff0c6ac](https://github.com/xtr-dev/payload-ecommerce/commit/ff0c6acd1b473562a46a2550909aab01c8d0d576))
+- retry MongoDB write conflicts in createOrderFromCart, six-digit order numbers ([#57](https://github.com/xtr-dev/payload-ecommerce/issues/57)) ([2540cec](https://github.com/xtr-dev/payload-ecommerce/commit/2540cec10dfafb1c341754678f6eabd4544c9073))
+
+### Other
+- name the 0.6.1 section in the upgrade guide ([#60](https://github.com/xtr-dev/payload-ecommerce/issues/60)) ([6422d37](https://github.com/xtr-dev/payload-ecommerce/commit/6422d373178a90fb8a912e22ae577097d2ce5e92))
+
 ## [0.6.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.5.0...v0.6.0) - 2026-12-11
 
 ### Breaking

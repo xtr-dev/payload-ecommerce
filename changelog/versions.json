@@ -3,6 +3,78 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.6.1",
+      "date": "2026-12-12",
+      "commit": "6422d37",
+      "breaking": false,
+      "groups": {
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": "dev",
+            "description": "product card asks for a variant instead of adding the bare product (#59)",
+            "commit": "7e268e6",
+            "hash": "7e268e68d0af52d37d85e8cce2a45fc7418f5c76",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": "dev",
+            "description": "type-check the demo app and run the check in CI (#58)",
+            "commit": "ff0c6ac",
+            "hash": "ff0c6acd1b473562a46a2550909aab01c8d0d576",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "retry MongoDB write conflicts in createOrderFromCart, six-digit order numbers (#57)",
+            "commit": "2540cec",
+            "hash": "2540cec10dfafb1c341754678f6eabd4544c9073",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "name the 0.6.1 section in the upgrade guide (#60)",
+            "commit": "6422d37",
+            "hash": "6422d373178a90fb8a912e22ae577097d2ce5e92",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "version": "0.6.0",
       "date": "2026-12-11",
       "commit": "1c02dc8",
