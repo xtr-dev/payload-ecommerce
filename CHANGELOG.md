@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.6.1...v0.7.0) - 2026-12-12
+
+### Breaking
+- search the product description through a plain-text copy on every database ([#63](https://github.com/xtr-dev/payload-ecommerce/issues/63)) ([3191e0f](https://github.com/xtr-dev/payload-ecommerce/commit/3191e0f9938efbbfba978e3571a6713690701e4f))
+- refuse a cart or order line without a variant for a product that has variants ([#61](https://github.com/xtr-dev/payload-ecommerce/issues/61)) ([3c93ca0](https://github.com/xtr-dev/payload-ecommerce/commit/3c93ca0929525442e8ae5108bcd0ce1d997c70ac))
+
+### Other
+- name the 0.7.0 section in the upgrade guide ([#64](https://github.com/xtr-dev/payload-ecommerce/issues/64)) ([56b927b](https://github.com/xtr-dev/payload-ecommerce/commit/56b927be9a9704ba10ac3646ceb077a01874ef4e))
+- type-check the integration tests in pnpm typecheck ([#62](https://github.com/xtr-dev/payload-ecommerce/issues/62)) ([ce8aaa1](https://github.com/xtr-dev/payload-ecommerce/commit/ce8aaa1a263e1009abcf9d0fee55c33987ddbb92))
+
 ## [0.6.1](https://github.com/xtr-dev/payload-ecommerce/compare/v0.6.0...v0.6.1) - 2026-12-12
 
 ### Fixes

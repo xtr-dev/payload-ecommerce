@@ -3,6 +3,110 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.7.0",
+      "date": "2026-12-12",
+      "commit": "56b927b",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "search the product description through a plain-text copy on every database (#63)",
+            "commit": "3191e0f",
+            "hash": "3191e0f9938efbbfba978e3571a6713690701e4f",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "refuse a cart or order line without a variant for a product that has variants (#61)",
+            "commit": "3c93ca0",
+            "hash": "3c93ca0929525442e8ae5108bcd0ce1d997c70ac",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "search the product description through a plain-text copy on every database (#63)",
+            "commit": "3191e0f",
+            "hash": "3191e0f9938efbbfba978e3571a6713690701e4f",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "refuse a cart or order line without a variant for a product that has variants (#61)",
+            "commit": "3c93ca0",
+            "hash": "3c93ca0929525442e8ae5108bcd0ce1d997c70ac",
+            "author": "Bas",
+            "breaking": true,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "name the 0.7.0 section in the upgrade guide (#64)",
+            "commit": "56b927b",
+            "hash": "56b927be9a9704ba10ac3646ceb077a01874ef4e",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          },
+          {
+            "type": "test",
+            "scope": null,
+            "description": "type-check the integration tests in pnpm typecheck (#62)",
+            "commit": "ce8aaa1",
+            "hash": "ce8aaa1a263e1009abcf9d0fee55c33987ddbb92",
+            "author": "Bas",
+            "breaking": false,
+            "notes": [
+              {
+                "title": "Co-authored-by",
+                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "version": "0.6.1",
       "date": "2026-12-12",
       "commit": "6422d37",
