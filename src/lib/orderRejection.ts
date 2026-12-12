@@ -2,6 +2,7 @@ import type { PayloadRequest } from 'payload'
 
 import { ValidationError } from 'payload'
 
+import type { CartViewVariant } from './cartView.js'
 import type { CouponRefusalReason } from './coupons.js'
 import type { DocumentId } from './relationships.js'
 
@@ -42,8 +43,8 @@ export interface StockOrderRejection {
 
 /**
  * A cart or order line that was refused because of what it asks for, whatever the stock:
- * a variant the product does not have, a product that is not for sale, or a quantity the
- * shop does not sell in.
+ * a variant the product does not have, no variant where the product has some, a product
+ * that is not for sale, or a quantity the shop does not sell in.
  */
 export interface LineOrderRejection {
   type: 'line'
@@ -51,6 +52,8 @@ export interface LineOrderRejection {
    * - `unknown_variant`: the line names a variant that is not, character for character,
    *   the `name` of one of the product's variants. A product without variants has none,
    *   so any variant name on a line for it is unknown.
+   * - `variant_required`: the line names no variant and the product has variants. Never
+   *   given when the plugin runs with `allowLinesWithoutVariant: true`.
    * - `product_unavailable`: the product's `status` is not `active` (a draft or an
    *   archived product), or no product has this id. Only carts and `createOrderFromCart`
    *   refuse for this reason.
@@ -58,7 +61,7 @@ export interface LineOrderRejection {
    *   the plugin's `allowFractionalQuantities` option it is not a number above 0 with at
    *   most six decimals.
    */
-  reason: 'invalid_quantity' | 'product_unavailable' | 'unknown_variant'
+  reason: 'invalid_quantity' | 'product_unavailable' | 'unknown_variant' | 'variant_required'
   /** Id of the product of the refused line. */
   product: DocumentId
   /**
@@ -72,6 +75,13 @@ export interface LineOrderRejection {
    * not a number.
    */
   quantity?: number
+  /**
+   * The product's variants, for asking the customer which one they want: each with its
+   * `name`, unit `price`, `available` (not sold out) and `maxQuantity`, as on a cart
+   * line's `variant`. Only set when `reason` is `variant_required`. Empty when the product
+   * is not `active`, which only a direct order create can meet.
+   */
+  variantChoices?: CartViewVariant[]
 }
 
 /**

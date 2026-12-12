@@ -20,7 +20,7 @@ import { CART_LINE_TITLE_FIELD } from '../lib/cartView.js'
 import { calculateLineTotal, getRoundMoney } from '../lib/money.js'
 import { OrderRejectedError } from '../lib/orderRejection.js'
 import { resolveUnitPrice } from '../lib/pricing.js'
-import { findLineProblem } from '../lib/products.js'
+import { findLineProblem, getVariantRule } from '../lib/products.js'
 import { findQuantityProblem, getAllowFractionalQuantities } from '../lib/quantity.js'
 import { getRelationshipId } from '../lib/relationships.js'
 import { dropForeignRowIds } from '../lib/rowIds.js'
@@ -231,6 +231,7 @@ export const createCarts = (
           // createOrderFromCart checks every line when the cart is ordered.
           const storedLines: unknown[] = operation === 'update' ? originalDoc?.items || [] : []
           const allowFractions = getAllowFractionalQuantities(req.payload)
+          const variantRule = getVariantRule(req.payload)
 
           let subtotal = 0
           for (const item of data.items) {
@@ -245,14 +246,27 @@ export const createCarts = (
             const isStoredLine = storedLines.some((line) =>
               isSameCartLine(line as StoredCartLine, productId, item.variant),
             )
+            const keepsStoredQuantity = storedLines.some(
+              (line) =>
+                isSameCartLine(line as StoredCartLine, productId, item.variant) &&
+                (line as { quantity?: unknown }).quantity === item.quantity,
+            )
             // A product that could not be loaded (no product has this id, or the id is
             // not valid for the database) is refused here like one that is not for sale.
             // Left to the database, the save would fail on Postgres and SQLite with the
             // error of a broken reference, after the cart's stored lines were already
             // replaced, and MongoDB would store a line that no order can be made from.
-            const problem = isStoredLine
-              ? undefined
-              : findLineProblem(product, productId, item.variant, { requireActive: true })
+            //
+            // A stored line is only checked when this save changes its quantity, and then
+            // only for a missing variant: a line without one, stored before a product
+            // that has variants needed one named, stays in the cart until the customer
+            // removes it, but cannot be given another quantity. It is skipped once the
+            // product is not for sale, which is the checkout's refusal to give.
+            const problem = !isStoredLine
+              ? findLineProblem(product, productId, item.variant, { requireActive: true, variantRule })
+              : !keepsStoredQuantity && !item.variant && product?.status === 'active'
+                ? findLineProblem(product, productId, item.variant, { variantRule })
+                : undefined
             if (problem) {
               // Thrown before the subtotal is set, so the answer to a refused line never
               // contains the price of a product the customer is not allowed to see.
@@ -270,11 +284,6 @@ export const createCarts = (
             // reason given above: a cart that holds 1.5 units from before the shop sold
             // whole units only must still take other changes, among them the one that
             // corrects that line.
-            const keepsStoredQuantity = storedLines.some(
-              (line) =>
-                isSameCartLine(line as StoredCartLine, productId, item.variant) &&
-                (line as { quantity?: unknown }).quantity === item.quantity,
-            )
             // A missing quantity is left to the field, which is required.
             const quantityProblem =
               keepsStoredQuantity || item.quantity === undefined || item.quantity === null

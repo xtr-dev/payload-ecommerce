@@ -1,6 +1,6 @@
 import type { CollectionConfig, Field, PayloadRequest } from 'payload'
 import type { PayloadEcommerceConfig } from '../index.js'
-import { describeStockShortage, findLineProblem, resolveStockTarget } from '../lib/products.js'
+import { describeStockShortage, findLineProblem, getVariantRule, resolveStockTarget } from '../lib/products.js'
 import { hasActiveTransaction } from '@xtr-dev/payload-tx'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../lib/atomic.js'
 import { evaluateCoupon, RELEASED_ORDER_STATUSES } from '../lib/coupons.js'
@@ -633,19 +633,21 @@ export const createOrders = (
 
             const lineProducts = await loadLineProducts(req, productsSlug, data.items || [])
 
-            // A variant name has to be one the product really has (see findLineProblem).
+            // A variant name has to be one the product really has, and a product that has
+            // variants needs one named (see findLineProblem).
             // This is checked for every new order, also one that holds no stock: the line
             // is stored as written and read by whoever fulfils or refunds the order. The
             // product's status is not checked here, so that an admin or server code can
             // still record an order for a product that is no longer on sale; carts and
             // createOrderFromCart are where customers are kept to active products.
+            const variantRule = getVariantRule(req.payload)
             for (const line of (data.items || []) as OrderLine[]) {
               const productId = getRelationshipId(line.product)
               const product = productId === undefined ? undefined : lineProducts.get(String(productId))
               const problem =
                 productId === undefined || !product
                   ? undefined
-                  : findLineProblem(product, productId, line.variant)
+                  : findLineProblem(product, productId, line.variant, { variantRule })
               if (problem) {
                 throw new OrderRejectedError({
                   collection: collection.slug,

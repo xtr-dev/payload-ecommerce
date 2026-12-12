@@ -208,3 +208,46 @@ export const findQuantityProblem = (
     },
   }
 }
+
+/**
+ * How `maxQuantity` is worked out for one cart result: the plugin's cap, or `false` when
+ * the host switched the field off, and whether the shop sells fractions of a unit.
+ */
+export interface MaxQuantityRule {
+  allowFractions: boolean
+  cap: false | number
+}
+
+/**
+ * The `maxQuantity` property of a line, product or variant, as an object to spread into
+ * it: empty when the host switched the field off, so the key is then absent rather than
+ * `undefined`.
+ *
+ * `available` is the stock the line can draw from (`Infinity` when it draws from no stock
+ * number, 0 when it cannot be ordered at all) and `claimedByOtherLines` what the rest of
+ * the cart takes from the same number. Stock that is not tracked reports the cap, the
+ * same as stock above the cap: a customer cannot tell the two apart, and a storefront
+ * always has a number for its quantity selector.
+ */
+export const maxQuantityOf = (
+  rule: MaxQuantityRule,
+  available: number,
+  claimedByOtherLines = 0,
+): { maxQuantity?: number } => {
+  if (rule.cap === false) {
+    return {}
+  }
+  if (available === Infinity) {
+    return { maxQuantity: rule.cap }
+  }
+
+  return {
+    maxQuantity: Math.min(rule.cap, largestOrderableQuantity(available, claimedByOtherLines, rule.allowFractions)),
+  }
+}
+
+/** The `MaxQuantityRule` of the shop `payload` runs: its `maxQuantityCap` and whether it sells fractions. */
+export const getMaxQuantityRule = (payload: Payload): MaxQuantityRule => ({
+  allowFractions: getAllowFractionalQuantities(payload),
+  cap: getMaxQuantityCap(payload),
+})

@@ -13,6 +13,7 @@ import {
 } from '../src/index.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import config from './payload.renamed.config.js'
+import { allowLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
 import { createPlaceholderImage } from './seed-data/placeholderImage.js'
 
 /**
@@ -139,6 +140,7 @@ describe('renamed collections', () => {
     })
 
     const sessionId = 'renamed-session'
+    allowLinesWithoutVariant(payload)
     await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId })
     const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
     // The cart's subtotal hook loaded the product from the renamed products collection.
@@ -305,6 +307,7 @@ describe('renamed collections', () => {
         collection: 'vouchers',
         data: { code: 'RENAMEDATOMIC', status: 'active', type: 'fixed', usageLimit: 1, value: 1 },
       })
+      allowLinesWithoutVariant(payload)
       const order = await payload.create({
         collection: 'shopOrders',
         data: {
@@ -487,6 +490,7 @@ describe('customer-safe results of the cart and coupon helpers', () => {
     const sessionId = `safe-cart-session-${run}`
 
     await carts.addToCart({ productId: product.id, quantity: 2, sessionId, variant: 'Large' })
+    allowLinesWithoutVariant(payload)
     const cart = await carts.addToCart({ productId: product.id, quantity: 1, sessionId })
     await payload.update({ id: cart.id, collection: 'baskets', data: { staffRemark: 'called about delivery' } })
 
@@ -610,6 +614,7 @@ describe('customer-safe results of the cart and coupon helpers', () => {
     const sessionId = `full-cart-session-${run}`
     const params = { productId: product.id, quantity: 1, sessionId }
 
+    allowLinesWithoutVariant(payload)
     const full = await carts.addToCart(params, { fullDocument: true })
     expect(full.sessionId).toBe(sessionId)
     expect(full.expiresAt).toEqual(expect.any(String))
@@ -648,6 +653,7 @@ describe('customer-safe results of the cart and coupon helpers', () => {
     const archived = await createShopProduct('Availability Archived Product', { variants: [] })
     const sessionId = `availability-session-${run}`
 
+    allowLinesWithoutVariant(payload)
     await carts.addToCart({ productId: product.id, quantity: 5, sessionId })
     await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Large' })
     await carts.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'Small' })
@@ -712,6 +718,7 @@ describe('customer-safe results of the cart and coupon helpers', () => {
       user: { ...customer, collection: 'customers' },
     })
 
+    allowLinesWithoutVariant(payload)
     const cart = await asCustomer.cart.addToCart({ productId: product.id, quantity: 1, userId: customer.id })
     expect(Object.keys(cart).sort()).toEqual(['id', 'items', 'subtotal'])
     expect(cart.items[0]).toMatchObject({ availability: 'available', product: { title: product.title }, total: 1250 })
@@ -792,6 +799,7 @@ describe('customer-safe results of the cart and coupon helpers', () => {
     })
     const sessionId = `safe-checkout-session-${run}`
 
+    allowLinesWithoutVariant(payload)
     const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId })
     const preview = await ecommerce.coupons.validateCoupon({
       cartTotal: cart.subtotal,

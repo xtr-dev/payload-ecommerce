@@ -28,7 +28,7 @@ import { isOrderNumberCollision, isTransientWriteConflict, ORDER_NUMBER_ATTEMPTS
 import { OrderRejectedError } from './orderRejection.js'
 import { toOrderResults } from './orderResult.js'
 import { resolveUnitPrice } from './pricing.js'
-import { findLineProblem } from './products.js'
+import { findLineProblem, getVariantRule } from './products.js'
 import { findQuantityProblem, getAllowFractionalQuantities } from './quantity.js'
 import { getRelationshipId } from './relationships.js'
 import { calculateOrderTotal } from './totals.js'
@@ -392,8 +392,13 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       // The cart refuses such lines when they are added, but a product can be archived
       // or deleted and a variant renamed or removed while it sits in a cart. The order is
       // refused rather than created without the line, so the customer sees what changed.
-      // A product that no longer exists is refused like one that is not for sale.
-      const problem = findLineProblem(product, productId, item.variant, { requireActive: true })
+      // A product that no longer exists is refused like one that is not for sale. A line
+      // without a variant for a product that has variants can only be one the cart held
+      // before such lines were refused, or one written while the plugin's hooks were off.
+      const problem = findLineProblem(product, productId, item.variant, {
+        requireActive: true,
+        variantRule: getVariantRule(payload),
+      })
       if (problem) {
         throw new OrderRejectedError({
           collection: ordersSlug,

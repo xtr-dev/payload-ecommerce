@@ -16,22 +16,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Product ID is required' }, { status: 400 });
     }
 
-    // The plugin accepts a line without a variant for a product that has variants, and
-    // prices it at the product's own price. This shop sells such a product only as one of
-    // its variants, so the route asks for the choice; the names let a client offer it.
-    if (variant === undefined || variant === null || variant === '') {
-      // getProduct throws for an id no product on sale has. That case is left to
-      // addToCart below, which refuses the line with its own reason.
-      const product = await ecommerce.products.getProduct(productId).catch(() => null);
-      const variantNames = (product?.variants ?? []).map(({ name }) => name);
-      if (variantNames.length > 0) {
-        return NextResponse.json(
-          { error: 'Choose a variant of this product', code: 'variant_required', variants: variantNames },
-          { status: 400 }
-        );
-      }
-    }
-
     // The demo has no sign-in, so every visitor is a guest whose cart is found by the
     // random session id in their cookie. A first-time visitor gets a new id here, and the
     // cookie is set on the response below.
@@ -55,8 +39,10 @@ export async function POST(request: Request) {
     return response;
   } catch (error: any) {
     // A line the plugin refuses (a quantity that is not a whole number, a variant the
-    // product does not have, a product that is not for sale) is the request's mistake,
-    // not the server's, so it is answered with 400 and the machine-readable reason.
+    // product does not have, no variant for a product that has some, a product that is
+    // not for sale) is the request's mistake, not the server's, so it is answered with
+    // 400 and the machine-readable reason. For `variant_required` the reason holds the
+    // variants to offer as `variantChoices`.
     const rejection = getOrderRejection(error);
     if (rejection?.type === 'line') {
       return NextResponse.json({ error: error.message, rejection }, { status: 400 });

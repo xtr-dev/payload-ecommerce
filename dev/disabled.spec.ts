@@ -3,7 +3,7 @@ import type { Payload } from 'payload'
 import { getPayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
-import { getEcommerce } from '../src/index.js'
+import { getEcommerce, getOrderRejection } from '../src/index.js'
 import config from './payload.disabled.config.js'
 
 /**
@@ -62,5 +62,33 @@ describe('the plugin with disabled: true', () => {
     expect((await payload.findByID({ id: product.id, collection: 'products' })).inventory.quantity).toBe(5)
     // The helper itself empties the cart.
     expect((await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).items).toEqual([])
+  })
+  // The carts collection has no hook to refuse the line, so the helper that makes the
+  // order is the only check left.
+  test('a line without a variant is stored by addToCart, shown as variant_required and refused at checkout', async () => {
+    const product = await payload.create({
+      collection: 'products',
+      data: {
+        price: 10,
+        slug: 'disabled-variants',
+        status: 'active',
+        title: 'Disabled Variants',
+        variants: [{ name: 'Large', price: 12 }],
+      },
+    })
+    const ecommerce = getEcommerce(payload)
+    const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId: 'disabled-variants' })
+
+    expect(cart.items[0]).toMatchObject({
+      availability: 'variant_required',
+      total: 0,
+      variantChoices: [{ name: 'Large', available: true, maxQuantity: 10, price: 12 }],
+    })
+
+    const refused = await ecommerce.orders
+      .createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
+      .catch((thrown) => thrown)
+    expect(getOrderRejection(refused)).toMatchObject({ type: 'line', reason: 'variant_required', product: product.id })
+    expect((await payload.count({ collection: 'orders' })).totalDocs).toBe(1)
   })
 })

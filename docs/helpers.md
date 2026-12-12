@@ -26,9 +26,9 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 
 | Helper | Arguments | Returns | Throws |
 | --- | --- | --- | --- |
-| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }`, `{ fullDocument }?` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `OrderRejectedError` for a quantity that is not a whole number of at least 1 (`invalid_quantity`), for a variant the product does not have, a product that does not exist or is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)), or a cart that is being checked out |
+| `addToCart` | `{ productId: Id, quantity: number, variant?: string, userId?: Id, sessionId?: string }`, `{ fullDocument }?` | The cart. Creates one when the owner has none or it has expired. Adds to the quantity of an existing line for the same product and variant | `Either userId or sessionId is required`; a Payload `OrderRejectedError` for a quantity that is not a whole number of at least 1 (`invalid_quantity`), for a variant the product does not have, for no variant when the product has variants (`variant_required`), a product that does not exist or is not `active` (see [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused)), or a cart that is being checked out |
 | `getCart` | `(userId?: Id, sessionId?: string, { fullDocument }?)` | The owner's most recently changed cart that has not expired, or `null`. For a guest: `getCart(undefined, sessionId)` | `Either userId or sessionId is required` |
-| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }`, `{ fullDocument }?` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart`, `OrderRejectedError` for a quantity above 0 that is not a whole number (`invalid_quantity`) and for a cart that is being checked out |
+| `updateCartItem` | `{ cartId: Id, productId: Id, quantity: number, variant?: string, owner?: CartOwner }`, `{ fullDocument }?` | The cart. Sets the quantity of that line; 0 or less removes it | `Cart not found` (missing, expired, or not the `owner`'s), `Item not found in cart`, `OrderRejectedError` for a quantity above 0 that is not a whole number (`invalid_quantity`), for a `variant_required` line (it can only be removed) and for a cart that is being checked out |
 | `removeFromCart` | `{ cartId: Id, productId: Id, variant?: string, owner?: CartOwner }`, `{ fullDocument }?` | The cart. Does nothing when the cart has no such line | `Cart not found`, `OrderRejectedError` for a cart that is being checked out, unless the line is its last |
 | `clearCart` | `(cartId: Id, owner?: CartOwner, { fullDocument }?)` | The cart, with no lines | `Cart not found` |
 | `deleteExpiredCarts` | `({ now?: Date, req? })` | `{ deleted: number }`. The same function as the exported `deleteExpiredCarts(payload, options?)`, bound to this `payload` | An error listing the carts that could not be deleted |
@@ -59,7 +59,8 @@ interface CartViewLine {
   quantity: number
   unitPrice: number // one unit at the current price, the variant's own price included
   total: number // unitPrice × quantity, rounded with roundMoney
-  availability: 'available' | 'insufficient_stock' | 'out_of_stock' | 'unavailable'
+  availability: 'available' | 'insufficient_stock' | 'out_of_stock' | 'unavailable' | 'variant_required'
+  variantChoices?: CartViewVariant[] // only on a variant_required line: the variants to choose from
   maxQuantity?: number // the highest quantity this line can be ordered in now, at most maxQuantityCap
 }
 
@@ -70,8 +71,8 @@ interface CartViewProduct {
   price?: number // the product's own price
   image?: OrderLineImage // the product's first picture, absent when it has none
   categories?: Id[] // ids, for validateCoupon's categoryIds
-  available: boolean // for sale and, bought without a variant, not sold out
-  maxQuantity?: number // what an empty cart could order of the product without a variant
+  available: boolean // for sale and the product's own stock is not sold out
+  maxQuantity?: number // what an empty cart could order from the product's own stock
 }
 
 interface CartViewVariant {
@@ -90,10 +91,13 @@ interface CartViewVariant {
 | `insufficient_stock` | There is stock, but less than the line's quantity |
 | `out_of_stock` | There is no stock |
 | `unavailable` | The product was deleted, is not `active`, cannot be read by the user the helpers run as, or no longer has the line's variant |
+| `variant_required` | The product is for sale and has variants, and the line names none. Not given with the option `allowLinesWithoutVariant: true` |
 
 Stock is read when the result is built and is not reserved, so a line that is `available` can still be rejected when the order is created.
 
 An `unavailable` line has `unitPrice` 0 and `total` 0, and adds nothing to `subtotal`. When the product itself is not for sale, `product` is `{ id, title, available: false, maxQuantity: 0 }` and the variant `{ name, available: false, maxQuantity: 0 }`: a visitor can no longer read that product, so the cart shows nothing that is read from it. The `title` is the cart line's own: the carts collection stores the product's title on each line (`items[].title`) whenever the cart is saved while the product is `active`, and keeps it afterwards, so you can tell the customer which item to remove. A product that was renamed after it was archived still shows the name the customer saw. `title` is absent when the line stored none, which is the case for a line last saved before the field existed. A write of the cart cannot set it: the collection replaces whatever is sent. Keep the `product.id` and the variant's `name` to remove the line with `removeFromCart`.
+
+A `variant_required` line was stored before the plugin refused such lines (until 0.6.1), or while the plugin was `disabled`. It also has `unitPrice` 0, `total` 0 and `maxQuantity` 0, and adds nothing to `subtotal`. Its `product` is shown in full, and `variantChoices` lists the product's variants in the shape of a line's `variant`: `{ name, price, available, maxQuantity }`. The cart keeps the line until it is removed: ask the customer for a variant, add that with `addToCart`, and remove the line with `removeFromCart({ cartId, productId })`. `updateCartItem` refuses to give it another quantity, and `createOrderFromCart` refuses the cart while it holds one. `product.available` and `product.maxQuantity` are about the product's own stock only, also on a product that needs a variant.
 
 #### How many can be ordered
 
@@ -123,7 +127,7 @@ The result is built by copying these fields by name. The following are never in 
 
 - the cart's `sessionId`, `user`, `expiresAt` and `checkoutClaimedAt`. The session id is the only key to a guest cart and belongs in an `httpOnly` cookie, and the caller already knows whose cart it asked for
 - stock numbers, except that a `maxQuantity` below the plugin's `maxQuantityCap` is the stock left for that line
-- `sku`, `barcode`, `compareAtPrice`, `description`, `status`, the product's other variants and its other pictures
+- `sku`, `barcode`, `compareAtPrice`, `description`, `status`, the product's other variants (except as the `variantChoices` of a `variant_required` line) and its other pictures
 - any field you added to the carts or products collection with a collection extender. To show one, read it yourself, or use `fullDocument`
 
 `{ fullDocument: true }` as the last argument returns the cart document instead, as the Local API returns it at its default depth: with `sessionId`, the whole `user` document and whole product documents.
