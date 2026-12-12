@@ -9,9 +9,6 @@
 /.idea/*
 !/.idea/runConfigurations
 
-# testing
-/coverage
-
 # next.js
 .next/
 /out/

@@ -48,7 +48,7 @@ export const parseGuestOrders = (value: null | string | undefined): GuestOrderRe
 };
 
 /** Reads the remembered orders from a request's Cookie header. */
-export const readGuestOrders = (request: Request): GuestOrderRef[] => {
+const readGuestOrders = (request: Request): GuestOrderRef[] => {
   const header = request.headers.get('cookie') ?? '';
 
   for (const part of header.split(';')) {

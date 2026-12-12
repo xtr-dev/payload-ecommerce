@@ -36,6 +36,8 @@ const collapseWhitespace = (text: string): string => text.replace(/\s+/g, ' ').t
  * Slate value (an array of nodes), or a plain string, which is returned with its
  * whitespace collapsed. Anything else gives an empty string, and so do `null`, an empty
  * document and nodes without text such as uploads and blocks. Never throws.
+ *
+ * @internal Not part of the package's API: exported for dev/descriptionText.spec.ts only.
  */
 export const richTextToPlainText = (value: unknown): string => {
   if (typeof value === 'string') {
