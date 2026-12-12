@@ -4,6 +4,24 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **Breaking: `createDeleteExpiredCartsTask` is no longer exported.** It built the jobs task that deletes expired carts, for a host that added the task to `jobs.tasks` itself. Set the plugin option `cartCleanupTask` instead, which registers the same task under the same slug (`ecommerce-delete-expired-carts`, exported as `DELETE_EXPIRED_CARTS_TASK_SLUG`):
+
+  ```ts
+  // Before
+  jobs: { tasks: [createDeleteExpiredCartsTask('carts', [{ cron: '0 3 * * *', queue: 'nightly' }])] }
+
+  // After
+  payloadEcommerce({ cartCleanupTask: { schedule: [{ cron: '0 3 * * *', queue: 'nightly' }] } })
+  ```
+
+  - Without a schedule, the option is `cartCleanupTask: true`. The plugin uses the carts slug it was configured with, so a renamed carts collection needs no argument.
+  - Remove the task from your own `jobs.tasks` when you set the option. Jobs that are already queued for the task still run, because its slug is the same.
+  - To keep a task of your own, with another slug or with more work in its handler, call `deleteExpiredCarts(req.payload, { req })` from that handler. It is the function the plugin's task calls.
+  - With `disabled: true` the option registers no task. If you added the task by hand for that reason, write your own task that calls `deleteExpiredCarts`.
+  - If you did not import `createDeleteExpiredCartsTask`, nothing changes. `deleteExpiredCarts`, `DELETE_EXPIRED_CARTS_TASK_SLUG` and the types `DeleteExpiredCartsOptions` and `CartCleanupSchedule` are still exported.
+
 ## 0.7.0
 
 - **Breaking: run a migration before this version serves requests. Products have a `descriptionText` field**, which is a new column (`description_text` on the `products` table) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`). Without the column Payload still starts, and then every read and write of a product fails with the database's error (`no such column: description_text` on SQLite, `column products.description_text does not exist` on Postgres). That stops product pages and the products list in the admin panel, and nothing can be added to a cart: `addToCart` refuses every product as `product_unavailable`, because it cannot read the product. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well.
