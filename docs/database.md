@@ -41,7 +41,15 @@ If you run without transactions on purpose, set the environment variable `PAYLOA
 
 ## MongoDB write conflicts
 
-On MongoDB with a replica set, simultaneous orders for the same product can fail with MongoDB's transient write conflict even when enough stock is left. Nothing is oversold. The error is a `MongoServerError` with `code` 112 or with `'TransientTransactionError'` in its `errorLabels` array. Call `createOrderFromCart` again when you see it.
+On MongoDB with a replica set, simultaneous orders for the same product can fail with MongoDB's transient write conflict even when enough stock is left. Nothing is oversold and nothing of the failed order is stored. The error is a `MongoServerError` with `code` 112 or with `'TransientTransactionError'` in its `errorLabels` array.
+
+`createOrderFromCart` writes the order again when it gets this error, after a short wait, up to five times in all. Your code sees the error in three cases, and repeats the call:
+
+- A direct create of an order (`payload.create`, REST, GraphQL, the admin panel). The plugin's part in it is a hook, which cannot repeat the write.
+- `createOrderFromCart` inside a transaction of your own (`getEcommerce(payload, { req })`). MongoDB aborted that whole transaction, so repeat your unit of work from its start.
+- `createOrderFromCart` when all five attempts met a conflict, which takes many orders for one product arriving together. The cart is given back, so the call can be repeated.
+
+The `beforeCreateOrder` option, `calculateTax` and the `beforeValidate` and `beforeChange` hooks you added to the orders collection run once for every attempt.
 
 ## Cancelling without transactions
 

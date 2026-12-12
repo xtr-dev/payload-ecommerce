@@ -24,7 +24,7 @@ import { createCouponHelpers } from './coupons.js'
 import { toDocumentId } from './ids.js'
 import { calculateLineTotal, getRoundMoney } from './money.js'
 import { matchesOrderAccessToken } from './orderAccessToken.js'
-import { isOrderNumberCollision, ORDER_NUMBER_ATTEMPTS } from './orderNumber.js'
+import { isOrderNumberCollision, isTransientWriteConflict, ORDER_NUMBER_ATTEMPTS } from './orderNumber.js'
 import { OrderRejectedError } from './orderRejection.js'
 import { toOrderResults } from './orderResult.js'
 import { resolveUnitPrice } from './pricing.js'
@@ -518,10 +518,17 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
       coupon: couponId,
     }
 
-    // The orders collection generates the order number and looks for a stored order that
-    // has it, but an order written by another server at the same moment is not visible
-    // to that lookup, and the unique index then refuses this one. The customer did
-    // nothing wrong, so the order is written again; each attempt gets a new number.
+    // Two failures of the write say nothing against the order, so it is written again, up
+    // to ORDER_NUMBER_ATTEMPTS times in all:
+    //
+    // - The order number is in use. The orders collection generates the number and looks
+    //   for a stored order that has it, but an order written by another server at the
+    //   same moment is not visible to that lookup, and the unique index then refuses
+    //   this one. Each attempt gets a new number.
+    // - MongoDB's transient write conflict. On a replica set it is what the same number
+    //   collision looks like, and what an order gets that takes stock of a product at
+    //   the same moment as another order. MongoDB aborted the transaction of the create,
+    //   so nothing of the attempt is stored.
     for (let attempt = 1; ; attempt += 1) {
       const inTransaction = await hasActiveTransaction(payload, trusted.req)
       try {
@@ -533,12 +540,27 @@ export const createOrderHelpers = <TOrder = UntypedDocument>(
           data: { ...data, items: items.map((item) => ({ ...item })) },
         })
       } catch (error) {
+        const writeConflict = isTransientWriteConflict(error)
         // Payload ends the transaction of a request when an operation on it fails. A new
         // attempt would then write the order outside the transaction the caller asked
-        // for, so the collision is the outcome and the caller repeats its own unit of work.
+        // for, so the failure is the outcome and the caller repeats its own unit of work.
         const transactionEnded = inTransaction && !(await hasActiveTransaction(payload, trusted.req))
-        if (attempt >= ORDER_NUMBER_ATTEMPTS || transactionEnded || !isOrderNumberCollision(error)) {
+        if (
+          attempt >= ORDER_NUMBER_ATTEMPTS ||
+          transactionEnded ||
+          // A write conflict aborts the whole transaction it happened in. Inside the
+          // caller's transaction that is the caller's work as well, whatever Payload
+          // still reports about it, so it is never repeated here.
+          (writeConflict && inTransaction) ||
+          !(writeConflict || isOrderNumberCollision(error))
+        ) {
           throw error
+        }
+
+        if (writeConflict) {
+          // The orders that conflicted would meet again if all of them repeated at once.
+          // A short wait of a different length for each lets them through one by one.
+          await new Promise((resolve) => setTimeout(resolve, attempt * (10 + Math.random() * 40)))
         }
       }
     }

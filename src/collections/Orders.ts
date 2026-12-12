@@ -474,8 +474,10 @@ export const createOrders = (
             // A number is only looked for among the stored orders, never reserved, so two
             // servers can still pass this check with the same number at the same moment.
             // The unique index refuses the second of those writes, and createOrderFromCart
-            // writes its order again when that happens. A number the caller passed is left
-            // alone: when it is in use, the index reports that on the field.
+            // writes its order again when that happens. A direct create gets the error:
+            // this hook is one step of the write and cannot start it again, so the six
+            // random digits of a number are what makes that case rare. A number the caller
+            // passed is left alone: when it is in use, the index reports that on the field.
             let orderNumber = generateOrderNumber()
             for (let attempt = 1; attempt < ORDER_NUMBER_ATTEMPTS; attempt += 1) {
               if (!(await isOrderNumberTaken(req, collection.slug, orderNumber))) {

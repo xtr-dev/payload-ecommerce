@@ -10,7 +10,10 @@ import { expectTransactions } from '@xtr-dev/payload-tx/testing'
 import { createOrders as createOrdersCollection } from '../src/collections/Orders.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import { claimCartForCheckout } from '../src/lib/cartCheckout.js'
-import { isOrderNumberCollision } from '../src/lib/orderNumber.js'
+import {
+  isOrderNumberCollision,
+  isTransientWriteConflict as isWriteConflictForRetry,
+} from '../src/lib/orderNumber.js'
 import {
   createPlaceholderImage,
   PLACEHOLDER_IMAGE_HEIGHT,
@@ -6517,7 +6520,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const now = vi.spyOn(Date, 'now').mockReturnValue(moment)
       const random = vi.spyOn(Math, 'random')
       for (const value of digits) {
-        random.mockReturnValueOnce(value / 1000)
+        random.mockReturnValueOnce(value / 1_000_000)
       }
       return () => {
         now.mockRestore()
@@ -6578,17 +6581,82 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(isOrderNumberCollision(undefined)).toBe(false)
     })
 
-    test('a generated number is ORD-, the time in milliseconds and three digits', async () => {
+    test('the write conflict that createOrderFromCart repeats is recognised by code or label, also as a cause', () => {
+      expect(isWriteConflictForRetry({ code: 112, name: 'MongoServerError' })).toBe(true)
+      expect(isWriteConflictForRetry({ errorLabels: ['TransientTransactionError'], name: 'MongoServerError' })).toBe(true)
+      expect(isWriteConflictForRetry(new Error('Failed', { cause: { code: 112 } }))).toBe(true)
+
+      // A duplicate key, a message that only mentions a conflict, and other labels.
+      expect(isWriteConflictForRetry({ code: 11000, keyPattern: { orderNumber: 1 } })).toBe(false)
+      expect(isWriteConflictForRetry(new Error('write conflict'))).toBe(false)
+      expect(isWriteConflictForRetry({ errorLabels: ['RetryableWriteError'] })).toBe(false)
+      expect(isWriteConflictForRetry({ code: '112' })).toBe(false)
+      expect(isWriteConflictForRetry(undefined)).toBe(false)
+    })
+
+    test('a generated number is ORD-, the time in milliseconds and six digits', async () => {
       const product = await createProduct()
       const order = await payload.create({ collection: 'orders', data: orderData(product) })
 
-      expect(order.orderNumber).toMatch(/^ORD-\d{13}-\d{3}$/)
+      expect(order.orderNumber).toMatch(/^ORD-\d{13}-\d{6}$/)
+    })
+
+    test('the digits of a generated number are drawn from a million values', async () => {
+      const product = await createProduct()
+      const moment = Date.now() + 3_000_000 + Math.floor(Math.random() * 1e9)
+
+      const restore = fixOrderNumbers(moment, [999_999, 42])
+      let numbers
+      try {
+        numbers = [
+          (await payload.create({ collection: 'orders', data: orderData(product) })).orderNumber,
+          (await payload.create({ collection: 'orders', data: orderData(product) })).orderNumber,
+        ]
+      } finally {
+        restore()
+      }
+
+      expect(numbers).toEqual([`ORD-${moment}-999999`, `ORD-${moment}-000042`])
+    })
+
+    // A hook cannot repeat the write it is part of, so the plugin has no place to catch
+    // this for a direct create. What it guarantees is that the failed create left nothing
+    // behind, which makes repeating the call safe.
+    test('a direct create whose number another server stored first fails, stores nothing and can be repeated', async () => {
+      const product = await createProduct()
+      const create = () => payload.create({ collection: 'orders', data: orderData(product) })
+
+      const spy = raceNextOrderNumber()
+      let error: unknown
+      try {
+        error = await create().then(
+          () => undefined,
+          (reason: unknown) => reason,
+        )
+      } finally {
+        spy.mockRestore()
+      }
+
+      // With transactions on MongoDB the order that was committed first makes this one's
+      // transaction abort with a write conflict; everywhere else the unique index answers.
+      if (usesMongoDB) {
+        expect(isWriteConflictForRetry(error)).toBe(true)
+      } else {
+        expect(isOrderNumberCollision(error)).toBe(true)
+      }
+      expect(await stockOf(product)).toBe(10)
+      expect(
+        (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,
+      ).toBe(0)
+
+      await expect(create()).resolves.toMatchObject({ subtotal: 10 })
+      expect(await stockOf(product)).toBe(9)
     })
 
     test('a direct create gets a new number when the generated one belongs to a stored order', async () => {
       const product = await createProduct()
       const moment = Date.now() + 1_000_000 + Math.floor(Math.random() * 1e9)
-      const taken = `ORD-${moment}-123`
+      const taken = `ORD-${moment}-000123`
       await payload.create({ collection: 'orders', data: orderData(product, { orderNumber: taken }) })
 
       const restore = fixOrderNumbers(moment, [123, 123, 456])
@@ -6599,7 +6667,7 @@ describe('Ecommerce Plugin integration tests', () => {
         restore()
       }
 
-      expect(order.orderNumber).toBe(`ORD-${moment}-456`)
+      expect(order.orderNumber).toBe(`ORD-${moment}-000456`)
       expect(await stockOf(product)).toBe(8)
     })
 
@@ -6647,8 +6715,8 @@ describe('Ecommerce Plugin integration tests', () => {
 
     // With transactions on MongoDB the database does not report a duplicate number here:
     // an order committed after this order's transaction began makes it abort with a write
-    // conflict instead (see the MongoDB test below).
-    test.skipIf(usesMongoDB)('createOrderFromCart tries again when another order got the same number first', async () => {
+    // conflict instead. Both are answered with a new attempt.
+    test('createOrderFromCart tries again when another order got the same number first', async () => {
       const product = await createProduct()
       const ecommerce = getEcommerce(payload)
       const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId: `number-${run}` })
@@ -6661,7 +6729,7 @@ describe('Ecommerce Plugin integration tests', () => {
         spy.mockRestore()
       }
 
-      expect(order.orderNumber).toMatch(/^ORD-\d{13}-\d{3}$/)
+      expect(order.orderNumber).toMatch(/^ORD-\d{13}-\d{6}$/)
       expect(order.subtotal).toBe(20)
       // One order for the customer, stock taken once, and the cart emptied.
       expect(await stockOf(product)).toBe(8)
@@ -6671,7 +6739,7 @@ describe('Ecommerce Plugin integration tests', () => {
       expect((await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })).items).toEqual([])
     })
 
-    test.skipIf(usesMongoDB)('createOrderFromCart gives up after a few collisions and gives the cart back', async () => {
+    test('createOrderFromCart gives up after a few collisions and gives the cart back', async () => {
       const product = await createProduct()
       const ecommerce = getEcommerce(payload)
       const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId: `number-stuck-${run}` })
@@ -6700,7 +6768,9 @@ describe('Ecommerce Plugin integration tests', () => {
         spy.mockRestore()
       }
 
-      expect(isOrderNumberCollision(error)).toBe(true)
+      // The last attempt's error is thrown: the unique index's, or on MongoDB with
+      // transactions the write conflict that stands for it.
+      expect(usesMongoDB ? isWriteConflictForRetry(error) : isOrderNumberCollision(error)).toBe(true)
       expect(getOrderRejection(error)).toBeUndefined()
       expect(attempts).toBe(5)
       expect(await stockOf(product)).toBe(10)
@@ -6714,37 +6784,38 @@ describe('Ecommerce Plugin integration tests', () => {
       ).resolves.toMatchObject({ subtotal: 20 })
     })
 
+    // Orders that take stock of one product at the same moment write the same product
+    // document. On MongoDB with transactions all but one of them are aborted with a write
+    // conflict although the stock is there, and createOrderFromCart repeats those itself.
+    // The calls are not repeated by the test, so on MongoDB this fails without that.
+    test('simultaneous checkouts of different carts for one product all make their order', async () => {
+      const product = await createProduct()
+      const ecommerce = getEcommerce(payload)
+      const carts = []
+      for (const name of ['a', 'b', 'c']) {
+        carts.push(await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId: `together-${name}-${run}` }))
+      }
+
+      const results = await Promise.allSettled(
+        carts.map((cart) =>
+          ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } }),
+        ),
+      )
+
+      expect(results.map((result) => (result.status === 'rejected' ? String(result.reason) : result.status))).toEqual([
+        'fulfilled',
+        'fulfilled',
+        'fulfilled',
+      ])
+      expect(await stockOf(product)).toBe(7)
+      expect(
+        (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,
+      ).toBe(3)
+    })
+
     // Payload ends the transaction of a request when an operation on it fails, so a new
     // attempt would write the order outside the transaction the caller asked for.
-    test.runIf(usesMongoDB)(
-      'on MongoDB with transactions the collision is a transient write conflict, and the call can be repeated',
-      async () => {
-        const product = await createProduct()
-        const ecommerce = getEcommerce(payload)
-        const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 2, sessionId: `number-mongo-${run}` })
-        const checkout = () =>
-          ecommerce.orders.createOrderFromCart({ cartId: cart.id, orderData: { shippingAddress: address } })
-
-        const spy = raceNextOrderNumber()
-        let error: unknown
-        try {
-          error = await checkout().then(
-            () => undefined,
-            (reason: unknown) => reason,
-          )
-        } finally {
-          spy.mockRestore()
-        }
-
-        expect(isTransientWriteConflict(error)).toBe(true)
-        expect(await stockOf(product)).toBe(10)
-        // The cart was given back, so the repeated call makes the order.
-        await expect(checkout()).resolves.toMatchObject({ subtotal: 20 })
-        expect(await stockOf(product)).toBe(8)
-      },
-    )
-
-    test.runIf(usesPostgres)(
+    test.runIf(usesTransactions)(
       'inside the transaction of the caller a collision is thrown and nothing is written',
       async () => {
         const product = await createProduct()
@@ -6770,7 +6841,7 @@ describe('Ecommerce Plugin integration tests', () => {
           await killTransaction(req)
         }
 
-        expect(isOrderNumberCollision(error)).toBe(true)
+        expect(usesMongoDB ? isWriteConflictForRetry(error) : isOrderNumberCollision(error)).toBe(true)
         expect(await stockOf(product)).toBe(10)
         expect(
           (await payload.count({ collection: 'orders', where: { 'items.product': { equals: product.id } } })).totalDocs,
