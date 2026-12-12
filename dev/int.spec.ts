@@ -5300,6 +5300,51 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     })
 
+    // The plugin itself accepts a line without a variant for such a product (README,
+    // "Limits"); asking for the choice is the demo shop's own rule, in its cart route.
+    test('adding a product that has variants needs a variant, and the cart stays as it was', async () => {
+      const { POST: addToCart } = await import('./app/api/cart/add/route.js')
+      const { GET: readCart } = await import('./app/api/cart/me/route.js')
+      const { call } = createVisitor()
+
+      const product = await payload.create({
+        collection: 'products',
+        data: {
+          price: 25,
+          status: 'active',
+          title: `Demo Route Variants ${run}`,
+          variants: [{ name: 'Small' }, { name: 'Large', price: 30 }],
+        },
+      })
+
+      for (const body of [
+        { productId: product.id, quantity: 1 },
+        { productId: product.id, quantity: 1, variant: '' },
+        { productId: product.id, quantity: 1, variant: null },
+      ]) {
+        const refused = await call(addToCart, body)
+        expect(refused.status).toBe(400)
+        expect(refused.json).toEqual({
+          code: 'variant_required',
+          error: 'Choose a variant of this product',
+          variants: ['Small', 'Large'],
+        })
+      }
+      expect((await call(readCart)).json).toEqual({ items: [], subtotal: 0 })
+
+      const added = await call(addToCart, { productId: product.id, quantity: 1, variant: 'Large' })
+      expect(added.status).toBe(200)
+      expect(added.json.cart.subtotal).toBe(30)
+      expect(added.json.cart.items[0].variant.name).toBe('Large')
+
+      // A product without variants is still added without one.
+      const plain = await payload.create({
+        collection: 'products',
+        data: { price: 5, status: 'active', title: `Demo Route No Variants ${run}` },
+      })
+      expect((await call(addToCart, { productId: plain.id, quantity: 1 })).status).toBe(200)
+    })
+
     test('checkout answers 409 with the cause when the stock ran out after the cart was filled', async () => {
       const { POST: addToCart } = await import('./app/api/cart/add/route.js')
       const { POST: createOrder } = await import('./app/api/checkout/create-order/route.js')
