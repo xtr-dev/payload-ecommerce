@@ -20,6 +20,7 @@ import {
   PLACEHOLDER_IMAGE_WIDTH,
 } from './seed-data/placeholderImage.js'
 import { productsSeedData } from './seed-data/products.js'
+import { adapterKeepsUpdatedAt, forgetDescriptionText } from './helpers/descriptionText.js'
 import { allowLinesWithoutVariant, withLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
 import { partialConfig } from './helpers/partialConfig.js'
 import { DEFAULT_ECOMMERCE_SLUGS } from '../src/lib/slugs.js'
@@ -33,6 +34,7 @@ import {
   isCartExpired,
   isSameCartLine,
   matchesOrderAccessToken,
+  backfillProductDescriptionText,
   defaultIsAdmin,
   DEFAULT_MAX_QUANTITY_CAP,
   ECOMMERCE_CUSTOM_KEY,
@@ -5229,15 +5231,203 @@ describe('Ecommerce Plugin integration tests', () => {
         mug.title,
         shirt.title,
       ])
-      // The search looks in the title and the SKU.
+      // The search looks in the title, the SKU and the text of the description, whatever
+      // the case of the letters.
       expect(titles(await products.getProducts({ search: `MUG-${run}` }))).toEqual([mug.title])
       expect(titles(await products.getProducts({ search: `helper shirt ${run}` }))).toEqual([shirt.title])
-      // It also looks in the description, except on Postgres: a rich text value is jsonb
-      // there, which cannot be matched against text, and a search that tried used to fail
-      // with a database error instead of returning the products matching by title or SKU.
-      expect(titles(await products.getProducts({ category: category.id, search: 'cotton' }))).toEqual(
-        payload.db.name === 'postgres' ? [] : [shirt.title],
-      )
+      expect(titles(await products.getProducts({ category: category.id, search: 'COTTON' }))).toEqual([shirt.title])
+    })
+
+    describe('the plain-text copy of the description', () => {
+      // Not `run`: the tests around this block count the products a search for it finds.
+      const token = `copy${Math.floor(Math.random() * 1e9)}`
+      const word = `zebrawood${token}`
+      /** A description as the admin's editor stores it: a heading, a paragraph with a link, a list. */
+      const richDescription = {
+        root: {
+          type: 'root',
+          children: [
+            {
+              type: 'heading',
+              children: [{ type: 'text', detail: 0, format: 0, mode: 'normal', style: '', text: 'Carving board', version: 1 }],
+              direction: 'ltr',
+              format: '',
+              indent: 0,
+              tag: 'h2',
+              version: 1,
+            },
+            {
+              type: 'paragraph',
+              children: [
+                { type: 'text', detail: 0, format: 0, mode: 'normal', style: '', text: 'Cut from ', version: 1 },
+                {
+                  type: 'link',
+                  children: [{ type: 'text', detail: 0, format: 1, mode: 'normal', style: '', text: word, version: 1 }],
+                  direction: 'ltr',
+                  fields: { linkType: 'custom', newTab: false, url: 'https://example.com/wood' },
+                  format: '',
+                  indent: 0,
+                  version: 3,
+                },
+                { type: 'text', detail: 0, format: 0, mode: 'normal', style: '', text: '.', version: 1 },
+              ],
+              direction: 'ltr',
+              format: '',
+              indent: 0,
+              textFormat: 0,
+              textStyle: '',
+              version: 1,
+            },
+            {
+              type: 'list',
+              children: [
+                {
+                  type: 'listitem',
+                  children: [{ type: 'text', detail: 0, format: 0, mode: 'normal', style: '', text: 'Oiled', version: 1 }],
+                  direction: 'ltr',
+                  format: '',
+                  indent: 0,
+                  value: 1,
+                  version: 1,
+                },
+              ],
+              direction: 'ltr',
+              format: '',
+              indent: 0,
+              listType: 'bullet',
+              start: 1,
+              tag: 'ul',
+              version: 1,
+            },
+          ],
+          direction: 'ltr',
+          format: '',
+          indent: 0,
+          version: 1,
+        },
+      }
+      const boardText = `Carving board Cut from ${word}. Oiled`
+      let board: any
+
+      const forgetText = (id: number | string) => forgetDescriptionText(payload, id)
+
+      beforeAll(async () => {
+        board = await payload.create({
+          collection: 'products',
+          data: {
+            description: richDescription,
+            price: 30,
+            status: 'active',
+            title: `Carving Board ${token}`,
+            variants: [{ name: 'Large', inventory: 2 }],
+          } as any,
+        })
+      })
+
+      test('a save stores the text of the description without its structure', async () => {
+        expect(board.descriptionText).toBe(boardText)
+        expect((await payload.findByID({ id: board.id, collection: 'products' })).descriptionText).toBe(boardText)
+        expect(mug.descriptionText).toBe('')
+      })
+
+      test('getProducts finds a product by a word that only its description has', async () => {
+        const { products } = getEcommerce(payload)
+
+        expect(titles(await products.getProducts({ search: word }))).toEqual([board.title])
+        expect(titles(await products.getProducts({ search: word.toUpperCase() }))).toEqual([board.title])
+        expect(titles(await products.getProducts({ search: `cut from ${word}. oiled` }))).toEqual([board.title])
+        // The same for a visitor, with the access rules applied.
+        const visitor = getEcommerce(payload, { overrideAccess: false }).products
+        expect(titles(await visitor.getProducts({ search: word }))).toEqual([board.title])
+      })
+
+      test('words of the rich text structure and the URL of a link do not match', async () => {
+        const { products } = getEcommerce(payload)
+        const found = async (search: string) =>
+          titles(await products.getProducts({ limit: 100, search })).filter((title) => title === board.title)
+
+        for (const search of ['paragraph', 'listitem', 'children', 'ltr', 'example.com', '"text"']) {
+          expect(await found(search), search).toEqual([])
+        }
+      })
+
+      test('a value a client sends for the copy is replaced on create and on update', async () => {
+        const created = await payload.create({
+          collection: 'products',
+          data: {
+            description: richDescription,
+            descriptionText: `forged${token}`,
+            price: 1,
+            status: 'active',
+            title: `Forged ${token}`,
+          } as any,
+        })
+        expect(created.descriptionText).toBe(boardText)
+
+        const updated = await payload.update({
+          id: created.id,
+          collection: 'products',
+          data: { descriptionText: `forged${token}` } as any,
+        })
+        expect(updated.descriptionText).toBe(boardText)
+
+        const cleared = await payload.update({
+          id: created.id,
+          collection: 'products',
+          data: { description: null, descriptionText: `forged${token}` } as any,
+        })
+        expect(cleared.descriptionText).toBe('')
+        expect(titles(await getEcommerce(payload).products.getProducts({ search: `forged${token}` }))).toEqual([])
+        await payload.delete({ id: created.id, collection: 'products' })
+      })
+
+      test('a product saved before the copy existed is found by its title, and by its description after its next save', async () => {
+        const { products } = getEcommerce(payload)
+        await forgetText(board.id)
+
+        expect(titles(await products.getProducts({ search: word }))).toEqual([])
+        expect(titles(await products.getProducts({ search: `carving board ${token}` }))).toEqual([board.title])
+
+        // An update that does not name the description.
+        await payload.update({ id: board.id, collection: 'products', data: { price: 31 } })
+        expect(titles(await products.getProducts({ search: word }))).toEqual([board.title])
+      })
+
+      test('backfillProductDescriptionText fills the copy and changes nothing else', async () => {
+        const { products } = getEcommerce(payload)
+        await forgetText(board.id)
+        await forgetText(shirt.id)
+        const before = await payload.findByID({ id: board.id, collection: 'products', depth: 0 })
+        expect(before.descriptionText ?? null).toBeNull()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+
+        const first = await backfillProductDescriptionText(payload, { batchSize: 3 })
+        expect(first.updated).toBeGreaterThanOrEqual(2)
+        expect(first.checked).toBe((await payload.count({ collection: 'products' })).totalDocs)
+
+        const after = await payload.findByID({ id: board.id, collection: 'products', depth: 0 })
+        expect(after).toEqual({
+          ...before,
+          descriptionText: boardText,
+          updatedAt: adapterKeepsUpdatedAt ? before.updatedAt : expect.any(String),
+        })
+        // The shirt's description is a plain string, as older data can hold.
+        expect((await payload.findByID({ id: shirt.id, collection: 'products' })).descriptionText).toBe('Soft cotton')
+        expect(titles(await products.getProducts({ search: word }))).toEqual([board.title])
+
+        expect(await backfillProductDescriptionText(payload)).toEqual({ checked: first.checked, updated: 0 })
+        await expect(backfillProductDescriptionText(payload, { batchSize: 0 })).rejects.toThrow(/batchSize/)
+      })
+
+      test('the demo seed stores the copy', async () => {
+        const { docs } = await payload.find({
+          collection: 'products',
+          limit: 1,
+          where: { slug: { equals: 'hooded-sweatshirt' } },
+        })
+
+        expect(docs[0].descriptionText).toBe('Comfortable hoodie perfect for casual wear.')
+      })
     })
 
     test('getProducts pages through the results', async () => {

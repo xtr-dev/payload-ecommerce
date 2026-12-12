@@ -6,6 +6,26 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 
 ## Unreleased
 
+- **Breaking: run a migration before this version serves requests. Products have a `descriptionText` field**, which is a new column (`description_text` on the `products` table) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`). Without the column Payload still starts, and then every read and write of a product fails with the database's error (`no such column: description_text` on SQLite, `column products.description_text does not exist` on Postgres). That stops product pages and the products list in the admin panel, and nothing can be added to a cart: `addToCart` refuses every product as `product_unavailable`, because it cannot read the product. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well.
+  - On a database that is managed without migrations and without `push`, add the column yourself, with your table name when you renamed the products collection. SQLite: ``ALTER TABLE `products` ADD `description_text` text;``. Postgres: `ALTER TABLE "products" ADD COLUMN "description_text" varchar;`.
+  - If you turned versions on for products, the versions table needs the column too. SQLite: ``ALTER TABLE `_products_v` ADD `version_description_text` text;``. Postgres: `ALTER TABLE "_products_v" ADD COLUMN "version_description_text" varchar;`. If you made `description` localized, the column is not on those two tables but on `products_locales` (and `_products_v_locales`, as `version_description_text`). A generated migration covers all of these.
+  - The field holds the text of the product's `description` without its rich text structure. The products collection writes it on every save. A value a request sends for it is replaced. It is hidden in the admin panel and present in the product documents that REST, GraphQL and the Local API return. If you added a field named `descriptionText` to products yourself, rename yours before you upgrade: Payload refuses two fields with one name.
+  - **`getProducts({ search })` searches the description through this field, the same way on every database.** What changes per database:
+    - SQLite: until 0.6.1 the search matched the stored JSON of the description, so `paragraph`, `children` or part of a link's URL found every product with a description. Those no longer match. Text that runs across a change of formatting ("solid **oak** top") now matches as one run.
+    - Postgres: until 0.6.1 the description was not searched. It is now.
+    - MongoDB: until 0.6.1 a description written with the Lexical editor was never matched. It is now.
+  - **Products saved before the upgrade have no copy yet.** They are found by their title and SKU as before, and not by their description, on SQLite too, where they were found by it until 0.6.1. A product gets the copy the next time it is saved. To fill it for all products, run this once after the migration, from a script or at the end of the migration itself:
+
+    ```ts
+    import { backfillProductDescriptionText } from '@xtr-dev/payload-ecommerce'
+
+    const { checked, updated } = await backfillProductDescriptionText(payload)
+    ```
+
+    It reads every product in batches of 100 and writes those whose copy differs from the text of their description, straight to the database: none of your hooks run and no version is created. `updatedAt` keeps its value on Payload 3.94; Payload 3.37 stamps every write, and `updatedAt` becomes the time of the run there. A second run writes nothing. See [Filling `descriptionText` for existing products](docs/helpers.md#filling-descriptiontext-for-existing-products).
+  - With `disabled: true` the hook that writes the field does not run. `getProducts({ search })` still searches the field, so descriptions saved in that state are not found.
+  - `backfillProductDescriptionText`, `PRODUCT_DESCRIPTION_TEXT_FIELD` and the type `BackfillProductDescriptionTextOptions` are new exports.
+  - The demo's product list searches the title and `descriptionText`, where it searched the title.
 - **Breaking: a cart or order line for a product that has variants has to name one of them.** Until 0.6.1 a line without a variant was accepted for such a product, priced at the product's `price` and taken from the product's stock, while no variant's stock changed. It is now refused with an `OrderRejectedError` whose rejection is `{ type: 'line', reason: 'variant_required', product, variantChoices }`. A product without variants is ordered as before.
   - It is refused by `addToCart`, by a save of the carts collection that adds such a line (Local API, REST, GraphQL, the admin panel), by `createOrderFromCart`, and by a direct create of an order. `variantChoices` lists the product's variants as `{ name, price, available, maxQuantity }`, the shape of a cart line's `variant`, so a route can send them to the storefront to ask for a choice.
   - To keep the old behaviour, set the plugin option `allowLinesWithoutVariant: true`. It applies to the whole shop, there is no setting per product, and it changes no schema.

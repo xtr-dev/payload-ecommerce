@@ -11,6 +11,7 @@ Field names are what you use in the Local API, REST and generated types. "Set by
 | `title` | text, required | |
 | `slug` | text, unique | Generated from `title` when empty. See [Slugs](#slugs) |
 | `description` | rich text | |
+| `descriptionText` | text, hidden in the admin panel | Set by the plugin on every save: the text of `description` without its rich text structure, on one line. `getProducts({ search })` searches it. See [The plain-text copy of the description](#the-plain-text-copy-of-the-description) |
 | `price` | number, required, min 0 | |
 | `compareAtPrice` | number, min 0 | A former price to show next to `price`. A value lower than `price` is not saved: a new product gets no `compareAtPrice` and an existing one keeps the value it had |
 | `sku`, `barcode` | text | |
@@ -27,6 +28,23 @@ Field names are what you use in the Local API, REST and generated types. "Set by
 | `status` | `draft` \| `active` \| `archived`, default `draft` | Visitors read `active` products only |
 
 No field is localized. Add `localized: true` to the fields you need through a collection extender.
+
+### The plain-text copy of the description
+
+A rich text value is stored as JSON, and the databases do not search JSON alike: SQLite also matches the names of its nodes, such as `paragraph`, MongoDB matches nothing in it, and Postgres refuses to compare it with text. So the products collection keeps the text of `description` in a second field, `descriptionText`, and `getProducts({ search })` searches that field.
+
+- Every save of a product writes it: a create, an update, a draft save, and an update that leaves `description` out. A value you send for it is replaced.
+- The text is the text nodes of the description in reading order. Paragraphs, headings, list items, table cells and line breaks are separated by one space. A link gives its text and not its URL. Uploads, relationships and blocks give nothing, also when a block has rich text of its own.
+- A product without a description has `''`. A product that was last saved before the field existed has no value, and is not found by its description until it is saved again or [`backfillProductDescriptionText`](helpers.md#filling-descriptiontext-for-existing-products) has run.
+- The field is in what REST, GraphQL and the Local API return for a product, and you can use it in a `where` of your own. It is not in the cart and order results of the helpers.
+- With `disabled: true` the hook that writes it does not run.
+
+If you change `description` in a collection extender:
+
+- `localized: true` on `description` makes `descriptionText` localized as well. Every locale gets the text of its own description, and a search looks in the locale of its request.
+- Another field type works when its value is a Lexical document, a Slate value or a string (`textarea`, `text`). Any other value gives `''`.
+- Without a `description` field, `descriptionText` stays empty and the search covers the title and the SKU. The same goes for a collection from which you removed `descriptionText`.
+- Only a top-level `description` is read. One that you moved into a group or a tab is not followed.
 
 ## Category fields
 

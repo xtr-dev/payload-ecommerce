@@ -3,8 +3,10 @@ import type { Payload } from 'payload'
 import { BasePayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
+import { backfillProductDescriptionText } from '../src/index.js'
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import { buildTextIdsConfig } from './payload.textIds.config.js'
+import { forgetDescriptionText } from './helpers/descriptionText.js'
 import { allowLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
 
 /**
@@ -323,6 +325,26 @@ describe.each(modes)('text ids and names in the atomic statements on $name', ({ 
       expectNoFallback(warn)
     } finally {
       warn.mockRestore()
+    }
+  })
+
+  // Not with `standard_conforming_strings` off: the backfill writes whole products through
+  // the adapter, and the statement Payload itself builds for a product's relationship
+  // rows (`... like $2 escape '\'`) does not parse under that setting.
+  test.skipIf(nonStandardStrings)('backfillProductDescriptionText walks products with text ids in batches', async () => {
+    const ids = ['backfill b', "backfill 'a'", 'backfill-C']
+    for (const id of ids) {
+      await payload.create({
+        collection: 'products',
+        data: { id, description: `Text of ${id}`, price: 1, status: 'active', title: `Product ${id}` },
+      })
+      await forgetDescriptionText(payload, id)
+    }
+    const total = (await payload.count({ collection: 'products' })).totalDocs
+
+    expect(await backfillProductDescriptionText(payload, { batchSize: 1 })).toEqual({ checked: total, updated: 3 })
+    for (const id of ids) {
+      expect((await payload.findByID({ id, collection: 'products' })).descriptionText).toBe(`Text of ${id}`)
     }
   })
 

@@ -33,9 +33,11 @@ export default async function ProductsPage({ searchParams }: PageProps) {
   };
 
   if (params.search) {
-    where.title = {
-      contains: params.search,
-    };
+    // The description is searched through the plain-text copy the plugin keeps of it.
+    where.or = [
+      { title: { contains: params.search } },
+      { descriptionText: { contains: params.search } },
+    ];
   }
 
   if (params.category) {
