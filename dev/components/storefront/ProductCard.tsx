@@ -21,6 +21,9 @@ export interface Product {
   lowStockThreshold?: number;
   trackQuantity?: boolean;
   images?: any[];
+  // The product's variants (sizes, storage options). The card only needs to know whether
+  // there are any.
+  variants?: Array<{ name: string }>;
   status?: string;
 }
 
@@ -30,7 +33,13 @@ export interface ProductCardProps {
 
 export function ProductCard({ product }: ProductCardProps) {
   const router = useRouter();
-  const isOutOfStock = product.trackQuantity && (product.quantity ?? 0) === 0;
+  // A product with variants is bought as one of them: the variant decides the price and
+  // which stock the order takes. The card has no room for that choice, so its button
+  // leads to the product page instead of adding the bare product to the cart.
+  const hasVariants = (product.variants?.length ?? 0) > 0;
+  // The product's own stock says nothing final about a variant that has a stock number
+  // of its own, so for a product with variants the product page decides what is sold out.
+  const isOutOfStock = !hasVariants && Boolean(product.trackQuantity) && (product.quantity ?? 0) === 0;
   const imageUrl = product.images?.[0]?.url || '/placeholder-product.jpg';
 
   const handleAddToCart = async (e: React.MouseEvent) => {
@@ -99,14 +108,22 @@ export function ProductCard({ product }: ProductCardProps) {
           </div>
 
           <div className="mt-auto">
-            <Button
-              variant="primary"
-              className="w-full"
-              disabled={isOutOfStock}
-              onClick={handleAddToCart}
-            >
-              {isOutOfStock ? 'Out of Stock' : 'Add to Cart'}
-            </Button>
+            {hasVariants ? (
+              // No click handler: the click reaches the link around the card, which
+              // opens the product page where the variant is chosen.
+              <Button variant="primary" className="w-full">
+                Choose Options
+              </Button>
+            ) : (
+              <Button
+                variant="primary"
+                className="w-full"
+                disabled={isOutOfStock}
+                onClick={handleAddToCart}
+              >
+                {isOutOfStock ? 'Out of Stock' : 'Add to Cart'}
+              </Button>
+            )}
           </div>
         </div>
       </div>
