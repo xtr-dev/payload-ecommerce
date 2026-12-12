@@ -357,10 +357,10 @@ import { backfillProductDescriptionText } from '@xtr-dev/payload-ecommerce'
 const { checked, updated } = await backfillProductDescriptionText(payload)
 ```
 
-It reads every product in batches of 100 (`{ batchSize }` changes that) and writes the ones whose copy differs from the text of their description, so a second run writes nothing. The write goes straight to the database adapter:
+It reads every product in batches of 100 (`{ batchSize }` changes that) and writes back the ones whose copy differs from the text of their description, so a second run writes nothing. The write is the stored product with the copy filled in, and goes straight to the database adapter:
 
 - No collection or field hook runs, yours included, and no access rule is checked.
-- `updatedAt` keeps its value.
+- `updatedAt` keeps its value when the database adapter stores the value it is given, as it does in Payload 3.94. Payload 3.37 stamps every write, and `updatedAt` then becomes the time of the backfill. Check one product after the run if you depend on it.
 - No version is created. On a collection with versions, the stored versions stay as they are and the published product gets the copy.
 - With a localized description, every locale is filled.
 

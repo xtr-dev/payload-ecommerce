@@ -22,7 +22,7 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
     const { checked, updated } = await backfillProductDescriptionText(payload)
     ```
 
-    It reads every product in batches of 100 and writes those whose copy differs from the text of their description, straight to the database: none of your hooks run, `updatedAt` keeps its value and no version is created. A second run writes nothing. See [Filling `descriptionText` for existing products](docs/helpers.md#filling-descriptiontext-for-existing-products).
+    It reads every product in batches of 100 and writes those whose copy differs from the text of their description, straight to the database: none of your hooks run and no version is created. `updatedAt` keeps its value on Payload 3.94; Payload 3.37 stamps every write, and `updatedAt` becomes the time of the run there. A second run writes nothing. See [Filling `descriptionText` for existing products](docs/helpers.md#filling-descriptiontext-for-existing-products).
   - With `disabled: true` the hook that writes the field does not run. `getProducts({ search })` still searches the field, so descriptions saved in that state are not found.
   - `backfillProductDescriptionText`, `PRODUCT_DESCRIPTION_TEXT_FIELD` and the type `BackfillProductDescriptionTextOptions` are new exports.
   - The demo's product list searches the title and `descriptionText`, where it searched the title.

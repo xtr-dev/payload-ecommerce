@@ -156,9 +156,11 @@ export interface BackfillProductDescriptionTextOptions {
  * is harmless.
  *
  * Reads every product, in batches, and writes those whose stored text differs from the
- * text of their description. The write goes straight to the database: no collection or
- * field hook runs, no access rule is checked, no version is created and `updatedAt` keeps
- * its value. With a localized description every locale is filled.
+ * text of their description. The write goes straight to the database adapter: no
+ * collection or field hook runs, no access rule is checked and no version is created.
+ * `updatedAt` keeps its value when the adapter stores the one it is given, as Payload
+ * 3.94 does. Payload 3.37 stamps every write, and `updatedAt` then becomes the time of
+ * the backfill. With a localized description every locale is filled.
  *
  * Returns how many products were read (`checked`) and how many were written (`updated`).
  * Both are 0 when the products collection no longer has the field.
@@ -206,7 +208,7 @@ export const backfillProductDescriptionText = async (
   for (;;) {
     // Read through the database adapter and not through `payload.find`: it returns the
     // stored document with every locale of a localized field and runs no read hooks, so
-    // the localized branch below can write the document back as it was stored.
+    // the write below can put the document back as it was stored.
     const batch = await payload.db.find<Record<string, any>>({
       collection: productsSlug,
       limit: batchSize,
@@ -221,44 +223,37 @@ export const backfillProductDescriptionText = async (
       const description = product[DESCRIPTION_FIELD]
       const stored = product[PRODUCT_DESCRIPTION_TEXT_FIELD]
 
-      if (!isLocalized) {
-        const text = richTextToPlainText(description)
-        if ((stored ?? '') === text) {
-          continue
+      let text: Record<string, string> | string
+      let differs: boolean
+
+      if (isLocalized) {
+        text = {}
+        differs = false
+        for (const locale of localeCodes) {
+          // `description` is keyed by locale only when the host localized it as well.
+          text[locale] = richTextToPlainText(isDescriptionLocalized ? description?.[locale] : description)
+          differs ||= (stored?.[locale] ?? '') !== text[locale]
         }
-
-        await payload.db.updateOne({
-          collection: productsSlug,
-          // `updatedAt` is written with the value it has. Left out, the adapter would
-          // set it to now.
-          data: { [PRODUCT_DESCRIPTION_TEXT_FIELD]: text, updatedAt: product.updatedAt },
-          req,
-          where: { id: { equals: product.id } },
-        })
-        updated += 1
-        continue
+      } else {
+        text = richTextToPlainText(description)
+        differs = (stored ?? '') !== text
       }
 
-      const texts: Record<string, string> = {}
-      let differs = false
-      for (const locale of localeCodes) {
-        // `description` is keyed by locale only when the host localized it as well.
-        texts[locale] = richTextToPlainText(isDescriptionLocalized ? description?.[locale] : description)
-        differs ||= (stored?.[locale] ?? '') !== texts[locale]
-      }
       if (!differs) {
         continue
       }
 
-      // The whole document is written back, with every locale of every localized field.
-      // The SQL adapters replace all rows of a document's locales table on an update that
-      // touches one localized field, so a write of this field alone would empty the
-      // other localized fields of the product.
+      // The whole stored document is written back, not the one field. On the SQL adapters
+      // a write of one localized field replaces all rows of the document's locales table,
+      // which would empty its other localized fields, and Payload 3.37 turns a write of
+      // some fields into an insert that the required columns refuse. `updatedAt` goes
+      // along with the value it has, which adapters that do not stamp every write keep.
+      const { id, ...fields } = product
       await payload.db.updateOne({
         collection: productsSlug,
-        data: { ...product, [PRODUCT_DESCRIPTION_TEXT_FIELD]: texts },
+        data: { ...fields, [PRODUCT_DESCRIPTION_TEXT_FIELD]: text },
         req,
-        where: { id: { equals: product.id } },
+        where: { id: { equals: id } },
       })
       updated += 1
     }

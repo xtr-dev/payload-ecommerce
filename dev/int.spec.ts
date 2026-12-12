@@ -20,6 +20,7 @@ import {
   PLACEHOLDER_IMAGE_WIDTH,
 } from './seed-data/placeholderImage.js'
 import { productsSeedData } from './seed-data/products.js'
+import { adapterKeepsUpdatedAt, forgetDescriptionText } from './helpers/descriptionText.js'
 import { allowLinesWithoutVariant, withLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
 import { partialConfig } from './helpers/partialConfig.js'
 import { DEFAULT_ECOMMERCE_SLUGS } from '../src/lib/slugs.js'
@@ -5308,10 +5309,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const boardText = `Carving board Cut from ${word}. Oiled`
       let board: any
 
-      /** Puts the copy back to what a product saved by a release without the field has. */
-      const forgetText = async (id: number | string) => {
-        await payload.db.updateOne({ collection: 'products', data: { descriptionText: null }, where: { id: { equals: id } } })
-      }
+      const forgetText = (id: number | string) => forgetDescriptionText(payload, id)
 
       beforeAll(async () => {
         board = await payload.create({
@@ -5399,7 +5397,6 @@ describe('Ecommerce Plugin integration tests', () => {
         const { products } = getEcommerce(payload)
         await forgetText(board.id)
         await forgetText(shirt.id)
-        // `forgetText` is a write like any other for the adapter, so it moved `updatedAt`.
         const before = await payload.findByID({ id: board.id, collection: 'products', depth: 0 })
         expect(before.descriptionText ?? null).toBeNull()
         await new Promise((resolve) => setTimeout(resolve, 20))
@@ -5409,8 +5406,11 @@ describe('Ecommerce Plugin integration tests', () => {
         expect(first.checked).toBe((await payload.count({ collection: 'products' })).totalDocs)
 
         const after = await payload.findByID({ id: board.id, collection: 'products', depth: 0 })
-        expect(after).toEqual({ ...before, descriptionText: boardText })
-        expect(after.updatedAt).toBe(before.updatedAt)
+        expect(after).toEqual({
+          ...before,
+          descriptionText: boardText,
+          updatedAt: adapterKeepsUpdatedAt ? before.updatedAt : expect.any(String),
+        })
         // The shirt's description is a plain string, as older data can hold.
         expect((await payload.findByID({ id: shirt.id, collection: 'products' })).descriptionText).toBe('Soft cotton')
         expect(titles(await products.getProducts({ search: word }))).toEqual([board.title])
