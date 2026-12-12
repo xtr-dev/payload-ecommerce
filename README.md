@@ -166,7 +166,7 @@ const order = await ecommerce.orders.createOrderFromCart({
     shipping: 5,
   },
 })
-console.log(order.orderNumber) // 'ORD-1797001548698-790': a timestamp and three random digits
+console.log(order.orderNumber) // 'ORD-1797001548698-790412': a timestamp and six random digits
 console.log(order.total) // 59: subtotal 54 − discount 0 + tax 0 + shipping 5
 console.log(order.status, order.paymentStatus) // 'pending' 'pending'
 ```
@@ -587,7 +587,7 @@ Behaviour to plan for:
 - **Cart prices are not frozen.** The order is priced from the products at the moment it is created, which can differ from the subtotal the customer last saw.
 - **Changing the lines or the coupon of an existing order does not adjust stock, coupon use or discount.** The admin panel allows it. Cancel the order and [create a new one](#connecting-payments) instead.
 - **`getUserOrders` returns the 10 newest orders** and has no paging arguments. The [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#order-helpers) shows the `payload.find` call for the next page.
-- **Order numbers are not sequential.** A number is `ORD-`, the time in milliseconds and three random digits, and the field is unique. The plugin never gives a number that a stored order has, and `createOrderFromCart` writes its order again with a new number when another server took the same one at the same moment. A direct `payload.create` in that last case fails with a Payload `ValidationError` on `orderNumber` (on MongoDB with a replica set, with the transient write conflict), as does an `orderNumber` of your own that is in use. See [Order numbers](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#order-numbers).
+- **Order numbers are not sequential.** A number is `ORD-`, the time in milliseconds and six random digits, and the field is unique. The plugin never gives a number that a stored order has, and `createOrderFromCart` writes its order again with a new number when another server took the same one at the same moment. A direct `payload.create` in that last case, which takes two servers drawing the same six digits in one millisecond, fails with a Payload `ValidationError` on `orderNumber` (on MongoDB with a replica set, with the transient write conflict), as does an `orderNumber` of your own that is in use. See [Order numbers](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#order-numbers).
 - **No helper merges a guest cart into a customer's cart at sign-in.** Read the guest cart and add its lines to the customer's cart yourself.
 
 Not included:

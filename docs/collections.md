@@ -57,7 +57,7 @@ A cart holds one line per product and variant combination, so two variants of on
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `orderNumber` | text, unique | Generated when empty: `ORD-<timestamp>-<3 random digits>`. See [Order numbers](#order-numbers) |
+| `orderNumber` | text, unique | Generated when empty: `ORD-<timestamp>-<6 random digits>`. See [Order numbers](#order-numbers) |
 | `accessToken` | text | Set by the plugin. See [Guest checkout and order links](https://github.com/xtr-dev/payload-ecommerce#guest-checkout-and-order-links) |
 | `user` | relationship to `userCollection` | Empty for a guest order |
 | `customerEmail` | email | Where to reach the customer of a guest order |
@@ -83,16 +83,16 @@ A cart holds one line per product and variant combination, so two variants of on
 
 ### Order numbers
 
-An order created without an `orderNumber` gets `ORD-`, the time in milliseconds and three random digits, for example `ORD-1797001548698-790`. The field has a unique index, and three things keep two orders from being given the same number:
+An order created without an `orderNumber` gets `ORD-`, the time in milliseconds and six random digits, for example `ORD-1797001548698-790412`. The field has a unique index, and three things keep two orders from being given the same number:
 
 - One server never generates the same number twice, also for orders it creates in the same millisecond.
 - Before an order is written, the plugin looks for a stored order with the generated number and generates another when it finds one.
-- Two servers can still generate the same number at the same moment, each before the other's order is stored. The unique index refuses the second write with a Payload `ValidationError` on `orderNumber` (on SQLite with a Payload release that does not translate it, with the database's `UNIQUE constraint failed` error). `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it. A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error: nothing was stored and no stock was taken, so repeat the call.
+- Two servers can still generate the same number at the same moment, each before the other's order is stored: both have to write an order in the same millisecond and draw the same six digits, one chance in a million for such a pair. The unique index refuses the second write with a Payload `ValidationError` on `orderNumber` (on SQLite with a Payload release that does not translate it, with the database's `UNIQUE constraint failed` error). `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it. A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error, because the plugin's part in a direct create is a hook and a hook cannot repeat the write it belongs to. Nothing was stored and no stock was taken, so repeat the call.
 
 Two cases are left to your code:
 
 - Inside a transaction of your own (`getEcommerce(payload, { req })`), `createOrderFromCart` does not repeat the write. Payload ends that transaction when the write fails, so the error is thrown and your code repeats its unit of work.
-- On MongoDB with a replica set the third case does not show as a `ValidationError`. MongoDB aborts the transaction of the second order with its transient [write conflict](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#mongodb-write-conflicts), the same error two simultaneous orders for one product can get, and the answer is the same: call `createOrderFromCart` again.
+- On MongoDB with a replica set the third case does not show as a `ValidationError`. MongoDB aborts the transaction of the second order with its transient [write conflict](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#mongodb-write-conflicts), the same error two simultaneous orders for one product can get. `createOrderFromCart` writes the order again for it as well, so only a direct create sees this error: repeat that call.
 
 An `orderNumber` you pass yourself is stored as given, and one that another order has is refused by the unique index.
 
