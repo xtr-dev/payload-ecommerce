@@ -125,7 +125,7 @@ export default async function ProductsPage({ searchParams }: PageProps) {
                 {categories.map((category: Category) => (
                   <Link
                     key={category.id}
-                    href={buildFilterUrl({ category: category.slug, page: '1' })}
+                    href={buildFilterUrl({ category: category.slug ?? '', page: '1' })}
                     className={`block px-3 py-2 rounded-md text-sm ${
                       params.category === category.slug
                         ? 'bg-blue-100 text-blue-700 font-medium'

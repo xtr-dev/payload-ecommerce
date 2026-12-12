@@ -80,7 +80,10 @@ export default async function ProductDetailPage({ params }: PageProps) {
   const trackQuantity = Boolean(product.inventory?.trackQuantity);
   const quantity = product.inventory?.quantity ?? 0;
   const isOutOfStock = trackQuantity && quantity === 0;
-  const mainImage = product.images?.[0];
+  // A picture is a media document here, because the product was read with its
+  // relationships populated; a bare id (a picture that could not be read) has no address.
+  const firstImage = product.images?.[0];
+  const mainImageUrl = typeof firstImage === 'object' ? firstImage?.url : undefined;
   const description: unknown = product.description;
 
   return (
@@ -109,9 +112,9 @@ export default async function ProductDetailPage({ params }: PageProps) {
         {/* Image Section */}
         <div>
           <div className="aspect-square bg-gray-100 rounded-lg overflow-hidden mb-4">
-            {mainImage ? (
+            {mainImageUrl ? (
               <img
-                src={typeof mainImage === 'string' ? mainImage : mainImage.url}
+                src={mainImageUrl}
                 alt={product.title}
                 className="w-full h-full object-cover"
               />
@@ -131,7 +134,7 @@ export default async function ProductDetailPage({ params }: PageProps) {
           <div className="mb-6">
             <PriceDisplay
               price={product.price}
-              compareAtPrice={product.compareAtPrice}
+              compareAtPrice={product.compareAtPrice ?? undefined}
               size="lg"
             />
           </div>

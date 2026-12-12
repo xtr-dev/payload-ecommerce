@@ -47,7 +47,8 @@
     "test:postgres": "cross-env DATABASE_ADAPTER=postgres vitest run",
     "test:pack": "pnpm build && sh scripts/verify-packed-exports.sh",
     "test:types": "pnpm build:types && tsc -p dev/type-tests/default-slugs && tsc -p dev/type-tests/renamed-slugs",
-    "typecheck": "tsc --noEmit && pnpm test:types"
+    "typecheck": "tsc --noEmit && pnpm test:types && pnpm typecheck:dev",
+    "typecheck:dev": "pnpm build:types && tsc -p dev/tsconfig.typecheck.json"
   },
   "dependencies": {
     "@xtr-dev/payload-tx": "^0.2.0"

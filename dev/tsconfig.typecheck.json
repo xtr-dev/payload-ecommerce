@@ -1,0 +1,45 @@
+{
+  // Type-checks the demo the way a host application is checked: `pnpm typecheck:dev`.
+  //
+  // It differs from tsconfig.json, which Next.js, vitest and the Payload CLI read, in three ways:
+  //
+  // - Modules resolve as a bundler resolves them. The demo is a Next.js app: its imports
+  //   have no file extension, use the `@/` alias and name `next/link`, none of which the
+  //   NodeNext resolution of tsconfig.json accepts. tsconfig.json has to keep NodeNext,
+  //   because Turbopack only maps the `.js` in the plugin's imports to the `.ts` file
+  //   when it finds that setting there (with "Bundler" every page of the demo answers 500).
+  // - `payload-ecommerce` resolves to the built declarations in dist/ and not to ../src.
+  //   payload-types.ts types Payload's Local API for the whole program (`declare module
+  //   'payload'`). The plugin's source is written for any host, with collection slugs
+  //   that are plain strings, so it does not compile once those generated types apply to
+  //   it; a host never compiles it either, it reads the declarations. Run
+  //   `pnpm build:types` first (the script does).
+  // - The integration tests (*.spec.ts) and dev/type-tests are left out. The tests import
+  //   the plugin's source and run on three databases with ids that are numbers or text,
+  //   which the generated types of the SQLite demo do not describe. dev/type-tests has
+  //   its own tsconfig files (`pnpm test:types`).
+  "extends": "./tsconfig.json",
+  "include": [
+    "app/**/*.ts",
+    "app/**/*.tsx",
+    "components/**/*.ts",
+    "components/**/*.tsx",
+    "helpers/**/*.ts",
+    "lib/**/*.ts",
+    "seed-data/**/*.ts",
+    "seed.ts",
+    "payload.config.ts",
+    "payload-types.ts"
+  ],
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "paths": {
+      "@payload-config": ["./payload.config.ts"],
+      "@/*": ["./*"],
+      "payload-ecommerce": ["../dist/index.d.ts"]
+    }
+  }
+}

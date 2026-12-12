@@ -15,7 +15,7 @@ The demo runs on SQLite by default (`dev/payload.db`). It runs on MongoDB or Pos
 CI runs these:
 
 ```bash
-pnpm typecheck      # src, then the helper result types against the built declarations (dev/type-tests)
+pnpm typecheck      # src, then the helper result types against the built declarations (dev/type-tests), then the demo app (dev/tsconfig.typecheck.json)
 pnpm lint
 pnpm test           # integration tests (vitest) on a temporary SQLite database
 pnpm test:mongo     # the same tests on a MongoDB replica set, in memory unless DATABASE_URI names one

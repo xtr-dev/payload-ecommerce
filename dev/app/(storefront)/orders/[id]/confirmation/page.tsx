@@ -135,19 +135,20 @@ export default async function OrderConfirmationPage({ params, searchParams }: Pa
               <span>Subtotal</span>
               <span>{formatPrice(order.subtotal)}</span>
             </div>
-            {order.discount > 0 && (
+            {/* Amounts an order was stored without (discount, tax, shipping) count as 0. */}
+            {(order.discount ?? 0) > 0 && (
               <div className="flex justify-between text-green-600">
                 <span>Discount</span>
-                <span>-{formatPrice(order.discount)}</span>
+                <span>-{formatPrice(order.discount ?? 0)}</span>
               </div>
             )}
             <div className="flex justify-between text-gray-600">
               <span>Tax</span>
-              <span>{formatPrice(order.tax)}</span>
+              <span>{formatPrice(order.tax ?? 0)}</span>
             </div>
             <div className="flex justify-between text-gray-600">
               <span>Shipping</span>
-              <span>{order.shipping === 0 ? 'FREE' : formatPrice(order.shipping)}</span>
+              <span>{(order.shipping ?? 0) === 0 ? 'FREE' : formatPrice(order.shipping ?? 0)}</span>
             </div>
             <div className="pt-2 border-t border-gray-200">
               <div className="flex justify-between text-lg font-bold text-gray-900">
@@ -178,21 +179,24 @@ export default async function OrderConfirmationPage({ params, searchParams }: Pa
           </div>
         </Card>
 
-        <Card>
-          <h3 className="font-bold text-gray-900 mb-3">Billing Address</h3>
-          <div className="text-sm text-gray-600 space-y-1">
-            <p>
-              {order.billingAddress.firstName} {order.billingAddress.lastName}
-            </p>
-            <p>{order.billingAddress.address1}</p>
-            {order.billingAddress.address2 && <p>{order.billingAddress.address2}</p>}
-            <p>
-              {order.billingAddress.city}, {order.billingAddress.state}{' '}
-              {order.billingAddress.postalCode}
-            </p>
-            <p>{order.billingAddress.country}</p>
-          </div>
-        </Card>
+        {/* The billing address is optional on an order; the checkout stores the shipping address as billing address when none is given. */}
+        {order.billingAddress && (
+          <Card>
+            <h3 className="font-bold text-gray-900 mb-3">Billing Address</h3>
+            <div className="text-sm text-gray-600 space-y-1">
+              <p>
+                {order.billingAddress.firstName} {order.billingAddress.lastName}
+              </p>
+              <p>{order.billingAddress.address1}</p>
+              {order.billingAddress.address2 && <p>{order.billingAddress.address2}</p>}
+              <p>
+                {order.billingAddress.city}, {order.billingAddress.state}{' '}
+                {order.billingAddress.postalCode}
+              </p>
+              <p>{order.billingAddress.country}</p>
+            </div>
+          </Card>
+        )}
       </div>
 
       {/* Payment Method */}
