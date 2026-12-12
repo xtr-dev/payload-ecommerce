@@ -18,6 +18,8 @@
     "jsx": "preserve",
     "incremental": true,
     "emitDeclarationOnly": true,
+    // Off, because a declaration map points at src/, which is not in the published package.
+    "declarationMap": false,
     "target": "ES2022",
     "composite": true,
     "plugins": [
