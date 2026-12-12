@@ -1,4 +1,5 @@
 import type { Payload } from 'payload';
+import type { Category } from '../payload-types';
 import { categoriesSeedData } from './categories';
 import { productsSeedData } from './products';
 import { couponsSeedData } from './coupons';
@@ -26,7 +27,7 @@ export async function seedDatabase(payload: Payload) {
 
     // Create categories first (map slug to ID for parent relationships)
     console.log('Seeding categories...');
-    const categoryMap = new Map<string, string>();
+    const categoryMap = new Map<string, Category['id']>();
 
     for (const category of categoriesSeedData) {
       const created = await payload.create({
@@ -77,9 +78,8 @@ export async function seedDatabase(payload: Payload) {
 
           const mediaDoc = await payload.create({
             collection: 'media',
-            data: {
-              alt: product.title,
-            },
+            // The demo's media collection has no fields of its own.
+            data: {},
             file: {
               data: imageBuffer,
               mimetype: 'image/jpeg',
@@ -141,8 +141,9 @@ export async function seedDatabase(payload: Payload) {
           status: coupon.status as any,
           usageLimit: coupon.usageLimit,
           usageCount: coupon.usageCount,
-          validFrom: coupon.validFrom,
-          validUntil: coupon.validUntil,
+          // Date fields take ISO strings.
+          validFrom: coupon.validFrom?.toISOString(),
+          validUntil: coupon.validUntil?.toISOString(),
         },
       });
       couponsCreated++;

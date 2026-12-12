@@ -18,7 +18,8 @@ This file provides guidance to Claude Code when working in the @xtr-dev/payload-
 ```bash
 pnpm dev              # Start dev server (Next.js app in dev/)
 pnpm build            # Build for production
-pnpm typecheck        # tsc --noEmit over src/, then pnpm test:types
+pnpm typecheck        # tsc --noEmit over src/, then pnpm test:types and pnpm typecheck:dev
+pnpm typecheck:dev    # Type-check the demo app in dev/ against the built declarations (dev/tsconfig.typecheck.json; no spec files)
 pnpm test:types       # Compile dev/type-tests against the built declarations in dist
 pnpm lint             # Run ESLint
 pnpm test             # Integration tests (vitest run) on SQLite
