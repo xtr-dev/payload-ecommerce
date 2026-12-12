@@ -82,8 +82,8 @@ export interface CartCleanupSchedule {
 
 /**
  * Builds the Payload jobs task that deletes expired carts. The plugin registers it when
- * the `cartCleanupTask` option is set; it can also be added to `jobs.tasks` by hand.
- * The task takes no input and reports the number of deleted carts as `deleted`.
+ * the `cartCleanupTask` option is set. The task takes no input and reports the number of
+ * deleted carts as `deleted`.
  *
  * With a `schedule`, Payload queues the task itself at those times (this needs a Payload
  * version with task schedules and a jobs runner that handles schedules); without one the

@@ -117,7 +117,6 @@ export type { DocumentId } from './lib/relationships.js'
 export { CHECKOUT_CLAIM_MINUTES } from './lib/cartCheckout.js'
 export {
   CART_LIFETIME_DAYS,
-  createDeleteExpiredCartsTask,
   DELETE_EXPIRED_CARTS_TASK_SLUG,
   deleteExpiredCarts,
   isCartExpired,
