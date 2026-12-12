@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.8.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.7.0...v0.8.0) - 2026-12-12
+
+### Breaking
+- remove the createDeleteExpiredCartsTask export ([#68](https://github.com/xtr-dev/payload-ecommerce/issues/68)) ([f013f64](https://github.com/xtr-dev/payload-ecommerce/commit/f013f643744aafe37d3857db82e52a0f3cc91806))
+
+### Features
+- export the parameter types of the cart, order and inventory helpers ([#70](https://github.com/xtr-dev/payload-ecommerce/issues/70)) ([f64f67f](https://github.com/xtr-dev/payload-ecommerce/commit/f64f67ff3c00fb6746de1295dc9d071b43079bd9))
+
+### Other
+- name the 0.8.0 section in the upgrade guide ([#71](https://github.com/xtr-dev/payload-ecommerce/issues/71)) ([9041f1a](https://github.com/xtr-dev/payload-ecommerce/commit/9041f1aa747ed6a2ef9c07826f6dfba7734fb0d6))
+- fail the pack check when the tarball holds a declaration map ([#69](https://github.com/xtr-dev/payload-ecommerce/issues/69)) ([7726ef5](https://github.com/xtr-dev/payload-ecommerce/commit/7726ef519ad5333be476a425b877f175e3e632b5))
+- name the author xtr.dev without an email address ([#67](https://github.com/xtr-dev/payload-ecommerce/issues/67)) ([5fde1c4](https://github.com/xtr-dev/payload-ecommerce/commit/5fde1c4e1a2d2bd3b557f64fcd072351572a28a6))
+- add knip and remove unused files, exports and devDependencies ([#66](https://github.com/xtr-dev/payload-ecommerce/issues/66)) ([9d838bf](https://github.com/xtr-dev/payload-ecommerce/commit/9d838bf4462c5cb2d56d44c707e3bd93cadf963a))
+- correct README examples and claims against the code ([#65](https://github.com/xtr-dev/payload-ecommerce/issues/65)) ([dfe72a7](https://github.com/xtr-dev/payload-ecommerce/commit/dfe72a74734b91529b2b64d4760985ff033a66ea))
+
 ## [0.7.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.6.1...v0.7.0) - 2026-12-12
 
 ### Breaking

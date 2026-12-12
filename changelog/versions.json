@@ -3,6 +3,92 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.8.0",
+      "date": "2026-12-12",
+      "commit": "9041f1a",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "remove the createDeleteExpiredCartsTask export (#68)",
+            "commit": "f013f64",
+            "hash": "f013f643744aafe37d3857db82e52a0f3cc91806",
+            "breaking": true,
+            "notes": []
+          }
+        ],
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "export the parameter types of the cart, order and inventory helpers (#70)",
+            "commit": "f64f67f",
+            "hash": "f64f67ff3c00fb6746de1295dc9d071b43079bd9",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "remove the createDeleteExpiredCartsTask export (#68)",
+            "commit": "f013f64",
+            "hash": "f013f643744aafe37d3857db82e52a0f3cc91806",
+            "breaking": true,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "name the 0.8.0 section in the upgrade guide (#71)",
+            "commit": "9041f1a",
+            "hash": "9041f1aa747ed6a2ef9c07826f6dfba7734fb0d6",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "test",
+            "scope": null,
+            "description": "fail the pack check when the tarball holds a declaration map (#69)",
+            "commit": "7726ef5",
+            "hash": "7726ef519ad5333be476a425b877f175e3e632b5",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": null,
+            "description": "name the author xtr.dev without an email address (#67)",
+            "commit": "5fde1c4",
+            "hash": "5fde1c4e1a2d2bd3b557f64fcd072351572a28a6",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": null,
+            "description": "add knip and remove unused files, exports and devDependencies (#66)",
+            "commit": "9d838bf",
+            "hash": "9d838bf4462c5cb2d56d44c707e3bd93cadf963a",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "correct README examples and claims against the code (#65)",
+            "commit": "dfe72a7",
+            "hash": "dfe72a74734b91529b2b64d4760985ff033a66ea",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.7.0",
       "date": "2026-12-12",
       "commit": "56b927b",
@@ -15,14 +101,8 @@
             "description": "search the product description through a plain-text copy on every database (#63)",
             "commit": "3191e0f",
             "hash": "3191e0f9938efbbfba978e3571a6713690701e4f",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -30,14 +110,8 @@
             "description": "refuse a cart or order line without a variant for a product that has variants (#61)",
             "commit": "3c93ca0",
             "hash": "3c93ca0929525442e8ae5108bcd0ce1d997c70ac",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -47,14 +121,8 @@
             "description": "search the product description through a plain-text copy on every database (#63)",
             "commit": "3191e0f",
             "hash": "3191e0f9938efbbfba978e3571a6713690701e4f",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -62,14 +130,8 @@
             "description": "refuse a cart or order line without a variant for a product that has variants (#61)",
             "commit": "3c93ca0",
             "hash": "3c93ca0929525442e8ae5108bcd0ce1d997c70ac",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -79,14 +141,8 @@
             "description": "name the 0.7.0 section in the upgrade guide (#64)",
             "commit": "56b927b",
             "hash": "56b927be9a9704ba10ac3646ceb077a01874ef4e",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "test",
@@ -94,14 +150,8 @@
             "description": "type-check the integration tests in pnpm typecheck (#62)",
             "commit": "ce8aaa1",
             "hash": "ce8aaa1a263e1009abcf9d0fee55c33987ddbb92",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -119,14 +169,8 @@
             "description": "product card asks for a variant instead of adding the bare product (#59)",
             "commit": "7e268e6",
             "hash": "7e268e68d0af52d37d85e8cce2a45fc7418f5c76",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -134,14 +178,8 @@
             "description": "type-check the demo app and run the check in CI (#58)",
             "commit": "ff0c6ac",
             "hash": "ff0c6acd1b473562a46a2550909aab01c8d0d576",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -149,14 +187,8 @@
             "description": "retry MongoDB write conflicts in createOrderFromCart, six-digit order numbers (#57)",
             "commit": "2540cec",
             "hash": "2540cec10dfafb1c341754678f6eabd4544c9073",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -166,14 +198,8 @@
             "description": "name the 0.6.1 section in the upgrade guide (#60)",
             "commit": "6422d37",
             "hash": "6422d373178a90fb8a912e22ae577097d2ce5e92",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -191,14 +217,8 @@
             "description": "cart lines store the product's title, shown when the product is no longer for sale (#55)",
             "commit": "33c6830",
             "hash": "33c683084e69074610edf131e3acdca41f824407",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -208,14 +228,8 @@
             "description": "cart lines store the product's title, shown when the product is no longer for sale (#55)",
             "commit": "33c6830",
             "hash": "33c683084e69074610edf131e3acdca41f824407",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -223,14 +237,8 @@
             "description": "tell how many of a cart line can be ordered (maxQuantity) (#54)",
             "commit": "1472169",
             "hash": "14721694b5410c02b5372ea4c0a8228a9323f833",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "fixes": [
@@ -240,14 +248,8 @@
             "description": "keep Tailwind out of the admin, seed Lexical descriptions and repair the demo storefront (#52)",
             "commit": "5dce653",
             "hash": "5dce65352da2ae21ff776cff999ee24a9d376b8f",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -257,14 +259,8 @@
             "description": "name the 0.6.0 section in the upgrade guide (#56)",
             "commit": "1c02dc8",
             "hash": "1c02dc88d37abaddf6fa9a86c35e09fe70d102e4",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -272,14 +268,8 @@
             "description": "link the docs badge to plugins.xtr.dev (#53)",
             "commit": "01d0b8a",
             "hash": "01d0b8ae607010cf665371adcd76cf8af11bf0c0",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "chore",
@@ -287,14 +277,8 @@
             "description": "name the package author xtr.dev (#51)",
             "commit": "bc71481",
             "hash": "bc71481d288abf2786c14400c376c8e33caa84de",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "chore",
@@ -302,14 +286,8 @@
             "description": "add the MIT LICENSE file, copyright xtr.dev (#50)",
             "commit": "58a7f3d",
             "hash": "58a7f3d440c8c75fcbdd37c3db00ea76ab2230a8",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -327,14 +305,8 @@
             "description": "cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents (#49)",
             "commit": "27c0ecc",
             "hash": "27c0eccc41dd68ae0d62c7e92adbd5488a8abc28",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -342,14 +314,8 @@
             "description": "whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts (#47)",
             "commit": "eebe849",
             "hash": "eebe849aadc459392e1784b09a08ccb62571fa4d",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -357,14 +323,8 @@
             "description": "getProducts and getProduct return active products only unless allowAnyStatus is true (#46)",
             "commit": "7381745",
             "hash": "7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -374,14 +334,8 @@
             "description": "cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents (#49)",
             "commit": "27c0ecc",
             "hash": "27c0eccc41dd68ae0d62c7e92adbd5488a8abc28",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -389,14 +343,8 @@
             "description": "whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts (#47)",
             "commit": "eebe849",
             "hash": "eebe849aadc459392e1784b09a08ccb62571fa4d",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "fixes": [
@@ -406,14 +354,8 @@
             "description": "getProducts and getProduct return active products only unless allowAnyStatus is true (#46)",
             "commit": "7381745",
             "hash": "7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -421,14 +363,8 @@
             "description": "retry an order number collision, renew copied row ids, and keep cart documents out of the demo's responses (#45)",
             "commit": "e3f6360",
             "hash": "e3f6360aa6be9dc7e78a7d90ed31fdb8734276dd",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -438,14 +374,8 @@
             "description": "README logo, badges and screenshots (#48)",
             "commit": "a5e1491",
             "hash": "a5e1491bf2b9401b2663232e222a6b8fd2096a50",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -453,14 +383,8 @@
             "description": "README touch-ups from the confirming review (#44)",
             "commit": "4208725",
             "hash": "4208725d37d7af88c443e11a7e156baaa5d6dc1c",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -478,14 +402,8 @@
             "description": "createOrderFromCart claims the cart, so a second call for the same cart creates no second order (#42)",
             "commit": "8890ccb",
             "hash": "8890ccb3b66e3e47f1623e5af04cd36500c7c8e7",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -493,14 +411,8 @@
             "description": "order helpers return customer-facing fields only, and cart helpers can check the cart's owner (#40)",
             "commit": "da3fd47",
             "hash": "da3fd47d0f0463389c6bf5c1da73a6cd5570b74d",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -508,14 +420,8 @@
             "description": "createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal (#38)",
             "commit": "7b6bdca",
             "hash": "7b6bdca146423842853519cc6c3c28376a498c15",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -525,14 +431,8 @@
             "description": "use @xtr-dev/payload-tx for transaction handling and warn at startup when the database has no transactions (#35)",
             "commit": "b9f847e",
             "hash": "b9f847e1f72f167c7f391b22077d961256ac3883",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "fixes": [
@@ -542,14 +442,8 @@
             "description": "createOrderFromCart claims the cart, so a second call for the same cart creates no second order (#42)",
             "commit": "8890ccb",
             "hash": "8890ccb3b66e3e47f1623e5af04cd36500c7c8e7",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -557,14 +451,8 @@
             "description": "order helpers return customer-facing fields only, and cart helpers can check the cart's owner (#40)",
             "commit": "da3fd47",
             "hash": "da3fd47d0f0463389c6bf5c1da73a6cd5570b74d",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -572,14 +460,8 @@
             "description": "createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal (#38)",
             "commit": "7b6bdca",
             "hash": "7b6bdca146423842853519cc6c3c28376a498c15",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -587,14 +469,8 @@
             "description": "refuse cart and order lines for a variant the product does not have, and inactive products in carts and at checkout (#37)",
             "commit": "c7bf552",
             "hash": "c7bf552a7bd710f61fde66a3b300d5b64abb33e5",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -604,14 +480,8 @@
             "description": "name the upgrade notes for 0.4.0 (#43)",
             "commit": "b706b39",
             "hash": "b706b3919e7c32afadb9449b9ddbb1697ef0e59e",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -619,14 +489,8 @@
             "description": "make the README quick start safe for customer accounts, add concepts and a helper list (#41)",
             "commit": "82ff019",
             "hash": "82ff019c8376f28fe0ac527c67f6483b61c95ec5",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -634,14 +498,8 @@
             "description": "shorten the README, add a secure checkout example and move the reference tables to docs/ (#39)",
             "commit": "e06b23a",
             "hash": "e06b23ad3512f92f4ff5abac1f30aae0fe075956",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -649,14 +507,8 @@
             "description": "rewrite the README around a working quick start, with reference tables, payments and security sections (#36)",
             "commit": "0f42930",
             "hash": "0f4293033080935212f2b3b3561c8de9dba82606",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -674,14 +526,8 @@
             "description": "keep variant names and text ids inside their SQL literals, and a refused statement from ending its transaction (#34)",
             "commit": "4e70302",
             "hash": "4e70302ac57b2bedad739f8f50145273f45d761d",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -699,14 +545,8 @@
             "description": "product search no longer fails on Postgres (#32)",
             "commit": "9079907",
             "hash": "9079907d6a0214d2bbdc63d3a0370705864ea107",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -716,14 +556,8 @@
             "description": "run the integration tests on Postgres (#33)",
             "commit": "15a9f2f",
             "hash": "15a9f2fb5645139e28f25765b45ad0a69172ad01",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -741,14 +575,8 @@
             "description": "createOrderFromCart reads the order's fields from orderData only (#29)",
             "commit": "3bafd89",
             "hash": "3bafd894a4627cd9c2cfc6a7c7f88e7beae2d7eb",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -756,14 +584,8 @@
             "description": "say \"Coupon has expired\" for a coupon with status expired (#28)",
             "commit": "2b26b75",
             "hash": "2b26b75bedded7e14b36af7c5fe0b688fae4277c",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -773,14 +595,8 @@
             "description": "createOrderFromCart reads the order's fields from orderData only (#29)",
             "commit": "3bafd89",
             "hash": "3bafd894a4627cd9c2cfc6a7c7f88e7beae2d7eb",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -788,14 +604,8 @@
             "description": "give every order an access token so a guest can reach their order (#26)",
             "commit": "b1229bc",
             "hash": "b1229bcf32c1e6ba458771c30c2596126086452c",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -803,14 +613,8 @@
             "description": "put a machine-readable cause on order rejections (#25)",
             "commit": "474890a",
             "hash": "474890a1c17a9ccf1a0e4afeb21e03ed9d42bfe2",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "fixes": [
@@ -820,14 +624,8 @@
             "description": "say \"Coupon has expired\" for a coupon with status expired (#28)",
             "commit": "2b26b75",
             "hash": "2b26b75bedded7e14b36af7c5fe0b688fae4277c",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "fix",
@@ -835,14 +633,8 @@
             "description": "round cart subtotals and order line totals, and stop coupon saves from overwriting the usage count (#27)",
             "commit": "6c31431",
             "hash": "6c31431846d46ef7f771b7e514b9e0f79c1b1804",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "other": [
@@ -852,14 +644,8 @@
             "description": "cover the helpers and the demo's storefront routes, draw seed images locally, drop the template e2e spec (#31)",
             "commit": "5b19c44",
             "hash": "5b19c44c8269d7966b5eaa6994e6e457326afbc8",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "docs",
@@ -867,14 +653,8 @@
             "description": "describe what a database error does to a cancelled order's stock without transactions (#30)",
             "commit": "cdb2c76",
             "hash": "cdb2c767aa1c5c46ae00bf500ebafb3c5ca354b5",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
@@ -892,14 +672,8 @@
             "description": "type the helper results with the host's generated types (#24)",
             "commit": "cfac910",
             "hash": "cfac91019cfa3ddf48c952ab63f3f26294681ee1",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -907,14 +681,8 @@
             "description": "report why a coupon is refused, and refuse per-customer coupons for guests (#23)",
             "commit": "675cdbe",
             "hash": "675cdbe2c2359726ca001403c57e0b803af873c6",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ],
         "features": [
@@ -924,14 +692,8 @@
             "description": "type the helper results with the host's generated types (#24)",
             "commit": "cfac910",
             "hash": "cfac91019cfa3ddf48c952ab63f3f26294681ee1",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -939,14 +701,8 @@
             "description": "report why a coupon is refused, and refuse per-customer coupons for guests (#23)",
             "commit": "675cdbe",
             "hash": "675cdbe2c2359726ca001403c57e0b803af873c6",
-            "author": "Bas",
             "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           },
           {
             "type": "feat",
@@ -954,435 +710,8 @@
             "description": "export the server helpers as getEcommerce, deprecate useEcommerce (#22)",
             "commit": "5b76337",
             "hash": "5b763370bc536214b212d20547fefc1c64a5efe7",
-            "author": "Bas",
             "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.1.0",
-      "date": "2026-11-27",
-      "commit": "02e3801",
-      "breaking": true,
-      "groups": {
-        "breaking": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "remove unimplemented options and exports, honour configured slugs everywhere (#19)",
-            "commit": "91a9a3a",
-            "hash": "91a9a3a83a7abfe3f6bc62e005b1c3e49f813888",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "secure default access for all collections (#18)",
-            "commit": "9d456d8",
-            "hash": "9d456d804258c359f1ddfe65ac7006b96b9353d6",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "fail the order when the calculateTax hook fails (#15)",
-            "commit": "751da52",
-            "hash": "751da52c7a6c6db38e59e5429f0a39b30b98629b",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "identify cart lines by product and variant in updateCartItem (#14)",
-            "commit": "1c3b7de",
-            "hash": "1c3b7defa9d59fb448c62d90b55e018c86f1348f",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "ignore expired carts, extend carts on activity and add expired-cart cleanup (#10)",
-            "commit": "2f1f13b",
-            "hash": "2f1f13bb38812f8e9977e32bf73d8baa550cbc1f",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "check stock, make order side effects atomic and reverse them on cancel or refund (#9)",
-            "commit": "30a09fa",
-            "hash": "30a09fae8bf6801f0b436067d460388547e8f040",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "apply coupons when an order is created, including free shipping (#8)",
-            "commit": "b691fb8",
-            "hash": "b691fb87354ae9e4f24deba2c488f973e1864bb9",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "always compute the order total from its parts (#6)",
-            "commit": "363ffdc",
-            "hash": "363ffdcbdf8f6abdb4c3e8421f670314a841f30d",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          }
-        ],
-        "features": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "develop on Payload 3.94 and Next 16, warn on the non-atomic fallback, allow a cart cleanup schedule (#21)",
-            "commit": "02e3801",
-            "hash": "02e3801b049283c2ad505fdd9c32022a288661ac",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "round money, accept ids as text, relax addresses and add customerEmail for guest orders (#20)",
-            "commit": "4e2e7f9",
-            "hash": "4e2e7f9249b1f8b568d065f6d6294429843ab9a0",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "remove unimplemented options and exports, honour configured slugs everywhere (#19)",
-            "commit": "91a9a3a",
-            "hash": "91a9a3a83a7abfe3f6bc62e005b1c3e49f813888",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "secure default access for all collections (#18)",
-            "commit": "9d456d8",
-            "hash": "9d456d804258c359f1ddfe65ac7006b96b9353d6",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "generate unique product and category slugs from one shared helper (#11)",
-            "commit": "c684435",
-            "hash": "c684435011041175fb2f6a2faff011eaea0c7162",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "ignore expired carts, extend carts on activity and add expired-cart cleanup (#10)",
-            "commit": "2f1f13b",
-            "hash": "2f1f13bb38812f8e9977e32bf73d8baa550cbc1f",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "apply coupons when an order is created, including free shipping (#8)",
-            "commit": "b691fb8",
-            "hash": "b691fb87354ae9e4f24deba2c488f973e1864bb9",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          }
-        ],
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "restore an order's stock and coupon use once under simultaneous cancellations (#16)",
-            "commit": "00622aa",
-            "hash": "00622aae22fd4973f52b9f33d85a8db4170cb909",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "fail the order when the calculateTax hook fails (#15)",
-            "commit": "751da52",
-            "hash": "751da52c7a6c6db38e59e5429f0a39b30b98629b",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "identify cart lines by product and variant in updateCartItem (#14)",
-            "commit": "1c3b7de",
-            "hash": "1c3b7defa9d59fb448c62d90b55e018c86f1348f",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "price cart and order lines with the variant's own price (#13)",
-            "commit": "97cceac",
-            "hash": "97cceac029c325337fa33dd5a1a4bc1f6ad43406",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "check stock, make order side effects atomic and reverse them on cancel or refund (#9)",
-            "commit": "30a09fa",
-            "hash": "30a09fae8bf6801f0b436067d460388547e8f040",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "recalculate order tax only when a tax input changes (#7)",
-            "commit": "9bb7bd7",
-            "hash": "9bb7bd7523d3d277deea8bfd7def80e93872c2e7",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "always compute the order total from its parts (#6)",
-            "commit": "363ffdc",
-            "hash": "363ffdcbdf8f6abdb4c3e8421f670314a841f30d",
-            "author": "Bas",
-            "breaking": true,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "handle numeric document ids in order, cart and coupon logic (#5)",
-            "commit": "0834eaf",
-            "hash": "0834eaf88cc29353edd582f9b513274f8a51d530",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          }
-        ],
-        "other": [
-          {
-            "type": "ci",
-            "scope": null,
-            "description": "run the integration tests against MongoDB as well as SQLite (#17)",
-            "commit": "ec6a8b0",
-            "hash": "ec6a8b06a09b7e056164aad1e97a46a039923f8d",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "describe what the plugin does and mark what is not implemented (#12)",
-            "commit": "90c5de7",
-            "hash": "90c5de7024654fb37c57472a826e81dbf523c3cf",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "ci",
-            "scope": null,
-            "description": "align workflows with the other plugin repos (#4)",
-            "commit": "ae79c82",
-            "hash": "ae79c8218c20cf63568842f2bbfc9999aa2e6468",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "replace the pre-release warning with a v0.x note (#3)",
-            "commit": "50fae35",
-            "hash": "50fae356a2c1533b745cbdcf2c465d7143b3de36",
-            "author": "Bas",
-            "breaking": false,
-            "notes": [
-              {
-                "title": "Co-authored-by",
-                "text": "Claude Fable 5.2 <noreply@anthropic.com>"
-              }
-            ]
+            "notes": []
           }
         ]
       }
