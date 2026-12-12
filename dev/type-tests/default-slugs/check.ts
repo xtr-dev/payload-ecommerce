@@ -2,6 +2,7 @@
 // has generated Payload types (dev/payload-types.ts) and uses the plugin's default slugs.
 // Nothing here runs; the file passes when it compiles.
 import type {
+  AddToCartParams,
   ApplyCouponResult,
   CartLineAvailability,
   CartView,
@@ -10,11 +11,16 @@ import type {
   CouponPreview,
   CouponRefusalReason,
   CouponType,
+  CreateOrderFromCartParams,
   DocumentId,
   EcommerceHelpers,
+  InventoryOptions,
   OrderLineImage,
   OrderLineProduct,
   OrderResult,
+  RemoveFromCartParams,
+  UpdateCartItemParams,
+  UpdateOrderStatusParams,
 } from '@xtr-dev/payload-ecommerce'
 import type { PaginatedDocs, Payload } from 'payload'
 
@@ -55,6 +61,18 @@ expectTrue<Equal<Result<typeof ecommerce.orders.getOrderByToken>, null | OrderRe
 // The exported helper type and the deprecated alias carry the same types.
 expectTrue<Equal<typeof ecommerce, EcommerceHelpers>>()
 expectTrue<Equal<ReturnType<typeof useEcommerce>, EcommerceHelpers>>()
+
+// The parameter types of the helpers can be imported by name, so a host can type a
+// function of its own that builds or passes on a helper's argument.
+type Argument<TFunction extends (...args: never[]) => unknown, TIndex extends number = 0> = Parameters<TFunction>[TIndex]
+expectTrue<Equal<Argument<typeof ecommerce.cart.addToCart>, AddToCartParams>>()
+expectTrue<Equal<Argument<typeof ecommerce.cart.updateCartItem>, UpdateCartItemParams>>()
+expectTrue<Equal<Argument<typeof ecommerce.cart.removeFromCart>, RemoveFromCartParams>>()
+expectTrue<Equal<Argument<typeof ecommerce.orders.createOrderFromCart>, CreateOrderFromCartParams>>()
+expectTrue<Equal<Argument<typeof ecommerce.orders.updateOrderStatus>, UpdateOrderStatusParams>>()
+expectTrue<Equal<Argument<typeof ecommerce.products.checkInventory, 3>, InventoryOptions | undefined>>()
+expectTrue<Equal<Argument<typeof ecommerce.products.reduceInventory, 3>, InventoryOptions | undefined>>()
+expectTrue<Equal<Argument<typeof ecommerce.products.restoreInventory, 3>, InventoryOptions | undefined>>()
 
 // The cart helpers return picked fields by default and the cart document with
 // `fullDocument: true`, and the type follows the option.

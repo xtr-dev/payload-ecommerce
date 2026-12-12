@@ -34,9 +34,9 @@
     // No script runs it: editors format with it on save, using .prettierrc.json.
     "prettier"
   ],
-  // The types of the helpers' parameters (AddToCartParams, InventoryOptions, ...) are
-  // exported from their module and used in the signatures of the same file. Removing the
-  // `export` would change nothing in the published declarations, so they are not reported.
+  // A type that an internal module exports and only its own file uses (OrderHoldFlag in
+  // src/lib/atomic.ts) is not reported: removing the `export` would change nothing in the
+  // published declarations.
   "ignoreExportsUsedInFile": { "interface": true, "type": true },
   "ignoreIssues": {
     // `useEcommerce` is the deprecated 0.1.0 name of `getEcommerce`, kept as an alias.
