@@ -1,0 +1,27 @@
+{
+  // Type-checks the integration tests (*.spec.ts) and every file they import:
+  // `pnpm typecheck:specs`. Vitest runs the tests without checking their types.
+  //
+  // It differs from tsconfig.typecheck.json, which checks the demo app, in two ways:
+  //
+  // - payload-local-api.ts is not in the program, so Payload's Local API keeps the types
+  //   of a host without generated types: any collection slug, ids that are a number or a
+  //   string. The same tests run on SQLite, Postgres and MongoDB and with renamed slugs,
+  //   which the generated types of the SQLite demo do not describe. No file a test
+  //   imports may import payload-local-api.ts, or every Local API call in the tests is
+  //   checked against the demo's collections.
+  // - `payload-ecommerce` resolves to ../src (inherited from tsconfig.json), the module the
+  //   tests import and Vitest runs, not to the built declarations.
+  //
+  // Modules resolve as a bundler resolves them, as in tsconfig.typecheck.json: Vitest
+  // resolves imports that way, and the tests import route handlers of the Next.js demo,
+  // whose imports have no file extension.
+  "extends": "./tsconfig.json",
+  "include": ["*.spec.ts"],
+  "compilerOptions": {
+    "composite": false,
+    "incremental": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler"
+  }
+}

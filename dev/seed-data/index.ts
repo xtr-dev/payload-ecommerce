@@ -1,5 +1,4 @@
-import type { Payload } from 'payload';
-import type { Category } from '../payload-types';
+import type { DataFromCollectionSlug, Payload } from 'payload';
 import { categoriesSeedData } from './categories';
 import { productsSeedData } from './products';
 import { couponsSeedData } from './coupons';
@@ -27,7 +26,10 @@ export async function seedDatabase(payload: Payload) {
 
     // Create categories first (map slug to ID for parent relationships)
     console.log('Seeding categories...');
-    const categoryMap = new Map<string, Category['id']>();
+    // The id type is the one the Local API gives a category in the program that compiles
+    // this file: a number in the demo, a number or a string where the integration tests
+    // run the seed without the demo's generated types.
+    const categoryMap = new Map<string, DataFromCollectionSlug<'categories'>['id']>();
 
     for (const category of categoriesSeedData) {
       const created = await payload.create({

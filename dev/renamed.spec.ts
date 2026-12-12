@@ -14,6 +14,7 @@ import {
 import { adjustCouponUsage, adjustStock, claimOrderRelease } from '../src/lib/atomic.js'
 import config from './payload.renamed.config.js'
 import { allowLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
+import { partialConfig } from './helpers/partialConfig.js'
 import { createPlaceholderImage } from './seed-data/placeholderImage.js'
 
 /**
@@ -266,7 +267,7 @@ describe('renamed collections', () => {
     }
 
     expect(
-      payload.config.jobs.tasks.find((task) => task.slug === DELETE_EXPIRED_CARTS_TASK_SLUG)?.schedule,
+      payload.config.jobs.tasks?.find((task) => task.slug === DELETE_EXPIRED_CARTS_TASK_SLUG)?.schedule,
     ).toEqual([{ cron: '* * * * * *', queue: 'cart-cleanup' }])
 
     const cart = await payload.create({
@@ -391,7 +392,7 @@ describe('integer cents with roundMoney: Math.round', () => {
 
 describe('plugin options', () => {
   test('userCollection and mediaCollection decide what the user and image fields relate to', () => {
-    const built = payloadEcommerce({ mediaCollection: 'assets', userCollection: 'members' })({ collections: [] })
+    const built = payloadEcommerce({ mediaCollection: 'assets', userCollection: 'members' })(partialConfig({ collections: [] }))
 
     expect(collectRelations(findCollection(built.collections, 'orders').fields).user).toBe('members')
     expect(collectRelations(findCollection(built.collections, 'carts').fields).user).toBe('members')
@@ -399,15 +400,15 @@ describe('plugin options', () => {
   })
 
   test('the defaults relate to users and media', () => {
-    const built = payloadEcommerce()({ collections: [] })
+    const built = payloadEcommerce()(partialConfig({ collections: [] }))
 
     expect(collectRelations(findCollection(built.collections, 'orders').fields).user).toBe('users')
     expect(collectRelations(findCollection(built.collections, 'products').fields).images).toBe('media')
   })
 
   test('disabled keeps the collections, fields and access rules but adds no hooks or tasks', () => {
-    const enabled = payloadEcommerce({ cartCleanupTask: true })({ collections: [] })
-    const disabled = payloadEcommerce({ cartCleanupTask: true, disabled: true })({ collections: [] })
+    const enabled = payloadEcommerce({ cartCleanupTask: true })(partialConfig({ collections: [] }))
+    const disabled = payloadEcommerce({ cartCleanupTask: true, disabled: true })(partialConfig({ collections: [] }))
 
     expect(enabled.jobs?.tasks?.map((task) => task.slug)).toEqual([DELETE_EXPIRED_CARTS_TASK_SLUG])
     expect(disabled.jobs).toBeUndefined()
@@ -429,13 +430,13 @@ describe('plugin options', () => {
     const built = payloadEcommerce({
       collections: { orders: (base) => ({ ...base, hooks: { afterChange: [hook] } }) },
       disabled: true,
-    })({ collections: [] })
+    })(partialConfig({ collections: [] }))
 
     expect(findCollection(built.collections, 'orders').hooks).toEqual({ afterChange: [hook] })
   })
 
   test('the host config keeps its own collections and custom values', () => {
-    const built = payloadEcommerce()({ collections: [{ slug: 'pages', fields: [] }], custom: { mine: 1 } })
+    const built = payloadEcommerce()(partialConfig({ collections: [{ slug: 'pages', fields: [] }], custom: { mine: 1 } }))
 
     expect(built.collections?.map((collection) => collection.slug)).toEqual([
       'pages',

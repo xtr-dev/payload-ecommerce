@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { JsonObject, Payload } from 'payload'
 
 import config from '@payload-config'
 import { REST_GET, REST_PATCH, REST_POST } from '@payloadcms/next/routes'
@@ -21,6 +21,7 @@ import {
 } from './seed-data/placeholderImage.js'
 import { productsSeedData } from './seed-data/products.js'
 import { allowLinesWithoutVariant, withLinesWithoutVariant } from './helpers/linesWithoutVariant.js'
+import { partialConfig } from './helpers/partialConfig.js'
 import { DEFAULT_ECOMMERCE_SLUGS } from '../src/lib/slugs.js'
 import {
   calculateOrderTotal,
@@ -623,7 +624,7 @@ describe('Ecommerce Plugin integration tests', () => {
       })
 
     const createOrderWith = async (
-      product: { id: number | string; price: number },
+      product: Awaited<ReturnType<typeof createProduct>>,
       extra: Record<string, unknown>,
     ) =>
       await payload.create({
@@ -1704,6 +1705,7 @@ describe('Ecommerce Plugin integration tests', () => {
         await afterChange({
           collection: payload.collections.orders.config,
           context: {},
+          data: { status },
           // What each update got back from its own write: the new status, flags still set.
           doc: { ...structuredClone(held), status },
           operation: 'update',
@@ -1876,7 +1878,7 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(fresh.id).not.toBe(cart.id)
       expect(fresh.items).toHaveLength(1)
       expect(fresh.items[0].quantity).toBe(1)
-      expect((await ecommerce.cart.getCart(undefined, sessionId)).id).toBe(fresh.id)
+      expect((await ecommerce.cart.getCart(undefined, sessionId))?.id).toBe(fresh.id)
     })
 
     test('an expired cart cannot be turned into an order', async () => {
@@ -1940,7 +1942,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const product = await createProduct('Expiry Task Product')
 
       expect(
-        payload.config.jobs.tasks.filter((task) => task.slug === DELETE_EXPIRED_CARTS_TASK_SLUG),
+        payload.config.jobs.tasks?.filter((task) => task.slug === DELETE_EXPIRED_CARTS_TASK_SLUG),
       ).toHaveLength(1)
 
       const cart = await ecommerce.cart.addToCart({
@@ -1961,14 +1963,16 @@ describe('Ecommerce Plugin integration tests', () => {
     })
 
     test('the jobs task is not registered unless the plugin option asks for it', () => {
-      const withoutOption = payloadEcommerce()({ collections: [] })
+      const withoutOption = payloadEcommerce()(partialConfig({ collections: [] }))
       expect(withoutOption.jobs).toBeUndefined()
 
       const existingTask = { slug: 'host-task', handler: () => ({ output: {} }) }
-      const withOption = payloadEcommerce({ cartCleanupTask: true })({
-        collections: [],
-        jobs: { tasks: [existingTask] },
-      })
+      const withOption = payloadEcommerce({ cartCleanupTask: true })(
+        partialConfig({
+          collections: [],
+          jobs: { tasks: [existingTask] },
+        }),
+      )
       expect(withOption.jobs?.tasks?.map((task) => task.slug)).toEqual([
         'host-task',
         DELETE_EXPIRED_CARTS_TASK_SLUG,
@@ -3033,6 +3037,9 @@ describe('Ecommerce Plugin integration tests', () => {
         const asAlice = getEcommerce(payload, { overrideAccess: false, user: { ...alice, collection: 'users' } })
         await asAlice.cart.addToCart({ productId: activeProduct.id, quantity: 1, userId: alice.id })
         const cart = await asAlice.cart.getCart(alice.id)
+        if (!cart) {
+          throw new Error('getCart did not find the cart the line was just added to')
+        }
 
         const order = await asAlice.orders.createOrderFromCart({
           cartId: cart.id,
@@ -3645,7 +3652,7 @@ describe('Ecommerce Plugin integration tests', () => {
             product: product.id,
           })
         }
-        expect((await ecommerce.cart.getCart(undefined, sessionId)).items[0].quantity).toBe(2)
+        expect((await ecommerce.cart.getCart(undefined, sessionId))?.items[0].quantity).toBe(2)
 
         expect(
           (await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 3 })).items[0]
@@ -4039,9 +4046,9 @@ describe('Ecommerce Plugin integration tests', () => {
         expect(getOrderRejection(refused)).toEqual({ type: 'line', reason: 'product_unavailable', product: gone.id })
 
         const stored = await ecommerce.cart.getCart(undefined, sessionId)
-        expect(stored.id).toBe(cart.id)
-        expect(stored.items).toHaveLength(1)
-        expect(getRelationshipId(stored.items[0].product)).toBe(staying.id)
+        expect(stored?.id).toBe(cart.id)
+        expect(stored?.items).toHaveLength(1)
+        expect(getRelationshipId(stored?.items[0].product)).toBe(staying.id)
 
         // A first line for such a product creates no cart either.
         const emptySession = sessionOf('missing-product-new')
@@ -4152,7 +4159,7 @@ describe('Ecommerce Plugin integration tests', () => {
         await expect(
           ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId, variant: 'small' }),
         ).rejects.toThrow('has no variant "small"')
-        expect((await ecommerce.cart.getCart(undefined, sessionId)).items).toHaveLength(1)
+        expect((await ecommerce.cart.getCart(undefined, sessionId))?.items).toHaveLength(1)
         expect(cart.subtotal).toBe(100)
       })
 
@@ -4293,7 +4300,7 @@ describe('Ecommerce Plugin integration tests', () => {
         expect(await ordersContaining(withdrawn)).toBe(0)
         expect(await ordersContaining(staying)).toBe(0)
         expect(await stockOf(withdrawn)).toEqual(before)
-        expect((await ecommerce.cart.getCart(undefined, sessionId)).items).toHaveLength(2)
+        expect((await ecommerce.cart.getCart(undefined, sessionId))?.items).toHaveLength(2)
 
         // The line that was saved while the product was for sale does not block the cart:
         // other lines can be changed, and removing it makes the cart orderable again.
@@ -4416,7 +4423,7 @@ describe('Ecommerce Plugin integration tests', () => {
             .catch((thrown) => thrown)
           expect(getOrderRejection(refused)).toEqual(variantRequired(product))
           const stored = await ecommerce.cart.getCart(undefined, sessionId)
-          expect(stored.items.map((line: any) => [line.variant?.name, line.quantity])).toEqual([['Small', 1]])
+          expect(stored?.items.map((line: any) => [line.variant?.name, line.quantity])).toEqual([['Small', 1]])
 
           // A product without variants is the only thing a line without one can be.
           const plain = await createVariantProduct({ variants: [] })
@@ -4615,7 +4622,7 @@ describe('Ecommerce Plugin integration tests', () => {
           const sessionId = sessionOf('variant-required-allowed')
           const stored = await storeLineWithoutVariant(product, sessionId)
 
-          expect((await ecommerce.cart.getCart(undefined, sessionId)).items[0].availability).toBe('variant_required')
+          expect((await ecommerce.cart.getCart(undefined, sessionId))?.items[0].availability).toBe('variant_required')
 
           allowLinesWithoutVariant(payload)
           const cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 1, sessionId })
@@ -5102,7 +5109,7 @@ describe('Ecommerce Plugin integration tests', () => {
       const stored = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
       await payload.db.updateOne({
         collection: 'carts',
-        data: { items: (stored.items ?? []).map((line) => ({ ...line, title: null })) },
+        data: { items: (stored.items ?? []).map((line: JsonObject) => ({ ...line, title: null })) },
         where: { id: { equals: cart.id } },
       })
       expect(await storedTitles(cart.id)).toEqual([null, null])
@@ -5139,7 +5146,7 @@ describe('Ecommerce Plugin integration tests', () => {
       draft = await createProduct({ price: 20, status: 'draft', title: `Helper Draft ${run}` })
     })
 
-    const titles = (result: { docs: Array<{ title: string }> }) => result.docs.map((doc) => doc.title).sort()
+    const titles = (result: { docs: JsonObject[] }): string[] => result.docs.map((doc) => doc.title).sort()
 
     test('getProducts returns active products, and another status only with allowAnyStatus', async () => {
       const { products } = getEcommerce(payload)
@@ -6215,7 +6222,9 @@ describe('Ecommerce Plugin integration tests', () => {
       const sessionId = `guest-order-${Date.now()}`
 
       const cart = await ecommerce.cart.addToCart({ productId: id, quantity: 2, sessionId })
-      expect(cart.user ?? null).toBeNull()
+      // The cart the helper returns is a view without the owner, so the stored cart is read.
+      const storedCart = await payload.findByID({ id: cart.id, collection: 'carts', depth: 0 })
+      expect(storedCart.user ?? null).toBeNull()
 
       const order = await ecommerce.orders.createOrderFromCart({
         cartId: cart.id,
@@ -6629,7 +6638,9 @@ describe('Ecommerce Plugin integration tests', () => {
     describe('when the cart cannot be emptied after the order was created', () => {
       /** Makes the next update of a cart fail, the way a throwing hook of the host would. */
       const failNextCartUpdate = (before?: (args: any) => Promise<void>) => {
-        const update = payload.update.bind(payload)
+        // `payload.update` is overloaded (one document by id, or many by a query) and the
+        // spy passes every call through as it came, so the original is typed by neither.
+        const update: (args: any) => Promise<any> = payload.update.bind(payload)
         let failed = false
         return vi.spyOn(payload, 'update').mockImplementation(async (args: any) => {
           if (args.collection === 'carts' && !failed) {
@@ -7199,7 +7210,7 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     }
 
-    const rowIds = (doc: { items?: Array<{ id?: string }> | null }) => (doc.items ?? []).map((item) => item.id)
+    const rowIds = (doc: JsonObject): unknown[] => (doc.items ?? []).map((item: JsonObject) => item.id)
 
     test('an order created with the lines of another order, row ids included, gets row ids of its own', async () => {
       const product = await createProduct()

@@ -16,8 +16,12 @@
   //   `pnpm build:types` first (the script does).
   // - The integration tests (*.spec.ts) and dev/type-tests are left out. The tests import
   //   the plugin's source and run on three databases with ids that are numbers or text,
-  //   which the generated types of the SQLite demo do not describe. dev/type-tests has
-  //   its own tsconfig files (`pnpm test:types`).
+  //   which the generated types of the SQLite demo do not describe: tsconfig.specs.json
+  //   checks them (`pnpm typecheck:specs`). dev/type-tests has its own tsconfig files
+  //   (`pnpm test:types`).
+  //
+  // payload-local-api.ts is what applies the generated types to Payload's Local API; the
+  // generated payload-types.ts does not do that itself (see that file).
   "extends": "./tsconfig.json",
   "include": [
     "app/**/*.ts",
@@ -29,7 +33,8 @@
     "seed-data/**/*.ts",
     "seed.ts",
     "payload.config.ts",
-    "payload-types.ts"
+    "payload-types.ts",
+    "payload-local-api.ts"
   ],
   "compilerOptions": {
     "composite": false,
