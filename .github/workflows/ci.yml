@@ -41,8 +41,9 @@ jobs:
         task:
           - name: Typecheck
             run: pnpm typecheck
+          # knip reports files, exports and dependencies that nothing uses (knip.jsonc).
           - name: Lint
-            run: pnpm lint
+            run: pnpm lint && pnpm knip
           - name: Test
             run: pnpm test
           # The same integration tests against an in-memory MongoDB replica set, for the

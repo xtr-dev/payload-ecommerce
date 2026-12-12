@@ -186,7 +186,7 @@ const normalizeCouponCode = (code: unknown): string => (typeof code === 'string'
  * field this function does not name cannot appear in the result, whoever added it to the
  * collection.
  */
-export const toCouponPreview = (result: ApplyCouponResult<any>, requestedCode: unknown): CouponPreview => {
+const toCouponPreview = (result: ApplyCouponResult<any>, requestedCode: unknown): CouponPreview => {
   const coupon: Record<string, unknown> | undefined =
     typeof result.coupon === 'object' && result.coupon !== null ? result.coupon : undefined
   const code = typeof coupon?.code === 'string' ? coupon.code : normalizeCouponCode(requestedCode)

@@ -4,7 +4,7 @@ import type { Product } from '@/payload-types';
  * Serialize a product for passing from server to client components
  * Removes non-serializable fields and converts to plain objects
  */
-export function serializeProduct(product: Product) {
+function serializeProduct(product: Product) {
   return {
     id: product.id,
     title: product.title,
@@ -31,12 +31,4 @@ export function serializeProduct(product: Product) {
  */
 export function serializeProducts(products: Product[]) {
   return products.map(serializeProduct);
-}
-
-/**
- * Deep clone and serialize any Payload data
- * Use this for complex nested objects
- */
-export function serializePayloadData<T>(data: T): T {
-  return JSON.parse(JSON.stringify(data));
 }

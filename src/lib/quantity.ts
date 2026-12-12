@@ -124,7 +124,7 @@ export const resolveMaxQuantityCap = (option: unknown, allowFractions: boolean):
  * it. `false` means the host switched `maxQuantity` off. A config the plugin recorded
  * nothing usable in gets the default, as a shop that never set the option does.
  */
-export const getMaxQuantityCap = (payload: Payload): false | number => {
+const getMaxQuantityCap = (payload: Payload): false | number => {
   const custom = payload.config.custom?.[ECOMMERCE_CUSTOM_KEY] as { maxQuantityCap?: unknown } | undefined
   const cap = custom?.maxQuantityCap
 
@@ -144,7 +144,7 @@ export const getMaxQuantityCap = (payload: Payload): false | number => {
  * stock that someone typed with seven decimals leaves the six-decimal number below it.
  * 0 when nothing is left for this line.
  */
-export const largestOrderableQuantity = (
+const largestOrderableQuantity = (
   available: number,
   claimedByOtherLines: number,
   allowFractions: boolean,

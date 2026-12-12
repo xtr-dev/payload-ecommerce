@@ -424,7 +424,7 @@ When `beforeCreateOrder` throws, the create fails with that error before anythin
 
 ## Tax calculation
 
-Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order and stores what it returns, rounded with `roundMoney`:
+Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order, and for an update that changes the order's items, subtotal, discount, shipping or an address, and stores what it returns, rounded with `roundMoney`:
 
 ```typescript
 const rates: Record<string, number> = { CA: 0.0725, NY: 0.08875, TX: 0.0625 }

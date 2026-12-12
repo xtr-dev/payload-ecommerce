@@ -116,7 +116,7 @@ export const resolveStockTarget = (product: any, variant?: null | string): Stock
 }
 
 /** Tells whether the product has at least one variant a line could name. */
-export const hasVariants = (product: any): boolean =>
+const hasVariants = (product: any): boolean =>
   Array.isArray(product?.variants) && product.variants.some((variant: any) => typeof variant?.name === 'string')
 
 /**
@@ -124,7 +124,7 @@ export const hasVariants = (product: any): boolean =>
  * from the Payload config where the plugin recorded it, so hooks and helpers apply the
  * same rule. Only the boolean `true` switches it on.
  */
-export const getAllowLinesWithoutVariant = (payload: Payload): boolean => {
+const getAllowLinesWithoutVariant = (payload: Payload): boolean => {
   const custom = payload.config.custom?.[ECOMMERCE_CUSTOM_KEY] as { allowLinesWithoutVariant?: unknown } | undefined
 
   return custom?.allowLinesWithoutVariant === true

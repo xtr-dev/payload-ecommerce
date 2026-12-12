@@ -1,7 +1,7 @@
 import React from 'react';
 import { Badge } from '../ui/Badge';
 
-export type OrderStatus = 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
+type OrderStatus = 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
 
 export interface OrderStatusBadgeProps {
   status: OrderStatus;
