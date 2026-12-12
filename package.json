@@ -3,7 +3,7 @@
   "version": "0.7.0",
   "description": "PayloadCMS plugin for e-commerce functionality - products, orders, carts, and checkout",
   "license": "MIT",
-  "author": "xtr.dev <dev@xtr.dev>",
+  "author": "xtr.dev",
   "repository": {
     "type": "git",
     "url": "https://github.com/xtr-dev/payload-ecommerce.git"
