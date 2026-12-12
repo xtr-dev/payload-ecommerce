@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { JsonObject, Payload } from 'payload'
 
 import { BasePayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
@@ -148,7 +148,7 @@ const usePayload = (host: DescriptionTextHost): (() => Payload) => {
   return () => payload
 }
 
-const titles = (result: { docs: Array<{ title: string }> }) => result.docs.map((doc) => doc.title).sort()
+const titles = (result: { docs: JsonObject[] }): string[] => result.docs.map((doc) => String(doc.title)).sort()
 
 /** The stored copy, written past the hooks the way a release without the field left it. */
 const clearStoredText = async (payload: Payload, id: number | string, data: Record<string, unknown>) => {

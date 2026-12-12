@@ -223,6 +223,10 @@ export interface Product {
     };
     [k: string]: unknown;
   } | null;
+  /**
+   * The text of the description, which the product search looks in. Set by the plugin.
+   */
+  descriptionText?: string | null;
   price: number;
   /**
    * Original price for showing discounts
@@ -981,6 +985,7 @@ export interface ProductsSelect<T extends boolean = true> {
   title?: T;
   slug?: T;
   description?: T;
+  descriptionText?: T;
   price?: T;
   compareAtPrice?: T;
   sku?: T;
