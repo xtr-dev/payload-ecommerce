@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.7.0
 
 - **Breaking: run a migration before this version serves requests. Products have a `descriptionText` field**, which is a new column (`description_text` on the `products` table) on Postgres and SQLite. If you manage the schema with migrations, create and run one (`payload migrate:create`, `payload migrate`). Without the column Payload still starts, and then every read and write of a product fails with the database's error (`no such column: description_text` on SQLite, `column products.description_text does not exist` on Postgres). That stops product pages and the products list in the admin panel, and nothing can be added to a cart: `addToCart` refuses every product as `product_unavailable`, because it cannot read the product. With `push` (the default in development) the column is added at startup. MongoDB needs nothing. Run `payload generate:types` as well.
   - On a database that is managed without migrations and without `push`, add the column yourself, with your table name when you renamed the products collection. SQLite: ``ALTER TABLE `products` ADD `description_text` text;``. Postgres: `ALTER TABLE "products" ADD COLUMN "description_text" varchar;`.
