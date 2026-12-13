@@ -38,6 +38,8 @@ export interface EcommerceCustomConfig {
   allowLinesWithoutVariant: boolean
   /** See `getMaxQuantityCap` in quantity.ts. */
   maxQuantityCap: false | number
+  /** The checked `productSearchFields` option; see `buildProductSearchWhere` in productSearch.ts. */
+  productSearchFields: string[]
   /** See `getRoundMoney` in money.ts. */
   roundMoney: (amount: number) => number
   slugs: EcommerceSlugs

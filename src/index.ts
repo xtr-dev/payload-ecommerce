@@ -12,6 +12,7 @@ import { createEcommerceAccess, defaultIsAdmin } from './lib/access.js'
 import { createDeleteExpiredCartsTask, DELETE_EXPIRED_CARTS_TASK_SLUG } from './lib/cartExpiry.js'
 import { alignDescriptionTextField } from './lib/descriptionText.js'
 import { roundToTwoDecimals } from './lib/money.js'
+import { assertProductSearchFields, resolveProductSearchFields } from './lib/productSearch.js'
 import { resolveMaxQuantityCap } from './lib/quantity.js'
 import { DEFAULT_ECOMMERCE_SLUGS, ECOMMERCE_CUSTOM_KEY } from './lib/slugs.js'
 
@@ -243,6 +244,25 @@ export type PayloadEcommerceConfig = {
    */
   maxQuantityCap?: false | number
 
+  /**
+   * Extra fields of the products collection that `getProducts({ search })` looks in, next
+   * to the title, the SKU and the description. Default: none.
+   *
+   * For text fields you added to products through `collections.products`, for example a
+   * `summary` that your product cards print: `productSearchFields: ['summary']`.
+   *
+   * - Each name has to be a top-level `text` or `textarea` field that holds one value. A
+   *   field in a group, an array or a named tab, a `hasMany` field, a virtual field and
+   *   every other field type are refused. For a rich text field, keep its text in a text
+   *   field and name that one, as the plugin does for `description` in `descriptionText`.
+   * - A value that is not a list of such names throws when the config is built. A name
+   *   the products collection has no field for, or a field of another type, throws when
+   *   Payload starts, before your own `onInit` runs.
+   * - A search tells a visitor whether a product's field contains a text, so name only
+   *   fields whose content every visitor may read.
+   */
+  productSearchFields?: string[]
+
   hooks?: {
     /**
      * Called with the data of a new order after the coupon and tax were applied and before
@@ -312,6 +332,8 @@ export const payloadEcommerce =
     // that names the option. Read also when the plugin is disabled: the cart helpers work
     // in that state too.
     const maxQuantityCap = resolveMaxQuantityCap(pluginOptions.maxQuantityCap, allowFractionalQuantities)
+    // Read also when the plugin is disabled: `getProducts` works in that state too.
+    const productSearchFields = resolveProductSearchFields(pluginOptions.productSearchFields)
 
     const access = createEcommerceAccess(isAdmin, userCollection)
 
@@ -390,6 +412,7 @@ export const payloadEcommerce =
       allowFractionalQuantities,
       allowLinesWithoutVariant,
       maxQuantityCap,
+      productSearchFields,
       roundMoney,
       slugs,
     }
@@ -408,10 +431,25 @@ export const payloadEcommerce =
       }
     }
 
+    /**
+     * Checks the `productSearchFields` option against the products collection as Payload
+     * runs it, which includes the fields of plugins listed after this one. It runs before
+     * the host's onInit, like the drafts check, so a misspelt field name stops the start
+     * instead of failing the first search of a visitor. An instance that has no products
+     * collection is left alone.
+     */
+    const assertSearchFieldsAtStartup = (payload: Payload): void => {
+      const fields = payload.collections?.[slugs.products]?.config?.fields
+      if (fields) {
+        assertProductSearchFields(slugs.products, fields, productSearchFields)
+      }
+    }
+
     if (disabled) {
       const hostOnInit = config.onInit
       config.onInit = async (payload) => {
         assertNoDraftsAtStartup(payload)
+        assertSearchFieldsAtStartup(payload)
         await hostOnInit?.(payload)
       }
 
@@ -425,6 +463,7 @@ export const payloadEcommerce =
     const hostOnInit = config.onInit
     config.onInit = async (payload) => {
       assertNoDraftsAtStartup(payload)
+      assertSearchFieldsAtStartup(payload)
       await hostOnInit?.(payload)
       try {
         await warnIfNoTransactions(payload, { plugin: PLUGIN_PACKAGE_NAME })
