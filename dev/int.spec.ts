@@ -2914,6 +2914,187 @@ describe('Ecommerce Plugin integration tests', () => {
 
         expect(await usageCountOf(counted)).toBe(1)
       })
+
+      test('a coupon created through REST starts at 0 uses, whatever count the request sends', async () => {
+        // A count of 5 with a limit of 5 would make a coupon that is used up before any
+        // order has used it, and one that no order accounts for.
+        const response = await rest('POST', 'coupons', {
+          body: {
+            code: `COUNTCREATE${run.replace(/\D/g, '')}`,
+            status: 'inactive',
+            type: 'fixed',
+            usageCount: 5,
+            usageLimit: 5,
+            value: 1,
+          },
+          user: admin,
+        })
+
+        expect(response.status).toBe(201)
+        expect(response.json.doc.usageCount).toBe(0)
+        expect(await usageCountOf(response.json.doc)).toBe(0)
+      })
+
+      test('server code still sets the count on create through the Local API', async () => {
+        // An import of coupons from another shop brings their counts along.
+        expect(await usageCountOf(await createCountedCoupon('IMPORT'))).toBe(4)
+      })
+    })
+
+    describe('coupon dates', () => {
+      const dateFields = { validFrom: '2027-02-01T00:00:00.000Z', validUntil: '2027-01-01T00:00:00.000Z' }
+      const couponCode = (name: string) => `DATES${name}${run.replace(/\D/g, '')}`
+
+      /** The entry of a REST validation error that names the field the error is about. */
+      const fieldErrorsOf = (json: any): Array<{ message: string; path: string }> => json.errors[0].data.errors
+
+      test('a coupon that would end before it starts is refused with a validation error on validUntil', async () => {
+        const created = await rest('POST', 'coupons', {
+          body: { code: couponCode('CREATE'), type: 'fixed', value: 1, ...dateFields },
+          user: admin,
+        })
+
+        expect(created.status).toBe(400)
+        expect(created.json.errors[0].name).toBe('ValidationError')
+        expect(fieldErrorsOf(created.json)).toEqual([
+          { message: expect.stringMatching(/valid until.*before.*valid from/i), path: 'validUntil' },
+        ])
+        expect(
+          (await payload.find({ collection: 'coupons', where: { code: { equals: couponCode('CREATE') } } })).totalDocs,
+        ).toBe(0)
+      })
+
+      test('an update that moves one date past the stored other one is refused the same way', async () => {
+        const coupon = await payload.create({
+          collection: 'coupons',
+          data: { code: couponCode('UPDATE'), type: 'fixed', validFrom: '2027-06-01T00:00:00.000Z', value: 1 },
+        })
+
+        const patched = await rest('PATCH', `coupons/${coupon.id}`, {
+          body: { validUntil: dateFields.validUntil },
+          user: admin,
+        })
+
+        expect(patched.status).toBe(400)
+        expect(fieldErrorsOf(patched.json)).toEqual([expect.objectContaining({ path: 'validUntil' })])
+        expect((await payload.findByID({ id: coupon.id, collection: 'coupons' })).validUntil ?? null).toBeNull()
+
+        // The Local API gets the reason as the error's message.
+        await expect(
+          payload.update({ id: coupon.id, collection: 'coupons', data: { validUntil: dateFields.validUntil } }),
+        ).rejects.toMatchObject({
+          name: 'ValidationError',
+          message: expect.stringMatching(/valid until.*before.*valid from/i),
+          status: 400,
+        })
+      })
+
+      test('equal dates and dates in order are accepted', async () => {
+        const same = await rest('POST', 'coupons', {
+          body: {
+            code: couponCode('SAME'),
+            type: 'fixed',
+            validFrom: dateFields.validFrom,
+            validUntil: dateFields.validFrom,
+            value: 1,
+          },
+          user: admin,
+        })
+        expect(same.status).toBe(201)
+
+        const ordered = await rest('POST', 'coupons', {
+          body: {
+            code: couponCode('ORDERED'),
+            type: 'fixed',
+            validFrom: dateFields.validUntil,
+            validUntil: dateFields.validFrom,
+            value: 1,
+          },
+          user: admin,
+        })
+        expect(ordered.status).toBe(201)
+      })
+    })
+
+    // The fields below are kept by the plugin. An admin, who may write every other field of
+    // these collections, must not be able to set them through the API either: the values
+    // decide whether stock and coupon uses are given back and what a customer is charged.
+    describe('fields the plugin maintains cannot be set through REST', () => {
+      test('orders: the flags, the total and the access token', async () => {
+        const body = {
+          items: [{ price: 10, product: activeProduct.id, quantity: 1, total: 10 }],
+          shippingAddress: address,
+          subtotal: 10,
+        }
+
+        // activeProduct does not track stock and the order has no coupon, so both flags
+        // are false for this order, and the dev config's tax hook makes the total 11.
+        const created = await rest('POST', 'orders', {
+          body: { ...body, accessToken: 'chosen-by-the-caller', couponUsageCounted: true, inventoryReduced: true, total: 1 },
+          user: admin,
+        })
+        expect(created.status).toBe(201)
+
+        const stored = async () => await payload.findByID({ id: created.json.doc.id, collection: 'orders' })
+        expect(await stored()).toMatchObject({ couponUsageCounted: false, inventoryReduced: false, total: 11 })
+        expect((await stored()).accessToken).not.toBe('chosen-by-the-caller')
+        const { accessToken } = await stored()
+
+        const patched = await rest('PATCH', `orders/${created.json.doc.id}`, {
+          body: { accessToken: 'chosen-by-the-caller', couponUsageCounted: true, inventoryReduced: true, total: 1 },
+          user: admin,
+        })
+        expect(patched.status).toBe(200)
+        expect(await stored()).toMatchObject({
+          accessToken,
+          couponUsageCounted: false,
+          inventoryReduced: false,
+          total: 11,
+        })
+      })
+
+      test('carts: the subtotal, the stored title of a line and the checkout claim', async () => {
+        const forged = {
+          checkoutClaimedAt: new Date().toISOString(),
+          items: [{ product: activeProduct.id, quantity: 2, title: 'Chosen by the caller' }],
+          subtotal: 1,
+        }
+        const expected = {
+          items: [expect.objectContaining({ title: activeProduct.title })],
+          subtotal: 20,
+        }
+
+        const created = await rest('POST', 'carts', { body: { ...forged, user: admin.id }, user: admin })
+        expect(created.status).toBe(201)
+
+        const stored = async () => await payload.findByID({ id: created.json.doc.id, collection: 'carts' })
+        expect(await stored()).toMatchObject(expected)
+        expect((await stored()).checkoutClaimedAt ?? null).toBeNull()
+
+        const patched = await rest('PATCH', `carts/${created.json.doc.id}`, { body: forged, user: admin })
+        expect(patched.status).toBe(200)
+        expect(await stored()).toMatchObject(expected)
+        expect((await stored()).checkoutClaimedAt ?? null).toBeNull()
+      })
+
+      test('products: the plain-text copy of the description', async () => {
+        const created = await rest('POST', 'products', {
+          body: { descriptionText: 'chosen by the caller', price: 1, title: `Maintained ${run}` },
+          user: admin,
+        })
+        expect(created.status).toBe(201)
+
+        const stored = async () =>
+          (await payload.findByID({ id: created.json.doc.id, collection: 'products' })).descriptionText
+        expect(await stored()).toBe('')
+
+        const patched = await rest('PATCH', `products/${created.json.doc.id}`, {
+          body: { descriptionText: 'chosen by the caller' },
+          user: admin,
+        })
+        expect(patched.status).toBe(200)
+        expect(await stored()).toBe('')
+      })
     })
 
     describe('order access token', () => {

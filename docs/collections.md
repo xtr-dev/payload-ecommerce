@@ -129,9 +129,9 @@ The rows of `items` have an `id`, as the rows of every Payload array field do. W
 | `maxDiscount` | number, min 0 | Cap on a percentage discount |
 | `minPurchase` | number, min 0 | Minimum order subtotal |
 | `usageLimit` | number, min 0 | Total uses. 0 or empty means no limit |
-| `usageCount` | number | Set by the plugin: orders that currently use the coupon |
+| `usageCount` | number | Set by the plugin: orders that currently use the coupon. A value sent through REST, GraphQL or the admin panel is ignored, on create and on update; the Local API writes it |
 | `customerLimit` | number, min 0 | Uses per customer. 0 or empty means no limit |
-| `validFrom`, `validUntil` | date | Saving fails when `validFrom` is after `validUntil` |
+| `validFrom`, `validUntil` | date | Saving fails with a `ValidationError` on `validUntil` (HTTP 400) when `validFrom` is after `validUntil` |
 | `status` | `active` \| `inactive` \| `expired`, default `active` | Set to `expired` when an active coupon is saved after its `validUntil` |
 | `appliesToProducts` | relationship to products, many | Empty means all products |
 | `appliesToCategories` | relationship to categories, many | Empty means all categories |

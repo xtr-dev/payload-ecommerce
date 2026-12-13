@@ -1,5 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
+import { ValidationError } from 'payload'
+
 import type { EcommerceSlugs } from '../lib/slugs.js'
 
 export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
@@ -95,9 +97,12 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
       // The count belongs to the orders that use the coupon. The admin panel submits
       // read-only fields along with the rest of the form, holding the value from when the
       // form was opened, so without this rule saving a coupon would wipe out the uses
-      // counted since. REST and GraphQL updates are refused the same way; server code that
-      // really means to correct the count does so through the Local API.
+      // counted since. REST and GraphQL updates are refused the same way, and so is a
+      // count sent with a create: a new coupon has no orders yet, and one born at its
+      // usage limit could never be used. Server code that really means to set the count
+      // (a correction, an import from another shop) does so through the Local API.
       access: {
+        create: () => false,
         update: () => false,
       },
       admin: {
@@ -172,7 +177,7 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
   ],
   hooks: {
     beforeChange: [
-      ({ data, operation, originalDoc }) => {
+      ({ collection, data, operation, originalDoc, req }) => {
         // Payload fills `data` with the stored value of every field an update leaves out
         // and then saves all of `data`. For `usageCount` that would write back the count
         // read at the start of this update, undoing an order that counted a use in
@@ -196,7 +201,20 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
           const validUntil = new Date(data.validUntil)
 
           if (validFrom > validUntil) {
-            throw new Error('Valid from date must be before valid until date')
+            // A ValidationError and not a plain Error: Payload answers a plain Error with
+            // status 500 and "Something went wrong.", which tells neither an API client
+            // nor the admin form which field to correct. On an update `data` holds the
+            // stored value of the date the caller left out, so the error is put on
+            // `validUntil` whichever of the two was changed.
+            const message = 'Valid until must not be before valid from'
+            const error = new ValidationError(
+              { collection: collection.slug, errors: [{ message, path: 'validUntil' }] },
+              req.t,
+            )
+            // Payload's own message only names the field; the reason is more useful to a
+            // caller of the Local API.
+            error.message = message
+            throw error
           }
         }
 
