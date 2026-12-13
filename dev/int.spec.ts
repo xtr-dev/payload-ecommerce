@@ -1,5 +1,7 @@
 import type { JsonObject, Payload } from 'payload'
 
+import { randomInt } from 'node:crypto'
+
 import config from '@payload-config'
 import { REST_GET, REST_PATCH, REST_POST } from '@payloadcms/next/routes'
 import { commitTransaction, createLocalReq, getPayload, initTransaction, killTransaction } from 'payload'
@@ -461,7 +463,7 @@ describe('Ecommerce Plugin integration tests', () => {
         const cart = await ecommerce.cart.addToCart({
           productId: product.id,
           quantity,
-          sessionId: `amounts-${title}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+          sessionId: `amounts-${title}-${Date.now()}-${randomInt(1e6)}`,
         })
 
         return { cart, ecommerce, product }
@@ -2480,7 +2482,7 @@ describe('Ecommerce Plugin integration tests', () => {
     }
 
     // Unique per run so the block can be repeated against a database that is kept.
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     const password = 'access-test-password'
 
     let admin: any
@@ -4825,7 +4827,7 @@ describe('Ecommerce Plugin integration tests', () => {
   })
 
   describe('the highest quantity a cart line can be ordered in (maxQuantity)', () => {
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     const address = {
       address1: '1 Main Street',
       city: 'Amsterdam',
@@ -5164,7 +5166,7 @@ describe('Ecommerce Plugin integration tests', () => {
   })
 
   describe('a cart line keeps the title of its product', () => {
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     let seq = 0
 
     const createProduct = async (data: Record<string, unknown> = {}) =>
@@ -5307,7 +5309,7 @@ describe('Ecommerce Plugin integration tests', () => {
   })
 
   describe('product helpers', () => {
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     let category: any
     let shirt: any
     let mug: any
@@ -5421,7 +5423,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     describe('the plain-text copy of the description', () => {
       // Not `run`: the tests around this block count the products a search for it finds.
-      const token = `copy${Math.floor(Math.random() * 1e9)}`
+      const token = `copy${randomInt(1e9)}`
       const word = `zebrawood${token}`
       /** A description as the admin's editor stores it: a heading, a paragraph with a link, a list. */
       const richDescription = {
@@ -5673,7 +5675,7 @@ describe('Ecommerce Plugin integration tests', () => {
   })
 
   describe('coupon and order helpers', () => {
-    const run = `${Date.now()}`.slice(-8) + Math.floor(Math.random() * 1e4)
+    const run = `${Date.now()}`.slice(-8) + randomInt(1e4)
 
     test('incrementCouponUsage counts a use up to the limit and decrementCouponUsage never goes below zero', async () => {
       const { coupons } = getEcommerce(payload)
@@ -5803,7 +5805,7 @@ describe('Ecommerce Plugin integration tests', () => {
   // the same storefront flow a visitor clicks through, from an empty cart to the page
   // that shows the placed order.
   describe('demo storefront routes', () => {
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     const address = {
       address1: '1 Main Street',
       city: 'Amsterdam',
@@ -6393,7 +6395,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     test('a cart subtotal and the line totals of its order carry no floating point noise', async () => {
       const ecommerce = getEcommerce(payload)
-      const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      const run = `${Date.now()}-${randomInt(1e6)}`
       const createProduct = async (price: number) =>
         await payload.create({
           collection: 'products',
@@ -6419,7 +6421,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     test('a line total is rounded with the configured roundMoney before the lines are added up', async () => {
       const ecommerce = getEcommerce(payload)
-      const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      const run = `${Date.now()}-${randomInt(1e6)}`
       // A price with more decimals than the shop charges in: 3 × 0.335 is 1.005, charged as 1.01.
       const product = await payload.create({
         collection: 'products',
@@ -6540,7 +6542,7 @@ describe('Ecommerce Plugin integration tests', () => {
     const product = async () =>
       await payload.create({
         collection: 'products',
-        data: { price: 10, status: 'active', title: `Address Product ${Date.now()}-${Math.random()}` },
+        data: { price: 10, status: 'active', title: `Address Product ${Date.now()}-${randomInt(1e9)}` },
       })
 
     // No state or province and no postal code, as in an address in Hong Kong.
@@ -6647,7 +6649,7 @@ describe('Ecommerce Plugin integration tests', () => {
       firstName: 'Test',
       lastName: 'Customer',
     }
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     let sequence = 0
 
     const createProduct = async (label: string, { stock = 10, trackQuantity = true } = {}) => {
@@ -7197,7 +7199,7 @@ describe('Ecommerce Plugin integration tests', () => {
       firstName: 'Test',
       lastName: 'Customer',
     }
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     let sequence = 0
 
     const createProduct = async () => {
@@ -7315,7 +7317,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     test('the digits of a generated number are drawn from a million values', async () => {
       const product = await createProduct()
-      const moment = Date.now() + 3_000_000 + Math.floor(Math.random() * 1e9)
+      const moment = Date.now() + 3_000_000 + randomInt(1e9)
 
       const restore = fixOrderNumbers(moment, [999_999, 42])
       let numbers
@@ -7367,7 +7369,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     test('a direct create gets a new number when the generated one belongs to a stored order', async () => {
       const product = await createProduct()
-      const moment = Date.now() + 1_000_000 + Math.floor(Math.random() * 1e9)
+      const moment = Date.now() + 1_000_000 + randomInt(1e9)
       const taken = `ORD-${moment}-000123`
       await payload.create({ collection: 'orders', data: orderData(product, { orderNumber: taken }) })
 
@@ -7385,7 +7387,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     test('orders created in the same millisecond by this server never get the same number', async () => {
       const product = await createProduct()
-      const moment = Date.now() + 2_000_000 + Math.floor(Math.random() * 1e9)
+      const moment = Date.now() + 2_000_000 + randomInt(1e9)
 
       // Both creates draw 7 first. Each has looked for a stored order with its number
       // before the other one is written, so only the generator can keep them apart.
@@ -7570,7 +7572,7 @@ describe('Ecommerce Plugin integration tests', () => {
       firstName: 'Test',
       lastName: 'Customer',
     }
-    const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+    const run = `${Date.now()}-${randomInt(1e6)}`
     let sequence = 0
 
     const createProduct = async () => {
