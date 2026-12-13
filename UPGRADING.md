@@ -4,6 +4,14 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **Breaking: Node.js 18 and 20 are no longer supported.** `engines.node` was `^18.20.2 || >=20.9.0` and is now `^22.23.5 || ^24.22.3 || >=26.13.1`: Node.js 22 from 22.23.5, Node.js 24 from 24.22.3, or 26.13.1 and newer. It is the range Payload 3.96.0 declares, the version the plugin's tests run on. This affects you if your project runs on Node.js 18 or 20, or on an older release of 22 or 24 (`node --version` shows it).
+  - What you see: on a Node.js outside the range, npm prints `npm warn EBADENGINE Unsupported engine` for the package and installs it anyway, and pnpm installs it without a message. With `engine-strict` set, both refuse to install: npm with `EBADENGINE`, pnpm with `ERR_PNPM_UNSUPPORTED_ENGINE`. No code was changed for this, so nothing new fails at run time.
+  - What to do: move the project to a Node.js release in the range. If you cannot yet, stay on 0.9.0, the last version that declares the old range.
+  - Why: the plugin is developed and tested against Payload 3.96.0, which needs this range itself, and no CI job runs the plugin on Node.js 18 or 20. The old range promised versions that nothing checked.
+  - For an older Payload this is stricter than Payload's own requirement. The plugin still accepts `payload` `^3.37.0`, and Payload up to 3.90 declares `^18.20.2 || >=20.9.0` (3.91: `>=20.18.1`; 3.92 and 3.93: `^22.23.4 || >=24.22.1`). A project on such a Payload and on Node.js 20 satisfies Payload but not this package, and gets the engines message above from the plugin alone.
+
 ## 0.8.0
 
 - **Breaking: `createDeleteExpiredCartsTask` is no longer exported.** It built the jobs task that deletes expired carts, for a host that added the task to `jobs.tasks` itself. Set the plugin option `cartCleanupTask` instead, which registers the same task under the same slug (`ecommerce-delete-expired-carts`, exported as `DELETE_EXPIRED_CARTS_TASK_SLUG`):
