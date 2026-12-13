@@ -57,7 +57,7 @@ const order = await ecommerce.orders.createOrderFromCart({
 | Requirement | Details |
 | --- | --- |
 | Payload | `^3.37.0` (the only peer dependency). Developed on 3.94. CI runs the tests on 3.37.0 and 3.94.2. One optional feature, a `schedule` for the [`cartCleanupTask` option](#options), needs 3.49.0 or later |
-| Node.js | `^18.20.2` or `>=20.9.0`. The package is ESM only |
+| Node.js | `^22.23.5`, `^24.22.3` or `>=26.13.1`. The package is ESM only |
 | Database | `@payloadcms/db-postgres`, `@payloadcms/db-mongodb` or `@payloadcms/db-sqlite`. They differ in what happens when creating or cancelling an order fails partway. See [Database support](#database-support) |
 | Your Payload config | An auth collection for the customers who sign in (`users` by default), an upload collection for product images (`media` by default) and an `editor`, because the product description is a rich text field. Without the upload collection or the editor the config fails to build (`InvalidFieldRelationship`, `MissingEditorProp`) |
 
