@@ -1,5 +1,7 @@
 import type { CollectionConfig, Field, Payload } from 'payload'
 
+import { randomInt } from 'node:crypto'
+
 import { getPayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 
@@ -455,7 +457,7 @@ describe('plugin options', () => {
 // coupon helpers are compared whole or by their key sets, so any field that is not part
 // of the documented shape, the plugin's or the host's, fails these tests.
 describe('customer-safe results of the cart and coupon helpers', () => {
-  const run = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+  const run = `${Date.now()}-${randomInt(1e6)}`
   const IMAGE_KEYS = ['alt', 'filename', 'height', 'id', 'mimeType', 'sizes', 'thumbnailURL', 'url', 'width']
   const keys = (value: object): string[] => Object.keys(value).sort()
 
