@@ -3,6 +3,36 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.9.0",
+      "date": "2026-12-13",
+      "commit": "36fcbf4",
+      "breaking": false,
+      "groups": {
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "add productSearchFields and search %, _ and \\ as ordinary characters (#73)",
+            "commit": "36fcbf4",
+            "hash": "36fcbf4c2508b7aec86b2598c2bf989476c7398d",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "answer reversed coupon dates with a validation error and ignore usageCount on create (#72)",
+            "commit": "9d5fae0",
+            "hash": "9d5fae0e2f60703b6c2f0bc1444725e604b135d7",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.8.0",
       "date": "2026-12-12",
       "commit": "9041f1a",
@@ -653,63 +683,6 @@
             "description": "describe what a database error does to a cancelled order's stock without transactions (#30)",
             "commit": "cdb2c76",
             "hash": "cdb2c767aa1c5c46ae00bf500ebafb3c5ca354b5",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.2.0",
-      "date": "2026-11-28",
-      "commit": "cfac910",
-      "breaking": true,
-      "groups": {
-        "breaking": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "type the helper results with the host's generated types (#24)",
-            "commit": "cfac910",
-            "hash": "cfac91019cfa3ddf48c952ab63f3f26294681ee1",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "report why a coupon is refused, and refuse per-customer coupons for guests (#23)",
-            "commit": "675cdbe",
-            "hash": "675cdbe2c2359726ca001403c57e0b803af873c6",
-            "breaking": true,
-            "notes": []
-          }
-        ],
-        "features": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "type the helper results with the host's generated types (#24)",
-            "commit": "cfac910",
-            "hash": "cfac91019cfa3ddf48c952ab63f3f26294681ee1",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "report why a coupon is refused, and refuse per-customer coupons for guests (#23)",
-            "commit": "675cdbe",
-            "hash": "675cdbe2c2359726ca001403c57e0b803af873c6",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "export the server helpers as getEcommerce, deprecate useEcommerce (#22)",
-            "commit": "5b76337",
-            "hash": "5b763370bc536214b212d20547fefc1c64a5efe7",
             "breaking": false,
             "notes": []
           }

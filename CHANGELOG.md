@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.8.0...v0.9.0) - 2026-12-13
+
+### Features
+- add productSearchFields and search %, _ and \ as ordinary characters ([#73](https://github.com/xtr-dev/payload-ecommerce/issues/73)) ([36fcbf4](https://github.com/xtr-dev/payload-ecommerce/commit/36fcbf4c2508b7aec86b2598c2bf989476c7398d))
+
+### Fixes
+- answer reversed coupon dates with a validation error and ignore usageCount on create ([#72](https://github.com/xtr-dev/payload-ecommerce/issues/72)) ([9d5fae0](https://github.com/xtr-dev/payload-ecommerce/commit/9d5fae0e2f60703b6c2f0bc1444725e604b135d7))
+
 ## [0.8.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.7.0...v0.8.0) - 2026-12-12
 
 ### Breaking
