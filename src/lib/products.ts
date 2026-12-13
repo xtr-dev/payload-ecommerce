@@ -11,9 +11,9 @@ import type { EcommerceSlugs } from './slugs.js'
 
 import { resolveLocalApiAccess } from './access.js'
 import { adjustStock } from './atomic.js'
-import { hasDescriptionTextField, PRODUCT_DESCRIPTION_TEXT_FIELD } from './descriptionText.js'
 import { toDocumentId } from './ids.js'
 import { resolveUnitPrice } from './pricing.js'
+import { buildProductSearchWhere } from './productSearch.js'
 import type { MaxQuantityRule } from './quantity.js'
 import {
   describeQuantityRule,
@@ -384,21 +384,16 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
       }
     }
 
-    if (search) {
-      where.or = [{ title: { contains: search } }, { sku: { contains: search } }]
-
-      // The description is searched through its plain-text copy, which is an ordinary
-      // text column on every database. A host can have removed the field from the
-      // collection, and a query that names a field the collection lacks fails.
-      if (hasDescriptionTextField(payload.collections[productsSlug].config.fields)) {
-        where.or.push({ [PRODUCT_DESCRIPTION_TEXT_FIELD]: { contains: search } })
-      }
-    }
+    // The search is a condition of its own next to the other filters, so that it can
+    // never widen them: see buildProductSearchWhere for the fields and the matching.
+    const searched = search
+      ? { and: [where, await buildProductSearchWhere(payload, { caller, productsSlug, search, where })] }
+      : where
 
     return await payload.find({
       ...caller,
       collection: productsSlug,
-      where,
+      where: searched,
       limit,
       page,
       depth: 2,

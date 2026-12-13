@@ -43,7 +43,7 @@ If you change `description` in a collection extender:
 
 - `localized: true` on `description` makes `descriptionText` localized as well. Every locale gets the text of its own description, and a search looks in the locale of its request.
 - Another field type works when its value is a Lexical document, a Slate value or a string (`textarea`, `text`). Any other value gives `''`.
-- Without a `description` field, `descriptionText` stays empty and the search covers the title and the SKU. The same goes for a collection from which you removed `descriptionText`.
+- Without a `description` field, `descriptionText` stays empty and the search covers the title, the SKU and the fields of the [`productSearchFields` option](helpers.md#searching-more-product-fields). The same goes for a collection from which you removed `descriptionText`.
 - Only a top-level `description` is read. One that you moved into a group or a tab is not followed.
 
 ## Category fields

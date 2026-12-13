@@ -347,6 +347,29 @@ To find a product by slug, use `payload.find({ collection: 'products', where: { 
 
 `getProducts({ search })` looks for the text in the title, the SKU and the description, ignoring case, anywhere in the value. It works the same on SQLite, Postgres and MongoDB. The description is searched through `descriptionText`, the [plain-text copy](collections.md#the-plain-text-copy-of-the-description) the products collection keeps of it, so the text has to occur in the description as one run: `oak table` does not find "table of solid oak".
 
+The text is matched as written. `%` and `_`, which SQL patterns read as "any text" and "any character", find only products that contain those characters, so a search for `%` does not return every product. On SQLite a search text with `%` or `_` costs a second query: Payload's SQLite adapter cannot switch the wildcards off, so the plugin reads the searched fields of the products that the wildcard query finds, without paging, and compares them with the text itself.
+
+### Searching more product fields
+
+A text field that you add to products is not searched until you name it in the plugin's `productSearchFields` option. This config adds a `summary` to products and makes `getProducts({ search: 'porridge' })` find a product whose summary is "A deep bowl for porridge":
+
+```typescript
+payloadEcommerce({
+  collections: {
+    products: (base) => ({ ...base, fields: [...base.fields, { name: 'summary', type: 'text' }] }),
+  },
+  productSearchFields: ['summary'],
+})
+```
+
+The named fields are searched the way the title is: ignoring case, anywhere in the value, with `%` and `_` as ordinary characters.
+
+- A name has to belong to a top-level `text` or `textarea` field with one value. A field inside a row, a collapsible or a tab without a name counts as top-level. A field inside a group, an array, a block or a named tab cannot be named, and neither can a `hasMany` field or a virtual field.
+- A rich text field cannot be named, for the reason `description` is searched through [`descriptionText`](collections.md#the-plain-text-copy-of-the-description). Keep its text in a text field with a hook of your own and name that field.
+- A value that is not a list of names throws when the config is built. A name that no field of the products collection has, or that belongs to a field of another type, throws when Payload starts, before your `onInit` runs. The message lists the fields that can be named. The check runs at startup because a plugin listed after this one can still add fields.
+- A localized field is searched in the locale of the request.
+- A search tells a visitor whether a field contains a text. The helpers bypass access control unless you create them with `overrideAccess: false`, so this also holds for a field whose `access.read` hides the value. Name only fields that every visitor may read.
+
 ### Filling `descriptionText` for existing products
 
 A product that was last saved before `descriptionText` existed (0.6.1 and earlier) has no copy, and `getProducts({ search })` finds it by its title and SKU only. Its next save writes the copy. To fill it for all products at once, run this once after the upgrade, from a script or a migration:
