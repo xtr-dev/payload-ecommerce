@@ -571,3 +571,44 @@ describe('third review of PR #93: invoice links', () => {
     expect(JSON.stringify(response.body)).toContain('only shop admins can change its status')
   })
 })
+
+describe('fourth review of PR #93: refunds', () => {
+  for (const owner of ['another customer', 'the customer'] as const) {
+    test(`a customer cannot record a refund of ${owner}'s paid payment over REST`, async () => {
+      const placed = await placeOrder()
+      await payload.update({ collection: 'orders', data: { user: owner === 'the customer' ? customer.id : admin.id }, id: placed.order.id })
+      const payment = await createPayment(placed.order.id)
+      await setPaymentStatus(payment.id, 'succeeded')
+      const token = await loginToken('customer@example.com')
+
+      const recorded = await rest('POST', '/refunds', { amount: 3500, currency: 'EUR', payment: payment.id, reason: 'other', status: 'succeeded' }, token)
+      expect(recorded.status).toBe(403)
+      expect(JSON.stringify(recorded.body)).toContain('only shop admins')
+
+      const pending = await rest('POST', '/refunds', { amount: 3500, currency: 'EUR', payment: payment.id, reason: 'other' }, token)
+      expect(pending.status).toBe(403)
+      const { processPendingRefunds } = await import('@xtr-dev/payload-billing')
+      // Billing 0.16's sweep fails on MongoDB with Payload 3.37 (CastError on its `manual` field,
+      // xtr-dev/payload-billing#211). The refund count below shows there is nothing to sweep anyway.
+      await processPendingRefunds(payload).catch((error: unknown) => {
+        if (!/Cast to Boolean failed .*manual/.test(String(error))) {
+          throw error
+        }
+      })
+
+      expect((await payload.findByID({ collection: 'payments', id: payment.id })).status).toBe('succeeded')
+      expect((await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })).totalDocs).toBe(0)
+      expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
+      expect(await stockOf(placed.product.id)).toBe(8)
+    })
+  }
+
+  refundTest('an admin may still record a refund over REST', async () => {
+    const { order, payment } = await paidOrder()
+    const response = await rest('POST', '/refunds', { amount: 3500, currency: 'EUR', payment: payment.id, reason: 'other' }, await loginToken('admin@example.com'))
+    expect(response.status).toBe(201)
+    const { processRefund } = await import('@xtr-dev/payload-billing')
+    await processRefund(payload, response.body!.doc.id)
+    expect(await readOrder(order.id)).toMatchObject({ status: 'refunded' })
+  })
+})

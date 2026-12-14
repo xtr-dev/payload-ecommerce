@@ -56,6 +56,11 @@ export interface EcommerceBillingOptions {
    */
   disabled?: boolean
   /**
+   * Slug of billing's refunds collection, when `billingPlugin` was given another one through
+   * `collections.refunds`. Default: `'refunds'`.
+   */
+  refundsCollection?: string
+  /**
    * Slug of billing's payments collection, when `billingPlugin` was given another one through
    * `collections.payments`. Default: `'payments'`.
    */
@@ -179,6 +184,38 @@ const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operati
   }
   return data
 }
+
+/**
+ * Refuses a create or update of a refund, by a request that `createMarkUntrustedWrites` marked,
+ * when the refunded payment pays an order. Billing applies a refund to its payment with full
+ * access, so a refund a customer records (billing's default access lets every user of the admin
+ * users collection create one) would make the payment `refunded`, the order `refunded` and its
+ * stock go back on sale, while no money moves. A `pending` refund would be paid out by billing's
+ * sweep. Shop admins and code with full access, such as the refund endpoint, are not affected.
+ */
+const createRefuseUntrustedRefund =
+  (paymentsSlug: string): CollectionBeforeChangeHook =>
+  async ({ data, originalDoc, req }) => {
+    if (!req.context[UNTRUSTED_PAYMENT_WRITE]) {
+      return data
+    }
+    const paymentId = getRelationshipId((data as { payment?: unknown }).payment ?? (originalDoc as { payment?: unknown } | undefined)?.payment)
+    if (paymentId === undefined) {
+      return data
+    }
+    const payment = (await req.payload.findByID({
+      collection: paymentsSlug,
+      depth: 0,
+      disableErrors: true,
+      id: paymentId,
+      overrideAccess: true,
+      req,
+    })) as null | { order?: unknown }
+    if (getRelationshipId(payment?.order) !== undefined) {
+      throw new APIError('This refund is for a payment that belongs to an order; only shop admins can create or change it.', 403)
+    }
+    return data
+  }
 
 /**
  * Applies a payment's status change to the order in its `order` field, inside the request that
@@ -455,12 +492,30 @@ export const ecommerceBilling =
     const enabled = !options.disabled
     const isAdmin: IsAdmin = custom?.isAdmin ?? (() => false)
     const access: RefundAccess = options.access ?? (({ req }) => isAdmin({ req }))
+    const refundsSlug = options.refundsCollection ?? 'refunds'
+    if (!findCollection(config, refundsSlug)) {
+      throw new Error(
+        `${PACKAGE_NAME}: there is no "${refundsSlug}" collection. Add ecommerceBilling() to plugins after billingPlugin(), ` +
+          "and pass `refundsCollection` when billing's refunds collection has another slug.",
+      )
+    }
     // Only shop admins and host code (the Local API with full access) may link a payment to an order.
     const adminOnly: FieldAccess = ({ req }) => isAdmin({ req })
 
     return {
       ...config,
       collections: (config.collections || []).map((collection) => {
+        if (collection.slug === refundsSlug && enabled) {
+          return {
+            ...collection,
+            hooks: {
+              ...collection.hooks,
+              // First, so that none of billing's own hooks acts on a refund that is refused.
+              beforeChange: [createRefuseUntrustedRefund(paymentsSlug), ...(collection.hooks?.beforeChange || [])],
+              beforeOperation: [...(collection.hooks?.beforeOperation || []), createMarkUntrustedWrites(isAdmin)],
+            },
+          }
+        }
         if (collection.slug === paymentsSlug) {
           return {
             ...collection,
