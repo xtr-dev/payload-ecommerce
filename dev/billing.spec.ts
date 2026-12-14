@@ -1,6 +1,6 @@
 import type { Payload, PayloadRequest } from 'payload'
 
-import { createLocalReq, getPayload } from 'payload'
+import { createLocalReq, getPayload, handleEndpoints } from 'payload'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
@@ -483,5 +483,80 @@ describe('review of PR #93', () => {
     expect(await ask(admin)).toEqual({ allowed: true })
     expect(await ask(customer)).toEqual({ allowed: false })
     expect(await ask()).toEqual({ allowed: false })
+  })
+})
+
+/** Sends a request through Payload's REST handler, as a browser or a script does. */
+const rest = async (method: string, path: string, body?: unknown, token?: string) => {
+  const response = await handleEndpoints({
+    config,
+    request: new Request(`http://localhost:3000/api${path}`, {
+      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: { 'content-type': 'application/json', ...(token ? { Authorization: `JWT ${token}` } : {}) },
+      method,
+    }),
+  })
+  return { body: (await response.json().catch(() => null)) as Record<string, any> | null, status: response.status }
+}
+
+/** Sends a GraphQL request through Payload's GraphQL route. */
+const graphql = async (query: string, token: string) => {
+  const { GRAPHQL_POST } = await import('@payloadcms/next/routes')
+  const response = await GRAPHQL_POST(config)(
+    new Request('http://localhost:3000/api/graphql', {
+      body: JSON.stringify({ query }),
+      headers: { Authorization: `JWT ${token}`, 'content-type': 'application/json' },
+      method: 'POST',
+    }),
+  )
+  return (await response.json().catch(() => null)) as Record<string, any> | null
+}
+
+const loginToken = async (email: string) => (await rest('POST', '/users/login', { email, password: 'test' })).body?.token as string
+
+describe('second review of PR #93: writes over REST and GraphQL', () => {
+  test('a customer cannot mark their own payment succeeded over REST', async () => {
+    const placed = await placeOrder()
+    await payload.update({ collection: 'orders', data: { user: customer.id }, id: placed.order.id })
+    const payment = await createPayment(placed.order.id)
+    const response = await rest('PATCH', `/payments/${payment.id}`, { status: 'succeeded' }, await loginToken('customer@example.com'))
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect((await payload.findByID({ collection: 'payments', id: payment.id })).status).toBe('pending')
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+
+    // Cancelling the order later does not refund anything either.
+    await payload.update({ collection: 'orders', data: { status: 'cancelled' }, id: placed.order.id })
+    expect((await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })).totalDocs).toBe(0)
+  })
+
+  test("a customer cannot fail another customer's payment over REST", async () => {
+    const victim = await placeOrder()
+    const payment = await createPayment(victim.order.id)
+    const intruder = await payload.create({ collection: 'users', data: { email: 'intruder-rest@example.com', password: 'test', role: 'customer' } })
+    const token = await loginToken(intruder.email)
+    const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', order: victim.order.id, provider: 'test', status: 'failed' }, token)
+    expect(created.body?.doc?.order ?? null).toBeNull()
+    const patched = await rest('PATCH', `/payments/${payment.id}`, { status: 'failed' }, token)
+    expect(patched.status).toBeGreaterThanOrEqual(400)
+    expect(await readOrder(victim.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+    expect(await stockOf(victim.product.id)).toBe(8)
+  })
+
+  test('a customer cannot mark their payment succeeded over GraphQL', async () => {
+    const placed = await placeOrder()
+    const payment = await createPayment(placed.order.id)
+    const id = typeof payment.id === 'number' ? payment.id : JSON.stringify(payment.id)
+    const result = await graphql(`mutation { updatePayment(id: ${id}, data: { status: succeeded }) { id status } }`, await loginToken('customer@example.com'))
+    expect(result?.errors?.length ?? 0).toBeGreaterThan(0)
+    expect((await payload.findByID({ collection: 'payments', id: payment.id })).status).toBe('pending')
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+  })
+
+  test('an admin marks a payment succeeded over REST, and the order is paid', async () => {
+    const placed = await placeOrder()
+    const payment = await createPayment(placed.order.id)
+    const response = await rest('PATCH', `/payments/${payment.id}`, { status: 'succeeded' }, await loginToken('admin@example.com'))
+    expect(response.status).toBe(200)
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
   })
 })

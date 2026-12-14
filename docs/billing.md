@@ -77,7 +77,7 @@ Your checkout code creates the payment with the Local API, which runs with full 
 The entry also protects orders when these rules are missing:
 
 - Only shop admins (`isAdmin` of `payloadEcommerce`) and code that uses the Local API with full access can set or change a payment's `order` field. For anybody else, Payload leaves the field out of the write.
-- A payment change made through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`, by a user who is not a shop admin, does not change any order. The entry logs a warning instead.
+- A user who is not a shop admin cannot change the `status` of a payment that pays an order through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`. The write is refused with `403 Forbidden`. Any other payment change made that way does not change an order; the entry logs a warning instead. Code that calls the Local API with full access (the default), such as your checkout, provider webhooks and billing's own endpoints, is not affected.
 - When billing relates invoices to customers (its `customerRelationSlug` option), a payment whose invoice belongs to another customer than the order's `user` does not change the order.
 
 ## Pay for an order
