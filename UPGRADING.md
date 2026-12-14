@@ -4,6 +4,12 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **New, optional: the `@xtr-dev/payload-ecommerce/billing` entry** connects the shop to `@xtr-dev/payload-billing`. Nothing changes for a host that does not import it. See [Payments and refunds with payload-billing](docs/billing.md).
+  - The package now lists `@xtr-dev/payload-billing` (`>=0.16.0 <0.18.0`), `@payloadcms/ui` and `react` as optional peer dependencies. They are not installed for you. If your project has an older `@xtr-dev/payload-billing`, npm reports a peer dependency conflict (`ERESOLVE`) on install. Upgrade billing to 0.16 or later, or install with `--legacy-peer-deps` while you stay on the older billing.
+  - If you copied the payment sync from the demo or from Kiln into your config and switch to the entry, remove your own hook on the payments collection, or the order is updated twice. Payments then find their order through the `order` field, not through `metadata.orderId`.
+
 ## 0.10.0
 
 - **Breaking: Node.js 18 and 20 are no longer supported.** `engines.node` was `^18.20.2 || >=20.9.0` and is now `^22.23.5 || ^24.22.3 || >=26.13.1`: Node.js 22 from 22.23.5, Node.js 24 from 24.22.3, or 26.13.1 and newer. It is the range Payload 3.96.0 declares, the version the plugin's tests run on. This affects you if your project runs on Node.js 18 or 20, or on an older release of 22 or 24 (`node --version` shows it).

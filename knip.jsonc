@@ -12,7 +12,7 @@
   ],
   // The `!` marks the plugin's source as production code, so `knip --production` checks
   // the published package without the demo and the tests.
-  "project": ["src/**/*.ts!", "dev/**/*.{ts,tsx,js,mjs,cjs,css}"],
+  "project": ["src/**/*.{ts,tsx}!", "dev/**/*.{ts,tsx,js,mjs,cjs,css}"],
   // The demo is a Next.js app in dev/ (`next dev dev`), not at the repository root where
   // the plugins look by default, so each plugin is told where its files are.
   "next": {
@@ -27,10 +27,6 @@
   "postcss": { "config": ["dev/postcss.config.cjs"] },
   "tailwind": { "config": ["dev/tailwind.config.ts"] },
   "ignoreDependencies": [
-    // Peer dependency of @payloadcms/next and @payloadcms/richtext-lexical. No file of the
-    // repository imports it, but pnpm does not install peers by itself and CI pins it to
-    // the oldest supported Payload version together with the other @payloadcms packages.
-    "@payloadcms/ui",
     // No script runs it: editors format with it on save, using .prettierrc.json.
     "prettier"
   ],

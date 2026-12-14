@@ -60,8 +60,8 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
       '@xtr-dev/payload-billing':
-        specifier: ^0.7.0
-        version: 0.7.0(@mollie/api-client@4.3.3)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))
+        specifier: ^0.16.0
+        version: 0.16.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))
       autoprefixer:
         specifier: ^10.4.20
         version: 10.7.1(postcss@8.5.35)
@@ -2286,13 +2286,18 @@ packages:
     resolution: {integrity: sha512-y5ArHvQ7BVule/+L9yE2nYMhceiJhgsqo58lOfnisQ7bg+Kjfmkgr7JBuVFiTkl+ErdShpp829QstZQyLugl8g==}
     engines: {node: '>=20'}
 
-  '@xtr-dev/payload-billing@0.7.0':
-    resolution: {integrity: sha512-rpgmlb5T4IOkiH+KrzwYtwVzyjHS8wFYgw3L8NdPcC65XLsEUHmzzbb9R0kGBZGGkSb6tOvHiAazpUM58GJ06w==}
+  '@xtr-dev/payload-billing@0.16.0':
+    resolution: {integrity: sha512-/NVY9qtb+J3ZAqbpEzP41sVHuW4TVBoqZBS3mCADllVI09Gn9R7tS3E5YDfvxTwDkL4CpRvWekfNUlJ0ZuIHZw==}
     engines: {node: ^18.20.2 || >=20.9.0, pnpm: ^9 || ^10}
     peerDependencies:
-      '@mollie/api-client': ^3.7.0 || ^4.0.0
+      '@mollie/api-client': ^4.0.0
       payload: ^3.37.0
       stripe: ^18.5.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0
+    peerDependenciesMeta:
+      '@mollie/api-client':
+        optional: true
+      stripe:
+        optional: true
 
   '@xtr-dev/payload-tx@0.2.2':
     resolution: {integrity: sha512-ih5VgiPvkzjzwvZZhlQNE7FhOZcBX8E+6mDTj5HMTZldhZ7rvChr8/1tTt3iYHLjqd8+JnMMAy/TRdSuEpTT7Q==}
@@ -6467,6 +6472,7 @@ snapshots:
       ruply: 1.0.1
     transitivePeerDependencies:
       - encoding
+    optional: true
 
   '@monaco-editor/loader@1.7.0':
     dependencies:
@@ -7343,6 +7349,7 @@ snapshots:
     dependencies:
       '@types/node': 22.20.8
       form-data: 4.0.7
+    optional: true
 
   '@types/node@22.20.8':
     dependencies:
@@ -7782,11 +7789,18 @@ snapshots:
     dependencies:
       system-architecture: 1.0.0
 
-  '@xtr-dev/payload-billing@0.7.0(@mollie/api-client@4.3.3)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))':
+  '@xtr-dev/payload-billing@0.16.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))':
     dependencies:
-      '@mollie/api-client': 4.3.3
+      '@xtr-dev/payload-tx': 0.2.2(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))
       payload: 3.96.0(graphql@16.15.0)(typescript@5.9.3)
+    optionalDependencies:
+      '@mollie/api-client': 4.3.3
       stripe: 18.5.0(@types/node@22.20.8)
+    transitivePeerDependencies:
+      - '@payloadcms/db-mongodb'
+      - '@payloadcms/db-postgres'
+      - '@payloadcms/db-sqlite'
+      - mongodb-memory-server
 
   '@xtr-dev/payload-tx@0.2.2(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))':
     dependencies:
@@ -7895,7 +7909,8 @@ snapshots:
     dependencies:
       tslib: 2.9.1
 
-  asynckit@0.4.0: {}
+  asynckit@0.4.0:
+    optional: true
 
   atomic-sleep@1.0.0: {}
 
@@ -8110,6 +8125,7 @@ snapshots:
   combined-stream@1.0.8:
     dependencies:
       delayed-stream: 1.0.0
+    optional: true
 
   commander@2.20.3: {}
 
@@ -8224,7 +8240,8 @@ snapshots:
       has-property-descriptors: 1.0.2
       object-keys: 1.1.1
 
-  delayed-stream@1.0.0: {}
+  delayed-stream@1.0.0:
+    optional: true
 
   dequal@2.0.3: {}
 
@@ -8937,6 +8954,7 @@ snapshots:
       es-set-tostringtag: 2.1.0
       hasown: 2.0.4
       mime-types: 2.1.35
+    optional: true
 
   formatly@0.12.3:
     dependencies:
@@ -9748,13 +9766,15 @@ snapshots:
       braces: 3.0.3
       picomatch: 2.3.2
 
-  mime-db@1.52.0: {}
+  mime-db@1.52.0:
+    optional: true
 
   mime-db@1.54.0: {}
 
   mime-types@2.1.35:
     dependencies:
       mime-db: 1.52.0
+    optional: true
 
   mimic-fn@4.0.0: {}
 
@@ -9948,6 +9968,7 @@ snapshots:
   node-fetch@2.7.0:
     dependencies:
       whatwg-url: 5.0.0
+    optional: true
 
   node-fetch@3.3.2:
     dependencies:
@@ -10376,6 +10397,7 @@ snapshots:
     dependencies:
       es-define-property: 1.0.1
       side-channel: 1.1.1
+    optional: true
 
   queue-microtask@1.2.3: {}
 
@@ -10547,7 +10569,8 @@ snapshots:
     dependencies:
       queue-microtask: 1.2.3
 
-  ruply@1.0.1: {}
+  ruply@1.0.1:
+    optional: true
 
   safe-array-concat@1.1.4:
     dependencies:
@@ -10824,6 +10847,7 @@ snapshots:
       qs: 6.17.2
     optionalDependencies:
       '@types/node': 22.20.8
+    optional: true
 
   strtok3@10.9.0:
     dependencies:
@@ -10974,7 +10998,8 @@ snapshots:
       '@tokenizer/token': 0.3.0
       ieee754: 1.2.1
 
-  tr46@0.0.3: {}
+  tr46@0.0.3:
+    optional: true
 
   tr46@5.1.1:
     dependencies:
@@ -11213,7 +11238,8 @@ snapshots:
 
   web-worker@1.5.0: {}
 
-  webidl-conversions@3.0.1: {}
+  webidl-conversions@3.0.1:
+    optional: true
 
   webidl-conversions@7.0.0: {}
 
@@ -11235,6 +11261,7 @@ snapshots:
     dependencies:
       tr46: 0.0.3
       webidl-conversions: 3.0.1
+    optional: true
 
   which-boxed-primitive@1.1.1:
     dependencies:
