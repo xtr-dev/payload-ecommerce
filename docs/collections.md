@@ -31,7 +31,9 @@ No field is localized. Add `localized: true` to the fields you need through a co
 
 ### The plain-text copy of the description
 
-A rich text value is stored as JSON, and the databases do not search JSON alike: SQLite also matches the names of its nodes, such as `paragraph`, MongoDB matches nothing in it, and Postgres refuses to compare it with text. So the products collection keeps the text of `description` in a second field, `descriptionText`, and `getProducts({ search })` searches that field.
+A rich text value is stored as JSON, and the databases do not search JSON alike: SQLite also matches the names of its nodes, such as `paragraph`, MongoDB matches nothing in it, and Postgres refuses to compare it with text.
+
+The products collection keeps the text of `description` in a second field, `descriptionText`, and `getProducts({ search })` searches that field.
 
 - Every save of a product writes it: a create, an update, a draft save, and an update that leaves `description` out. A value you send for it is replaced.
 - The text is the text nodes of the description in reading order. Paragraphs, headings, list items, table cells and line breaks are separated by one space. A link gives its text and not its URL. Uploads, relationships and blocks give nothing, also when a block has rich text of its own.
@@ -105,7 +107,11 @@ An order created without an `orderNumber` gets `ORD-`, the time in milliseconds 
 
 - One server never generates the same number twice, also for orders it creates in the same millisecond.
 - Before an order is written, the plugin looks for a stored order with the generated number and generates another when it finds one.
-- Two servers can still generate the same number at the same moment, each before the other's order is stored: both have to write an order in the same millisecond and draw the same six digits, one chance in a million for such a pair. The unique index refuses the second write with a Payload `ValidationError` on `orderNumber` (on SQLite with a Payload release that does not translate it, with the database's `UNIQUE constraint failed` error). `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it. A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error, because the plugin's part in a direct create is a hook and a hook cannot repeat the write it belongs to. Nothing was stored and no stock was taken, so repeat the call.
+- Two servers can still generate the same number at the same moment, each before the other's order is stored: both have to write an order in the same millisecond and draw the same six digits, one chance in a million for such a pair.
+
+  The unique index refuses the second write with a Payload `ValidationError` on `orderNumber` (on SQLite with a Payload release that does not translate it, with the database's `UNIQUE constraint failed` error). `createOrderFromCart` then writes its order again with a new number, up to five times in all, so the customer's checkout does not fail for it.
+
+  A direct create (`payload.create`, REST, GraphQL, the admin panel) gets the error, because the plugin's part in a direct create is a hook and a hook cannot repeat the write it belongs to. Nothing was stored and no stock was taken, so repeat the call.
 
 Two cases are left to your code:
 
@@ -151,7 +157,11 @@ A coupon with `appliesToProducts` needs at least one order line for one of those
 
 ## Slugs
 
-Products and categories have a unique `slug`. Leave it empty and it is generated from the product's `title` or the category's `name` (`"Café Crème 250g"` becomes `cafe-creme-250g`). When that slug is taken, a number is appended (`blue-shirt-2`, `blue-shirt-3`). A slug you enter yourself is kept as entered and is not regenerated when the title changes. If it is already in use, the save is rejected with a validation error on `slug`. Clear the slug to have it generated again. `slugify` is exported.
+Products and categories have a unique `slug`. Leave it empty and it is generated from the product's `title` or the category's `name` (`"Café Crème 250g"` becomes `cafe-creme-250g`). When that slug is taken, the plugin appends a number (`blue-shirt-2`, `blue-shirt-3`).
+
+A slug you enter yourself is kept as entered and is not regenerated when the title changes. If it is already in use, the save is rejected with a validation error on `slug`. Clear the slug to have it generated again.
+
+`slugify` is exported.
 
 Whether a generated slug is taken is checked with a read. Two documents with the same title saved at the same moment can pick the same slug, and the unique index then rejects one of them.
 
@@ -179,4 +189,10 @@ The atomic stock and coupon statements need the default column names. A custom `
 
 `disabled: true` keeps the five collections with their fields and access rules, so the database schema and existing documents stay as they are. It removes the plugin's collection hooks and does not register the cart cleanup task or the [startup check](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#startup-warning-on-databases-without-transactions). Without the hooks, slugs are not generated, cart subtotals and expiry dates are not set, and order totals, tax, coupons and stock are not handled. Use it to switch the shop's behaviour off without a schema change.
 
-The helpers still read and write the collections in that state. `createOrderFromCart` prices the lines, computes the `total` from the amounts you pass and stores the order, but the order gets no `orderNumber` and no `accessToken`, a coupon is stored without being checked or applied, and no stock is taken. `createOrderFromCart` still refuses a line it cannot sell: an unknown variant, no variant where the product has some, a product that is not `active`. The carts collection does not, so `addToCart` stores such a line. The helpers still refuse a quantity that is not valid (`addToCart`, `updateCartItem`, `createOrderFromCart`), but a cart or an order saved directly is only held to the field's own minimum: at least 1, or above 0 with `allowFractionalQuantities`.
+The helpers still read and write the collections in that state.
+
+`createOrderFromCart` prices the lines, computes the `total` from the amounts you pass and stores the order, but the order gets no `orderNumber` and no `accessToken`, a coupon is stored without being checked or applied, and no stock is taken.
+
+`createOrderFromCart` still refuses a line it cannot sell: an unknown variant, no variant where the product has some, a product that is not `active`. The carts collection does not, so `addToCart` stores such a line.
+
+The helpers still refuse a quantity that is not valid (`addToCart`, `updateCartItem`, `createOrderFromCart`), but a cart or an order saved directly is only held to the field's own minimum: at least 1, or above 0 with `allowFractionalQuantities`.

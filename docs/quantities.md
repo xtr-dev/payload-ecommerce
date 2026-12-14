@@ -14,4 +14,6 @@ payloadEcommerce({ allowFractionalQuantities: true })
 - A line's `maxQuantity` and the `maxQuantityCap` option can be fractions as well, with at most six decimals: a stock of 0.3 with 0.1 in another line of the cart reports 0.2.
 - The option is for the whole shop. To sell some products per piece, check their quantities in your own route or in a hook on the carts collection.
 
-A cart that already holds a quantity the shop no longer accepts, for example 1.5 from before the option was turned off, keeps working: other lines can be added and removed. `createOrderFromCart` rejects the order with `invalid_quantity` and the product of that line until the customer sets the line to a valid quantity with `updateCartItem` or removes it. An order that was stored with such a quantity can still be updated, cancelled and refunded, and gives back the units it took.
+A cart that already holds a quantity the shop no longer accepts, for example 1.5 from before the option was turned off, keeps working: other lines can be added and removed. `createOrderFromCart` rejects the order with `invalid_quantity` and the product of that line until the customer sets the line to a valid quantity with `updateCartItem` or removes it.
+
+An order that was stored with such a quantity can still be updated, cancelled and refunded, and gives back the units it took.
