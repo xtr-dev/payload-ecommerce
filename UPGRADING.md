@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.10.0
 
 - **Breaking: Node.js 18 and 20 are no longer supported.** `engines.node` was `^18.20.2 || >=20.9.0` and is now `^22.23.5 || ^24.22.3 || >=26.13.1`: Node.js 22 from 22.23.5, Node.js 24 from 24.22.3, or 26.13.1 and newer. It is the range Payload 3.96.0 declares, the version the plugin's tests run on. This affects you if your project runs on Node.js 18 or 20, or on an older release of 22 or 24 (`node --version` shows it).
   - What you see: on a Node.js outside the range, npm prints `npm warn EBADENGINE Unsupported engine` for the package and installs it anyway, and pnpm installs it without a message. With `engine-strict` set, both refuse to install: npm with `EBADENGINE`, pnpm with `ERR_PNPM_UNSUPPORTED_ENGINE`. No code was changed for this, so nothing new fails at run time.
