@@ -20,7 +20,7 @@ A cart rejects the following with the same error:
 
 `getOrderRejection` therefore reads the reason from a failed `addToCart` too.
 
-A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. A cart read shows such a line with the `availability` `unavailable` or `variant_required`. Every field is described in [Order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md).
+A line that is already in a cart is not checked again until `createOrderFromCart`, which then rejects the order until the line is removed. A cart read shows such a line with the `availability` `unavailable` or `variant_required`. Each field is described under [Every field](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#every-field).
 
 ## Every field
 

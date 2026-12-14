@@ -18,7 +18,7 @@ On an adapter that is not in the table, or when the stock or usage field has a c
 
 On a database without transactions the plugin logs one warning at startup. Setting the environment variable `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING` to `true` silences it. The variable is read by `@xtr-dev/payload-tx`, not by this plugin.
 
-[Database details](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md) covers the fallback and the startup warning, MongoDB's write conflicts under simultaneous orders, and how to repair a cancellation that failed partway.
+The sections below cover [the fallback](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#atomic-statements-and-the-fallback), [the startup warning](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#startup-warning-on-databases-without-transactions), [MongoDB's write conflicts](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#mongodb-write-conflicts) under simultaneous orders, and [how to repair a cancellation that failed partway](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md#cancelling-without-transactions).
 
 ## Atomic statements and the fallback
 
