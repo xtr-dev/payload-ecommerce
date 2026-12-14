@@ -383,27 +383,6 @@ describe('review of PR #93', () => {
     expect(await stockOf(victim.product.id)).toBe(8)
   })
 
-  test("a payment whose invoice belongs to another customer leaves the order alone", async () => {
-    const placed = await placeOrder()
-    await payload.update({ collection: 'orders', data: { user: customer.id }, id: placed.order.id })
-    const invoice = await payload.create({
-      collection: 'invoices',
-      data: {
-        currency: 'EUR',
-        customer: admin.id,
-        customerInfo: { email: 'admin@example.com', name: 'Admin' },
-        items: [{ description: 'Order', quantity: 1, unitAmount: 3500 }],
-        status: 'open',
-      },
-    })
-    const payment = await payload.create({
-      collection: 'payments',
-      data: { amount: 3500, currency: 'EUR', invoice: invoice.id, order: placed.order.id, provider: 'test', status: 'pending' },
-    })
-    await setPaymentStatus(payment.id, 'failed')
-    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
-  })
-
   // Blocking 3: with billing's default access a customer marked their own payment succeeded.
   test('a customer who marks their own payment succeeded does not make the order paid', async () => {
     const placed = await placeOrder()
@@ -558,5 +537,37 @@ describe('second review of PR #93: writes over REST and GraphQL', () => {
     const response = await rest('PATCH', `/payments/${payment.id}`, { status: 'succeeded' }, await loginToken('admin@example.com'))
     expect(response.status).toBe(200)
     expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
+  })
+})
+
+describe('third review of PR #93: invoice links', () => {
+  test("a customer's invoice that links another customer's payment does not stop that order being paid", async () => {
+    const victim = await placeOrder()
+    await payload.update({ collection: 'orders', data: { user: admin.id }, id: victim.order.id })
+    const payment = await createPayment(victim.order.id)
+    await rest(
+      'POST',
+      '/invoices',
+      {
+        billingAddress: { city: 'A', country: 'NL', line1: '1', postalCode: '1' },
+        currency: 'EUR',
+        customer: customer.id,
+        customerInfo: { email: 'customer@example.com', name: 'Customer' },
+        items: [{ description: 'x', quantity: 1, unitAmount: 1 }],
+        payment: payment.id,
+        status: 'open',
+      },
+      await loginToken('customer@example.com'),
+    )
+    await setPaymentStatus(payment.id, 'succeeded')
+    expect(await readOrder(victim.order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
+  })
+
+  test('the 403 for a payment status change says why', async () => {
+    const placed = await placeOrder()
+    const payment = await createPayment(placed.order.id)
+    const response = await rest('PATCH', `/payments/${payment.id}`, { status: 'succeeded' }, await loginToken('customer@example.com'))
+    expect(response.status).toBe(403)
+    expect(JSON.stringify(response.body)).toContain('only shop admins can change its status')
   })
 })
