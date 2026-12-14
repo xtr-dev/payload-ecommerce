@@ -37,7 +37,7 @@ node --input-type=module --eval '
   const packageDirectory = "node_modules/@xtr-dev/payload-ecommerce"
   const packageJson = JSON.parse(await readFile(join(packageDirectory, "package.json"), "utf8"))
 
-  const expectedSubpaths = ["."]
+  const expectedSubpaths = [".", "./billing", "./billing/client"]
   const publishedSubpaths = Object.keys(packageJson.exports).sort()
   if (JSON.stringify(publishedSubpaths) !== JSON.stringify(expectedSubpaths)) {
     throw new Error(`Expected exports ${expectedSubpaths.join(", ")} but the tarball has ${publishedSubpaths.join(", ")}`)
@@ -68,8 +68,27 @@ node --input-type=module --eval '
     throw new Error(`The tarball holds declaration maps, which point at unpublished sources: ${declarationMaps.join(", ")}`)
   }
 
-  const importSpecifiers = publishedSubpaths.map((subpath) =>
-    subpath === "." ? packageJson.name : `${packageJson.name}/${subpath.slice(2)}`,
-  )
-  await Promise.all(importSpecifiers.map((specifier) => import(specifier)))
+  // The main entry has to work in a host without @xtr-dev/payload-billing, which is an
+  // optional peer dependency used only by the ./billing entries. It is not installed yet here.
+  if (existsSync("node_modules/@xtr-dev/payload-billing")) {
+    throw new Error("@xtr-dev/payload-billing was installed, so the main entry is not tested without it")
+  }
+  await import(packageJson.name)
+'
+
+# The ./billing entry, in a host that has billing. ./billing/client is a React component for
+# the admin panel's import map; it is only checked to be packed (above), because importing it
+# needs the admin UI's own build setup.
+npm_config_cache="$consumer_directory/npm-cache" npm install \
+  --ignore-scripts \
+  --legacy-peer-deps \
+  --no-save \
+  "@xtr-dev/payload-billing@$(node -p 'require("'"$repository_directory"'/node_modules/@xtr-dev/payload-billing/package.json").version')"
+# npm removed the link to Payload as a package it did not install; put it back.
+ln -sfn "$repository_directory/node_modules/payload" node_modules/payload
+node --input-type=module --eval '
+  const entry = await import("@xtr-dev/payload-ecommerce/billing")
+  if (typeof entry.ecommerceBilling !== "function") {
+    throw new Error("@xtr-dev/payload-ecommerce/billing does not export ecommerceBilling")
+  }
 '

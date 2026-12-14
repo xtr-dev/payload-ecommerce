@@ -11,7 +11,7 @@ This file provides guidance to Claude Code when working in the @xtr-dev/payload-
 - **Framework**: PayloadCMS plugin, peer range `^3.37.0`. The dev environment and lockfile use Payload 3.94.2 / Next 16 / vitest 4; the CI jobs "Test (oldest supported Payload)" and "Test (Postgres, oldest supported Payload)" reinstall 3.37.0 and run the suites, so do not use a Payload API newer than 3.37 without a guard (see the schedule test in `dev/renamed.spec.ts`)
 - **Build**: SWC for fast transpilation
 - **Package Manager**: pnpm
-- **Dependencies**: `@xtr-dev/payload-tx` at runtime (transaction lookup, atomic statements, startup warning). @xtr-dev/payload-billing is a dev dependency used by the demo in `dev/` (payment integration)
+- **Dependencies**: `@xtr-dev/payload-tx` at runtime (transaction lookup, atomic statements, startup warning). @xtr-dev/payload-billing is an optional peer dependency of the `./billing` entry and a dev dependency of the demo and tests
 
 ## Development Commands
 
@@ -46,8 +46,10 @@ pnpm dev:generate-types    # Regenerate Payload types
 
 ### Exports
 - `.` - Plugin, collections, `getEcommerce(payload)` server helpers and utilities (`calculateOrderTotal`, `deleteExpiredCarts`, `slugify`, `getRelationshipId`, ...)
+- `./billing` - `ecommerceBilling()` (`src/billing/index.ts`): optional glue with @xtr-dev/payload-billing (`order` field on payments, payment → order status sync, refund of a late payment after commit, `POST /api/<orders>/:id/refund`). Billing is an optional peer dependency; the main entry must never import it or this directory (`pnpm test:pack` imports `.` without billing installed)
+- `./billing/client` - `RefundOrderButton` (`src/billing/client.tsx`), the admin sidebar button, referenced from the import map
 
-There is only the root export: no `/client` or `/rsc` entry points, no React code and no endpoints.
+The main entry has no React code and no endpoints.
 
 ### Configuration Options
 
@@ -130,7 +132,7 @@ Payload fills `data` with the stored value of fields an update leaves out before
 
 ## Integration with payload-billing
 
-Payments are not part of this plugin. The demo in `dev/` pairs it with @xtr-dev/payload-billing; the host syncs the payment status to the order itself. Setting an order to `cancelled` or `refunded` this way also puts its stock back:
+Payments are not part of the main entry. The optional `./billing` entry (above, docs/billing.md, tests in `dev/billing.spec.ts` with `dev/payload.billing.config.ts`) does the sync for hosts that use both plugins. The demo in `dev/` still pairs it with @xtr-dev/payload-billing through a hook of its own. Setting an order to `cancelled` or `refunded` this way also puts its stock back:
 
 ```typescript
 // Example: Extend payments collection to sync order status
@@ -159,7 +161,7 @@ billingPlugin({
 
 ## Tests
 
-Integration tests are in `dev/int.spec.ts` (default slugs), `dev/renamed.spec.ts` (every collection renamed, own database), `dev/disabled.spec.ts` (the plugin with `disabled: true`, own database), `dev/fractions.spec.ts` (the plugin with `allowFractionalQuantities: true`, own database), `dev/descriptionText.spec.ts` (five hosts that changed the products' description, a database each), `dev/productSearch.spec.ts` (a host with extra product fields in `productSearchFields`, and the search characters `%`, `_` and `\`, own database) and `dev/textIds.spec.ts` (custom text ids on products, coupons and orders, own database; on Postgres it runs a second time with `standard_conforming_strings` off, for the literals in `src/lib/atomic.ts`). The database of each test config comes from `testDatabaseAdapter` of `@xtr-dev/payload-tx/testing` (global setup in `dev/helpers/globalSetup.ts`); `dev/payload.config.ts` uses it only under Vitest and the demo's own database otherwise. `pnpm test` runs them against temporary SQLite files (numeric ids, no transactions) `pnpm test:mongo` against a MongoDB replica set, in memory unless `DATABASE_URI` names one (string ids, transactions) and `pnpm test:postgres` against new databases on a Postgres server (numeric ids, transactions); CI runs all three, so a test must not assume an id type or that a write is visible outside its transaction before it commits. For operations started at the same time, use the `settleConcurrently` helper in that file: it retries MongoDB's transient write conflicts. Use `getRelationshipId` / `isSameDocument` from `src/lib/relationships.ts` when comparing ids.
+Integration tests are in `dev/int.spec.ts` (default slugs), `dev/renamed.spec.ts` (every collection renamed, own database), `dev/disabled.spec.ts` (the plugin with `disabled: true`, own database), `dev/fractions.spec.ts` (the plugin with `allowFractionalQuantities: true`, own database), `dev/descriptionText.spec.ts` (five hosts that changed the products' description, a database each), `dev/productSearch.spec.ts` (a host with extra product fields in `productSearchFields`, and the search characters `%`, `_` and `\`, own database), `dev/billing.spec.ts` (the `./billing` entry with billing's test provider, own database) and `dev/textIds.spec.ts` (custom text ids on products, coupons and orders, own database; on Postgres it runs a second time with `standard_conforming_strings` off, for the literals in `src/lib/atomic.ts`). The database of each test config comes from `testDatabaseAdapter` of `@xtr-dev/payload-tx/testing` (global setup in `dev/helpers/globalSetup.ts`); `dev/payload.config.ts` uses it only under Vitest and the demo's own database otherwise. `pnpm test` runs them against temporary SQLite files (numeric ids, no transactions) `pnpm test:mongo` against a MongoDB replica set, in memory unless `DATABASE_URI` names one (string ids, transactions) and `pnpm test:postgres` against new databases on a Postgres server (numeric ids, transactions); CI runs all three, so a test must not assume an id type or that a write is visible outside its transaction before it commits. For operations started at the same time, use the `settleConcurrently` helper in that file: it retries MongoDB's transient write conflicts. Use `getRelationshipId` / `isSameDocument` from `src/lib/relationships.ts` when comparing ids.
 
 There are no browser tests. The demo's storefront flow is covered in `dev/int.spec.ts` ("demo storefront routes") by calling the route handlers in `dev/app/api` directly. The dev seed draws its product pictures locally (`dev/seed-data/placeholderImage.ts`) and must not use the network.
 

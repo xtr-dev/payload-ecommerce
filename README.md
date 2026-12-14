@@ -25,12 +25,12 @@ It does not take payments, send emails or calculate shipping rates. It ships no 
 
 | Requirement | Details |
 | --- | --- |
-| Payload | `^3.37.0` (the only peer dependency). Developed on 3.94. CI runs the tests on 3.37.0 and 3.94.2. One optional feature, a `schedule` for the [`cartCleanupTask` option](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/options.md), needs 3.49.0 or later |
+| Payload | `^3.37.0` (the only required peer dependency). Developed on 3.94. CI runs the tests on 3.37.0 and 3.94.2. One optional feature, a `schedule` for the [`cartCleanupTask` option](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/options.md), needs 3.49.0 or later |
 | Node.js | `^22.23.5`, `^24.22.3` or `>=26.13.1`. The package is ESM only |
 | Database | `@payloadcms/db-postgres`, `@payloadcms/db-mongodb` or `@payloadcms/db-sqlite`. They differ in what happens when creating or cancelling an order fails partway. See [Database support](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md) |
 | Your Payload config | An auth collection for the customers who sign in (`users` by default), an upload collection for product images (`media` by default) and an `editor`, because the product description is a rich text field. Without the upload collection or the editor the config fails to build (`InvalidFieldRelationship`, `MissingEditorProp`) |
 
-The plugin has no React code and no admin components, so it needs no particular Next.js or React version and no `generate:importmap` run. It reads no environment variables. Its dependency `@xtr-dev/payload-tx` reads one, `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING`, which silences a startup warning (see [Database support](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)).
+The main entry has no React code and no admin components, so it needs no particular Next.js or React version and no `generate:importmap` run. Only the optional [billing entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md) adds an admin component. It reads no environment variables. Its dependency `@xtr-dev/payload-tx` reads one, `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING`, which silences a startup warning (see [Database support](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)).
 
 ## Quick start
 
@@ -93,6 +93,7 @@ The full manual is at **[plugins.xtr.dev/ecommerce](https://plugins.xtr.dev/ecom
 - [Security](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/security.md): read this before you connect the helpers to a browser
 - [Checkout](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/checkout.md): cart and checkout routes for Next.js, and order links for guests
 - [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md): marking orders paid from a webhook, and cancelling abandoned orders
+- [Payments and refunds with payload-billing](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md): the optional `@xtr-dev/payload-ecommerce/billing` entry, which links payments to orders, keeps the order status in step and adds a refund button to orders
 - [Showing products](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/products.md) and [Coupons](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/coupons.md)
 - [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md), [Quantities](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/quantities.md) and [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/prices-and-tax.md)
 - [Access control](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/access-control.md) and [Options](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/options.md)
@@ -102,7 +103,7 @@ The full manual is at **[plugins.xtr.dev/ecommerce](https://plugins.xtr.dev/ecom
 
 ## Works with
 
-- [`@xtr-dev/payload-billing`](https://plugins.xtr.dev/billing/) takes the payments for orders. A hook on its payments collection copies the payment status to the order, see [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md); [Kiln](https://kiln.xtr.dev/shop)'s shop works this way.
+- [`@xtr-dev/payload-billing`](https://plugins.xtr.dev/billing/) takes the payments for orders. The optional entry `@xtr-dev/payload-ecommerce/billing` links its payments to orders, copies the payment status to the order and refunds orders from the admin panel. See [Payments and refunds with payload-billing](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md).
 - [`@xtr-dev/payload-tx`](https://plugins.xtr.dev/tx/) is installed with this plugin and handles its database transactions.
 
 All xtr-dev plugins are listed on [plugins.xtr.dev](https://plugins.xtr.dev/).
