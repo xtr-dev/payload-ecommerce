@@ -100,6 +100,13 @@ The full manual is at **[plugins.xtr.dev/ecommerce](https://plugins.xtr.dev/ecom
 - Reference: [helpers, hooks and exports](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md), [collections and fields](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md), [database details](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)
 - [Limits and what is not included](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/limits.md), with a comparison with `@payloadcms/plugin-ecommerce`
 
+## Works with
+
+- [`@xtr-dev/payload-billing`](https://plugins.xtr.dev/billing/) takes the payments for orders. A hook on its payments collection copies the payment status to the order, see [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md); [Kiln](https://kiln.xtr.dev/shop)'s shop works this way.
+- [`@xtr-dev/payload-tx`](https://plugins.xtr.dev/tx/) is installed with this plugin and handles its database transactions.
+
+All xtr-dev plugins are listed on [plugins.xtr.dev](https://plugins.xtr.dev/).
+
 ## Upgrading
 
 **v0.x**: minor versions may contain breaking changes until 1.0. See [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md) and the [changelog](https://github.com/xtr-dev/payload-ecommerce/blob/main/CHANGELOG.md).
