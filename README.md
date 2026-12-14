@@ -45,9 +45,13 @@ const order = await ecommerce.orders.createOrderFromCart({
 
 **v0.x**: minor versions may contain breaking changes until 1.0. See [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md) and the [changelog](https://github.com/xtr-dev/payload-ecommerce/blob/main/CHANGELOG.md).
 
+## Live demo
+
+[Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. Its shop on [/shop](https://kiln.xtr.dev/shop) uses this plugin for products, categories, search, the cart, discount codes, stock and orders, with payment through [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing). Guests can order without an account. The codes `WELCOME10`, `FREESHIP` and `STUDIO5` work at checkout. [/showcase#ecommerce](https://kiln.xtr.dev/showcase#ecommerce) shows how it is wired, and the plugin is configured in [`src/plugins/ecommerce.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/plugins/ecommerce.ts).
+
 ## Contents
 
-- Setup: [Requirements](#requirements) · [Quick start](#quick-start) · [Concepts](#concepts) · [Helpers](#helpers) · [Security](#security)
+- Setup: [Live demo](#live-demo) · [Requirements](#requirements) · [Quick start](#quick-start) · [Concepts](#concepts) · [Helpers](#helpers) · [Security](#security)
 - Tasks: [Checkout](#checkout) · [Connecting payments](#connecting-payments) · [Guest checkout and order links](#guest-checkout-and-order-links) · [Showing products](#showing-products) · [Coupons](#coupons)
 - Reference: [Access control](#access-control) · [Options](#options) · [Prices, tax and totals](#prices-tax-and-totals) · [Quantities](#quantities) · [Stock](#stock) · [When an order is rejected](#when-an-order-is-rejected) · [Database support](#database-support) · [Limits and what is not included](#limits-and-what-is-not-included) · [Compared with `@payloadcms/plugin-ecommerce`](#compared-with-payloadcmsplugin-ecommerce) · [Demo, contributing and license](#demo-contributing-and-license)
 - Other pages: [collections and fields](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md) · [helpers, options and exports](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md) · [order rejections](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md) · [database details](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)
