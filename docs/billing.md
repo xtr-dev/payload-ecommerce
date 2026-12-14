@@ -47,37 +47,39 @@ The entry adds:
 
 5. Run `payload generate:types`. Your `Payment` type then has `order`.
 
-6. Restrict billing's payments collection, see the next section.
+6. Restrict billing's payments, invoices and refunds, see the next section.
 
 7. If you copied a payment sync from the demo in this repository or from Kiln into your config, remove it. Otherwise the order is updated twice. Payments find their order through the `order` field now, not through `metadata.orderId`.
 
-## Keep customers away from payments
+## Keep customers away from payments, invoices and refunds
 
 > [!WARNING]
-> Billing lets every user of your admin users collection create and update payments by default. When your customers sign in through that same collection, a customer could mark their own payment `succeeded`. Give billing's payments collection access rules of your own.
+> Billing lets every user of your admin users collection create and update payments, invoices and refunds by default. When your customers sign in through that same collection, a customer could mark a payment `succeeded`, or record a refund that no provider paid. Give billing's three collections access rules of your own.
 
-Restrict billing's payments to admins for writes, and let customers read only what they need:
+Restrict writes to billing's collections to admins:
 
 ```typescript
+const adminOnly = ({ req }) => req.user?.role === 'admin'
+const adminWrites = { create: adminOnly, update: adminOnly, delete: adminOnly }
+
 billingPlugin({
   collections: {
-    payments: {
-      access: {
-        create: ({ req }) => req.user?.role === 'admin',
-        update: ({ req }) => req.user?.role === 'admin',
-        delete: ({ req }) => req.user?.role === 'admin',
-      },
-    },
+    payments: { access: adminWrites },
+    invoices: { access: adminWrites },
+    refunds: { access: adminWrites },
   },
 })
 ```
 
-Your checkout code creates the payment with the Local API, which runs with full access. Provider webhooks and billing's own endpoints do too.
+Your checkout code creates payments with the Local API, which runs with full access. Provider webhooks, billing's own endpoints and the refund endpoint of this entry do too, so they keep working.
 
-The entry also protects orders when these rules are missing:
+The entry also protects orders when these rules are missing. The rules below apply to writes through REST, GraphQL, the admin panel and the Local API with `overrideAccess: false`, by a user who is not a shop admin (`isAdmin` of `payloadEcommerce`). Code that calls the Local API with full access (the default) is not affected.
 
-- Only shop admins (`isAdmin` of `payloadEcommerce`) and code that uses the Local API with full access can set or change a payment's `order` field. For anybody else, Payload leaves the field out of the write. The `order` field is the only link the entry follows. An invoice or metadata on the payment does not change which order it pays.
-- A user who is not a shop admin cannot change the `status` of a payment that pays an order through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`. The write is refused with `403` and the message `This payment belongs to an order; only shop admins can change its status.` Any other payment change made that way does not change an order; the entry logs a warning instead. Code that calls the Local API with full access (the default), such as your checkout, provider webhooks and billing's own endpoints, is not affected.
+- **Payments.** Such a user cannot set or change a payment's `order` field: Payload leaves the field out of the write. Such a user also cannot change the `status` of a payment that pays an order. The write is refused with `403` and the message `This payment belongs to an order; only shop admins can change its status.` Any other payment change made that way does not change an order; the entry logs a warning instead.
+- **Invoices.** The `order` field is the only link the entry follows. An invoice linked to a payment, or metadata on the payment, does not change which order the payment pays.
+- **Refunds.** Such a user cannot create or change a refund of a payment that pays an order, also not a `pending` one that billing's sweep would pay out. The write is refused with `403` and the message `This refund is for a payment that belongs to an order; only shop admins can create or change it.` Refund orders through the endpoint below instead.
+
+Payments, invoices and refunds that have nothing to do with an order are left to billing's own access rules.
 
 ## Pay for an order
 
@@ -185,6 +187,7 @@ ecommerceBilling({
 | Option | Default | What it does |
 | --- | --- | --- |
 | `access` | `isAdmin` of `payloadEcommerce` | `({ req, order }) => boolean`. Who may call the refund endpoint and see the button |
+| `refundsCollection` | `'refunds'` | The slug of billing's refunds collection. Set it when you gave billing another one through `collections.refunds` |
 | `paymentsCollection` | `'payments'` | The slug of billing's payments collection. Set it when you gave billing another one through `collections.payments` |
 | `disabled` | `false` | Keeps the `order` field and the button's place, so the schema does not change, but adds no hook and no endpoint |
 
