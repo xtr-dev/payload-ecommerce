@@ -14,6 +14,7 @@ The entry adds:
 
 - `@xtr-dev/payload-billing` 0.16 or 0.17. It is an optional peer dependency: install it yourself.
 - `payloadEcommerce()` and `billingPlugin()` in the same Payload config.
+- On Postgres, Payload 3.47 or later for refunds. With an older Payload, billing 0.16's `refundPayment` fails with `null value in column "provider" of relation "payments"`. The endpoint then answers `400`, and the refund of a late payment is logged as an error. Payments and the order sync work on every Payload version the shop supports.
 
 ## Set it up
 
