@@ -3,6 +3,110 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.10.0",
+      "date": "2026-12-14",
+      "commit": "6843184",
+      "breaking": true,
+      "groups": {
+        "breaking": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "require Node.js ^22.23.5, ^24.22.3 or >=26.13.1 (#87)",
+            "commit": "61c79f0",
+            "hash": "61c79f095d6315bba735f41b6c7b00422f05aed7",
+            "breaking": true,
+            "notes": []
+          }
+        ],
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "require Node.js ^22.23.5, ^24.22.3 or >=26.13.1 (#87)",
+            "commit": "61c79f0",
+            "hash": "61c79f095d6315bba735f41b6c7b00422f05aed7",
+            "breaking": true,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "name the 0.10.0 section in the upgrade guide (#89)",
+            "commit": "6843184",
+            "hash": "684318469caf3b05c42a094316cf4255036ec513",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": "deps-dev",
+            "description": "move to vitest 5 and current test tools (#88)",
+            "commit": "218114a",
+            "hash": "218114a180b9f6f97b90ffb4fa0040d57af187ac",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": "deps-dev",
+            "description": "Bump the development group across 1 directory with 8 updates (#86)",
+            "commit": "925651e",
+            "hash": "925651e6c4a0c489288244eb894b986be8491e91",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "ci",
+            "scope": null,
+            "description": "run CI on Node 22 and ignore majors that cannot land yet (#85)",
+            "commit": "f5a3f82",
+            "hash": "f5a3f8284e967a4ca93b70f6ad79830807e86b81",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": "deps",
+            "description": "Bump the actions group across 1 directory with 4 updates (#77)",
+            "commit": "193d4b7",
+            "hash": "193d4b7422409cf92da33c8c07939baa9730cfd8",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": "deps",
+            "description": "clear the open Dependabot alerts on development dependencies (#78)",
+            "commit": "426fa70",
+            "hash": "426fa70f2ec187bc8dc09732c4fd1c20f6349028",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "test",
+            "scope": null,
+            "description": "draw the random parts of test data from node:crypto (#76)",
+            "commit": "2f4d16f",
+            "hash": "2f4d16f9784c784d53e704d9ccde7c3f3ceb5a21",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "ci",
+            "scope": null,
+            "description": "limit the PR workflow's token permissions and add a Dependabot configuration (#75)",
+            "commit": "4b74ff5",
+            "hash": "4b74ff590e83d5a4c1cdae9b6530e1df5f43f474",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.9.0",
       "date": "2026-12-13",
       "commit": "36fcbf4",
@@ -586,103 +690,6 @@
             "description": "run the integration tests on Postgres (#33)",
             "commit": "15a9f2f",
             "hash": "15a9f2fb5645139e28f25765b45ad0a69172ad01",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.3.0",
-      "date": "2026-11-28",
-      "commit": "5b19c44",
-      "breaking": true,
-      "groups": {
-        "breaking": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "createOrderFromCart reads the order's fields from orderData only (#29)",
-            "commit": "3bafd89",
-            "hash": "3bafd894a4627cd9c2cfc6a7c7f88e7beae2d7eb",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "say \"Coupon has expired\" for a coupon with status expired (#28)",
-            "commit": "2b26b75",
-            "hash": "2b26b75bedded7e14b36af7c5fe0b688fae4277c",
-            "breaking": true,
-            "notes": []
-          }
-        ],
-        "features": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "createOrderFromCart reads the order's fields from orderData only (#29)",
-            "commit": "3bafd89",
-            "hash": "3bafd894a4627cd9c2cfc6a7c7f88e7beae2d7eb",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "give every order an access token so a guest can reach their order (#26)",
-            "commit": "b1229bc",
-            "hash": "b1229bcf32c1e6ba458771c30c2596126086452c",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "put a machine-readable cause on order rejections (#25)",
-            "commit": "474890a",
-            "hash": "474890a1c17a9ccf1a0e4afeb21e03ed9d42bfe2",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "say \"Coupon has expired\" for a coupon with status expired (#28)",
-            "commit": "2b26b75",
-            "hash": "2b26b75bedded7e14b36af7c5fe0b688fae4277c",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "round cart subtotals and order line totals, and stop coupon saves from overwriting the usage count (#27)",
-            "commit": "6c31431",
-            "hash": "6c31431846d46ef7f771b7e514b9e0f79c1b1804",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "other": [
-          {
-            "type": "test",
-            "scope": null,
-            "description": "cover the helpers and the demo's storefront routes, draw seed images locally, drop the template e2e spec (#31)",
-            "commit": "5b19c44",
-            "hash": "5b19c44c8269d7966b5eaa6994e6e457326afbc8",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "describe what a database error does to a cancelled order's stock without transactions (#30)",
-            "commit": "cdb2c76",
-            "hash": "cdb2c767aa1c5c46ae00bf500ebafb3c5ca354b5",
             "breaking": false,
             "notes": []
           }

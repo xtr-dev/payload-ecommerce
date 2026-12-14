@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.10.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.9.0...v0.10.0) - 2026-12-14
+
+### Breaking
+- require Node.js ^22.23.5, ^24.22.3 or >=26.13.1 ([#87](https://github.com/xtr-dev/payload-ecommerce/issues/87)) ([61c79f0](https://github.com/xtr-dev/payload-ecommerce/commit/61c79f095d6315bba735f41b6c7b00422f05aed7))
+
+### Other
+- name the 0.10.0 section in the upgrade guide ([#89](https://github.com/xtr-dev/payload-ecommerce/issues/89)) ([6843184](https://github.com/xtr-dev/payload-ecommerce/commit/684318469caf3b05c42a094316cf4255036ec513))
+- **deps-dev:** move to vitest 5 and current test tools ([#88](https://github.com/xtr-dev/payload-ecommerce/issues/88)) ([218114a](https://github.com/xtr-dev/payload-ecommerce/commit/218114a180b9f6f97b90ffb4fa0040d57af187ac))
+- **deps-dev:** Bump the development group across 1 directory with 8 updates ([#86](https://github.com/xtr-dev/payload-ecommerce/issues/86)) ([925651e](https://github.com/xtr-dev/payload-ecommerce/commit/925651e6c4a0c489288244eb894b986be8491e91))
+- run CI on Node 22 and ignore majors that cannot land yet ([#85](https://github.com/xtr-dev/payload-ecommerce/issues/85)) ([f5a3f82](https://github.com/xtr-dev/payload-ecommerce/commit/f5a3f8284e967a4ca93b70f6ad79830807e86b81))
+- **deps:** Bump the actions group across 1 directory with 4 updates ([#77](https://github.com/xtr-dev/payload-ecommerce/issues/77)) ([193d4b7](https://github.com/xtr-dev/payload-ecommerce/commit/193d4b7422409cf92da33c8c07939baa9730cfd8))
+- **deps:** clear the open Dependabot alerts on development dependencies ([#78](https://github.com/xtr-dev/payload-ecommerce/issues/78)) ([426fa70](https://github.com/xtr-dev/payload-ecommerce/commit/426fa70f2ec187bc8dc09732c4fd1c20f6349028))
+- draw the random parts of test data from node:crypto ([#76](https://github.com/xtr-dev/payload-ecommerce/issues/76)) ([2f4d16f](https://github.com/xtr-dev/payload-ecommerce/commit/2f4d16f9784c784d53e704d9ccde7c3f3ceb5a21))
+- limit the PR workflow's token permissions and add a Dependabot configuration ([#75](https://github.com/xtr-dev/payload-ecommerce/issues/75)) ([4b74ff5](https://github.com/xtr-dev/payload-ecommerce/commit/4b74ff590e83d5a4c1cdae9b6530e1df5f43f474))
+
 ## [0.9.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.8.0...v0.9.0) - 2026-12-13
 
 ### Features
