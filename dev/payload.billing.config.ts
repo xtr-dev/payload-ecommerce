@@ -32,8 +32,26 @@ export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
     db: testDatabaseAdapter({ name: withEntry ? 'billing' : 'billing-without-entry' }),
     editor: lexicalEditor(),
     plugins: [
-      payloadEcommerce({}),
-      billingPlugin({ providers: [testProvider({ enabled: true })] }),
+      payloadEcommerce({
+        collections: {
+          // Customers may update their own orders (for example their notes), but not the status
+          // fields. A host like this must still not let customers refund (review of PR #93).
+          orders: (collection) => ({
+            ...collection,
+            access: {
+              ...collection.access,
+              update: ({ req }) => (req.user?.role === 'admin' ? true : req.user ? { user: { equals: req.user.id } } : false),
+            },
+            fields: collection.fields.map((field) =>
+              'name' in field && (field.name === 'status' || field.name === 'paymentStatus')
+                ? ({ ...field, access: { update: ({ req }) => req.user?.role === 'admin' } } as typeof field)
+                : field,
+            ),
+          }),
+        },
+      }),
+      // Invoices relate to the users who pay them, so the entry can compare that customer with the order's user.
+      billingPlugin({ customerRelationSlug: 'users', providers: [testProvider({ enabled: true })] }),
       ...(withEntry ? [ecommerceBilling()] : []),
     ],
     secret: 'test-secret_key',

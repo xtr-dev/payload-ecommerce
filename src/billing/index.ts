@@ -1,16 +1,17 @@
 import type { Payment, RefundPaymentArgs } from '@xtr-dev/payload-billing'
 import type {
   CollectionAfterChangeHook,
+  CollectionBeforeOperationHook,
   CollectionConfig,
   Config,
   Endpoint,
+  FieldAccess,
   Payload,
   PayloadRequest,
   Plugin,
-  Where,
 } from 'payload'
 
-import { deferUntilCommitted } from '@xtr-dev/payload-tx'
+import { AtomicUpdateUnavailableError, claimUpdate, deferUntilCommitted } from '@xtr-dev/payload-tx'
 
 import type { DocumentId } from '../lib/relationships.js'
 import type { EcommerceCustomConfig } from '../lib/slugs.js'
@@ -42,9 +43,8 @@ export type RefundAccess = (args: RefundAccessArgs) => boolean | Promise<boolean
 
 export interface EcommerceBillingOptions {
   /**
-   * Who may refund an order through `POST /api/<orders>/:id/refund` and its button. Default: whoever
-   * the orders collection's own `access.update` lets update that order (with the plugin's default
-   * access, the shop admins of the `isAdmin` option).
+   * Who may refund an order through `POST /api/<orders>/:id/refund` and see its button. Default:
+   * the shop admins of `payloadEcommerce`'s `isAdmin` option.
    */
   access?: RefundAccess
   /**
@@ -52,6 +52,11 @@ export interface EcommerceBillingOptions {
    * endpoint. The database schema stays the same.
    */
   disabled?: boolean
+  /**
+   * Slug of billing's invoices collection, when `billingPlugin` was given another one through
+   * `collections.invoices`. Default: `'invoices'`.
+   */
+  invoicesCollection?: string
   /**
    * Slug of billing's payments collection, when `billingPlugin` was given another one through
    * `collections.payments`. Default: `'payments'`.
@@ -62,7 +67,26 @@ export interface EcommerceBillingOptions {
 /** Payment statuses that still have money left to refund. */
 const REFUNDABLE_PAYMENT_STATUSES = ['succeeded', 'partially_refunded']
 
-type OrderDoc = Record<string, unknown> & { id: DocumentId; orderNumber?: null | string; paymentStatus?: string; status?: string }
+/** How many refunds of one payment the endpoint tries after earlier ones failed. */
+const MAX_REFUND_ATTEMPTS = 10
+
+/**
+ * `req.context` key set when a payment is created or updated by an API caller (REST, GraphQL, the
+ * admin panel, or the Local API with `overrideAccess: false`) who is not a shop admin. The order
+ * sync ignores every payment change of such a request. Provider webhooks, billing's own endpoints
+ * and host code use the Local API with full access and are trusted.
+ */
+const UNTRUSTED_PAYMENT_WRITE = 'ecommerceBillingUntrustedPaymentWrite'
+
+type OrderDoc = Record<string, unknown> & {
+  id: DocumentId
+  orderNumber?: null | string
+  paymentStatus?: string
+  status?: string
+  user?: unknown
+}
+
+type IsAdmin = EcommerceCustomConfig['isAdmin']
 
 /**
  * Loads `refundPayment` only when it is called, so the entry can be imported (for its types or
@@ -74,10 +98,13 @@ const refund = async (payload: Payload, args: RefundPaymentArgs) => {
 }
 
 /** The key that makes a repeated refund of an order's payment return the first refund. */
-const orderRefundKey = (orderId: DocumentId, paymentId: DocumentId) => `order-${orderId}-payment-${paymentId}`
+const orderRefundKey = (orderId: DocumentId, paymentId: DocumentId, attempt: number) =>
+  attempt === 1 ? `order-${orderId}-payment-${paymentId}` : `order-${orderId}-payment-${paymentId}-attempt-${attempt}`
 
 /** The key of the refund of a payment that arrived for an order that was already cancelled. */
 const latePaymentRefundKey = (paymentId: DocumentId) => `late-payment-${paymentId}`
+
+const orderName = (order: OrderDoc) => order.orderNumber ?? String(order.id)
 
 /**
  * Refunds a payment that succeeded for an order that was cancelled before it arrived (it sat
@@ -88,22 +115,23 @@ const latePaymentRefundKey = (paymentId: DocumentId) => `late-payment-${paymentI
  * the provider to pay, and on a database with row locks it would wait forever on the payment this
  * request has just changed. It therefore runs once the request's transaction has committed, and
  * at once on a database without transactions, where the payment's status is already stored. The
- * idempotency key makes a repeated provider callback return the same refund.
+ * idempotency key makes a repeated provider callback, or the two places that call this for one
+ * race, return the same refund.
  */
-const refundLatePayment = async (req: PayloadRequest, payment: Payment, order: OrderDoc): Promise<void> => {
+const refundLatePayment = async (req: PayloadRequest, paymentId: DocumentId, order: OrderDoc): Promise<void> => {
   const { payload } = req
-  payload.logger.warn(`${PACKAGE_NAME}: payment ${payment.id} arrived for cancelled order ${order.orderNumber ?? order.id}; refunding it`)
+  payload.logger.warn(`${PACKAGE_NAME}: payment ${paymentId} arrived for cancelled order ${orderName(order)}; refunding it`)
 
   const work = async () => {
     try {
       await refund(payload, {
-        description: `Order ${order.orderNumber ?? order.id} was cancelled before its payment arrived`,
-        idempotencyKey: latePaymentRefundKey(payment.id),
-        paymentId: payment.id,
+        description: `Order ${orderName(order)} was cancelled before its payment arrived`,
+        idempotencyKey: latePaymentRefundKey(paymentId),
+        paymentId,
         reason: 'other',
       })
     } catch (error) {
-      payload.logger.error({ err: error, msg: `${PACKAGE_NAME}: refund of late payment ${payment.id} failed` })
+      payload.logger.error({ err: error, msg: `${PACKAGE_NAME}: refund of late payment ${paymentId} failed` })
     }
   }
 
@@ -112,9 +140,46 @@ const refundLatePayment = async (req: PayloadRequest, payment: Payment, order: O
     await work()
   } else if (deferral.status === 'transaction-ended') {
     payload.logger.error(
-      `${PACKAGE_NAME}: late payment ${payment.id} was not refunded: the request's transaction ended before the payment was stored`,
+      `${PACKAGE_NAME}: late payment ${paymentId} was not refunded: the request's transaction ended before the payment was stored`,
     )
   }
+}
+
+/**
+ * Marks the payments of untrusted API callers (see `UNTRUSTED_PAYMENT_WRITE`). `beforeOperation`
+ * is the one collection hook that sees `overrideAccess`. The mark is never removed within a
+ * request, so a payment change that billing makes inside such a request is ignored as well.
+ */
+const createMarkUntrustedWrites =
+  (isAdmin: IsAdmin): CollectionBeforeOperationHook =>
+  async ({ args, operation, req }) => {
+    const writes = operation === 'create' || operation === 'update' || operation === 'updateByID'
+    if (writes && (args as { overrideAccess?: boolean }).overrideAccess === false && !(await isAdmin({ req }))) {
+      req.context[UNTRUSTED_PAYMENT_WRITE] = true
+    }
+    return args
+  }
+
+/**
+ * Whether the payment's invoice is for another customer than the order's user. Only decided when
+ * both are set: billing relates invoices to customers only with its `customerRelationSlug` option.
+ */
+const invoiceOfAnotherCustomer = async (req: PayloadRequest, payment: Payment, order: OrderDoc, invoicesSlug: string) => {
+  const invoiceId = getRelationshipId(payment.invoice)
+  const orderUser = getRelationshipId(order.user)
+  if (invoiceId === undefined || orderUser === undefined || !req.payload.collections[invoicesSlug]) {
+    return false
+  }
+  const invoice = (await req.payload.findByID({
+    collection: invoicesSlug,
+    depth: 0,
+    disableErrors: true,
+    id: invoiceId,
+    overrideAccess: true,
+    req,
+  })) as null | { customer?: unknown }
+  const invoiceCustomer = getRelationshipId(invoice?.customer)
+  return invoiceCustomer !== undefined && String(invoiceCustomer) !== String(orderUser)
 }
 
 /**
@@ -124,14 +189,18 @@ const refundLatePayment = async (req: PayloadRequest, payment: Payment, order: O
  * collection's own hooks:
  *
  * - `succeeded` for a `pending` order: `processing` and `paid`, with the provider and its payment id.
- * - `failed` or `canceled` for a `pending` order: `cancelled` and `failed`, which releases the
- *   stock and coupon use the order held.
- * - `refunded` for a paid order: `refunded`, which releases them. A partial refund changes nothing.
- * - `refunded` for a cancelled order (a late payment, see `refundLatePayment`): only `paymentStatus`.
+ *   The order is claimed first with one conditional statement (still `pending`), which on Postgres
+ *   also holds the order's row until this request commits. A cancel that committed in between makes
+ *   the claim fail, and the payment is refunded as a late payment.
+ * - `failed` or `canceled` for a `pending` order: `cancelled` and `failed`.
+ * - `refunded` for a paid order: `refunded`. A partial refund changes nothing.
+ * - `refunded` for a cancelled order (a late payment): only `paymentStatus`.
  * - `succeeded` for a `cancelled` order: the payment is refunded.
+ *
+ * Ignored: changes made by untrusted API callers, and payments whose invoice is another customer's.
  */
 const createSyncOrder =
-  (ordersSlug: string): CollectionAfterChangeHook =>
+  (ordersSlug: string, invoicesSlug: string): CollectionAfterChangeHook =>
   async ({ context, doc, operation, previousDoc, req }) => {
     if (context?.[SKIP_ORDER_SYNC]) {
       return doc
@@ -145,142 +214,223 @@ const createSyncOrder =
     if (orderId === undefined) {
       return doc
     }
-
-    const order = (await req.payload.findByID({
-      collection: ordersSlug,
-      depth: 0,
-      disableErrors: true,
-      id: orderId,
-      overrideAccess: true,
-      req,
-    })) as null | OrderDoc
-    if (!order) {
+    const { payload } = req
+    if (req.context[UNTRUSTED_PAYMENT_WRITE]) {
+      payload.logger.warn(
+        `${PACKAGE_NAME}: payment ${payment.id} became ${payment.status} through a user who is not a shop admin; its order is left as it is`,
+      )
       return doc
     }
 
-    let next: null | Record<string, unknown> = null
-    if (payment.status === 'succeeded' && order.status === 'pending') {
-      next = { paymentId: String(payment.providerId), paymentMethod: payment.provider, paymentStatus: 'paid', status: 'processing' }
-    } else if ((payment.status === 'failed' || payment.status === 'canceled') && order.status === 'pending') {
-      next = { paymentStatus: 'failed', status: 'cancelled' }
-    } else if (payment.status === 'refunded' && order.paymentStatus === 'paid') {
-      next = { paymentStatus: 'refunded', status: 'refunded' }
-    } else if (payment.status === 'refunded' && order.status === 'cancelled' && order.paymentStatus !== 'refunded') {
-      next = { paymentStatus: 'refunded' }
+    const readOrder = async () =>
+      (await payload.findByID({ collection: ordersSlug, depth: 0, disableErrors: true, id: orderId, overrideAccess: true, req })) as null | OrderDoc
+    const order = await readOrder()
+    if (!order) {
+      return doc
     }
-    if (next) {
-      await req.payload.update({ collection: ordersSlug, data: next, id: order.id, overrideAccess: true, req })
+    if (await invoiceOfAnotherCustomer(req, payment, order, invoicesSlug)) {
+      payload.logger.warn(
+        `${PACKAGE_NAME}: payment ${payment.id} has an invoice of another customer than order ${orderName(order)}; the order is left as it is`,
+      )
+      return doc
+    }
+    const update = (data: Record<string, unknown>) =>
+      payload.update({ collection: ordersSlug, data, id: order.id, overrideAccess: true, req })
+
+    if (payment.status === 'succeeded') {
+      if (order.status === 'pending') {
+        let claimed: boolean
+        try {
+          claimed = await claimUpdate(payload, { id: order.id, collection: ordersSlug, onlyIf: { status: 'pending' }, req, set: { status: 'pending' } })
+        } catch (error) {
+          if (!(error instanceof AtomicUpdateUnavailableError)) {
+            throw error
+          }
+          claimed = true
+        }
+        if (claimed) {
+          await update({ paymentId: String(payment.providerId), paymentMethod: payment.provider, paymentStatus: 'paid', status: 'processing' })
+          return doc
+        }
+        const now = await readOrder()
+        if (now?.status === 'cancelled') {
+          await refundLatePayment(req, payment.id, now)
+        }
+        return doc
+      }
+      if (order.status === 'cancelled') {
+        await refundLatePayment(req, payment.id, order)
+        return doc
+      }
+      payload.logger.warn(
+        `${PACKAGE_NAME}: payment ${payment.id} succeeded for order ${orderName(order)}, which is ${order.status} already; ` +
+          'the payment is kept and not refunded. Refund it yourself if the order does not need it',
+      )
+      return doc
     }
 
-    if (payment.status === 'succeeded' && order.status === 'cancelled') {
-      await refundLatePayment(req, payment, order)
+    if ((payment.status === 'failed' || payment.status === 'canceled') && order.status === 'pending') {
+      await update({ paymentStatus: 'failed', status: 'cancelled' })
+    } else if (payment.status === 'refunded' && order.paymentStatus === 'paid') {
+      await update({ paymentStatus: 'refunded', status: 'refunded' })
+    } else if (payment.status === 'refunded' && order.status === 'cancelled' && order.paymentStatus !== 'refunded') {
+      await update({ paymentStatus: 'refunded' })
     }
     return doc
   }
 
 /**
- * The default `access`: the orders collection's own `update` access for this order. A rule that
- * returns a query allows the refund when the order matches it.
+ * The other half of the race between a payment and a cancel. On Postgres the cancel can wait for
+ * the order row that the payment's request holds, and then write `cancelled` with the
+ * `paymentStatus` it read before the payment arrived. An order that becomes `cancelled` while
+ * its stored `paymentStatus` is not `paid`, but has a `succeeded` payment, was cancelled without
+ * knowing about that payment, so the payment is refunded. A cancel of an order known to be paid
+ * refunds nothing.
  */
-const defaultRefundAccess =
-  (ordersSlug: string): RefundAccess =>
-  async ({ order, req }) => {
-    const update = req.payload.collections[ordersSlug]?.config.access?.update
-    if (!update) {
-      return Boolean(req.user)
+const createRefundOnStaleCancel =
+  (paymentsSlug: string): CollectionAfterChangeHook =>
+  async ({ doc, operation, previousDoc, req }) => {
+    const order = doc as OrderDoc
+    if (operation !== 'update' || order.status !== 'cancelled' || (previousDoc as OrderDoc)?.status === 'cancelled') {
+      return doc
     }
-    const result = await update({ id: order.id, req } as Parameters<typeof update>[0])
-    if (typeof result === 'boolean') {
-      return result
+    if (order.paymentStatus === 'paid') {
+      return doc
     }
-    if (!result) {
-      return false
-    }
-    const { totalDocs } = await req.payload.count({
-      collection: ordersSlug,
+    const { docs } = await req.payload.find({
+      collection: paymentsSlug,
+      depth: 0,
+      limit: 100,
       overrideAccess: true,
       req,
-      where: { and: [{ id: { equals: order.id } }, result] },
+      where: { and: [{ order: { equals: order.id } }, { status: { equals: 'succeeded' } }] },
     })
-    return totalDocs > 0
+    for (const payment of docs) {
+      await refundLatePayment(req, payment.id as DocumentId, order)
+    }
+    return doc
   }
+
+/**
+ * Refunds what is left of one payment, under the order's idempotency key. A key whose refund
+ * failed before this call started is not reused: the next attempt gets a key of its own, so a
+ * failed refund never blocks a new one.
+ */
+const refundPaymentOfOrder = async (payload: Payload, order: OrderDoc, paymentId: DocumentId) => {
+  const started = Date.now()
+  for (let attempt = 1; ; attempt += 1) {
+    const result = await refund(payload, {
+      description: `Refund for order ${orderName(order)}`,
+      idempotencyKey: orderRefundKey(order.id, paymentId, attempt),
+      paymentId,
+      reason: 'requested_by_customer',
+    })
+    const failedBefore = result.status === 'failed' && Date.parse(result.createdAt) < started
+    if (!failedBefore || attempt >= MAX_REFUND_ATTEMPTS) {
+      return result
+    }
+  }
+}
 
 const json = (body: unknown, status = 200) => Response.json(body, { status })
 
+/** Reads the order of the request's `:id`, or answers why there is none. */
+const resolveOrder = async (req: PayloadRequest, ordersSlug: string, access: RefundAccess) => {
+  const { payload } = req
+  if (!req.user) {
+    return { response: json({ error: 'You are not allowed to refund this order.' }, 403) }
+  }
+  const rawId = req.routeParams?.id
+  const id = toDocumentId(payload, ordersSlug, typeof rawId === 'string' || typeof rawId === 'number' ? rawId : undefined)
+  const order =
+    id === undefined
+      ? null
+      : ((await payload
+          .findByID({ collection: ordersSlug, depth: 0, disableErrors: true, id, overrideAccess: true })
+          .catch(() => null)) as null | OrderDoc)
+  if (!order) {
+    return { response: json({ error: 'Order not found.' }, 404) }
+  }
+  if (!(await access({ order, req }))) {
+    return { response: json({ error: 'You are not allowed to refund this order.' }, 403) }
+  }
+  return { order }
+}
+
 /**
- * `POST /api/<orders>/:id/refund`: refunds the order's paid payment in full through its provider.
- * The payment then becomes `refunded`, which marks the order refunded and releases its stock and
- * coupon use (see `createSyncOrder`). Answers 403 when `access` refuses, 404 for an unknown order,
- * 409 when the order has no paid payment, and 400 when billing refuses the refund.
+ * `POST /api/<orders>/:id/refund`: refunds every paid payment of the order in full, each under its
+ * own idempotency key. The payments then become `refunded`, which marks the order refunded and
+ * releases its stock and coupon use (see `createSyncOrder`). Answers 403 when `access` refuses,
+ * 404 for an unknown order, 409 when there is nothing to refund, and 400 when billing refuses a
+ * refund. `GET` on the same path answers `{ allowed }` for the button.
  */
-const createRefundEndpoint = (ordersSlug: string, paymentsSlug: string, access: RefundAccess): Endpoint => ({
-  handler: async (req) => {
-    const { payload } = req
-    const rawId = req.routeParams?.id
-    const id = toDocumentId(payload, ordersSlug, typeof rawId === 'string' || typeof rawId === 'number' ? rawId : undefined)
-    if (!req.user) {
-      return json({ error: 'You are not allowed to refund this order.' }, 403)
-    }
-    const order =
-      id === undefined
-        ? null
-        : ((await payload
-            .findByID({ collection: ordersSlug, depth: 0, disableErrors: true, id, overrideAccess: true })
-            .catch(() => null)) as null | OrderDoc)
-    if (!order) {
-      return json({ error: 'Order not found.' }, 404)
-    }
-    if (!(await access({ order, req }))) {
-      return json({ error: 'You are not allowed to refund this order.' }, 403)
-    }
-
-    // The newest payment that still has money left, otherwise the newest refunded one: a repeated
-    // request for an order that was refunded here then gets the same refund back.
-    const findPayment = async (statuses: string[]) =>
-      (
-        await payload.find({
-          collection: paymentsSlug,
-          depth: 0,
-          limit: 1,
-          overrideAccess: true,
-          sort: '-createdAt',
-          where: { and: [{ order: { equals: order.id } }, { status: { in: statuses } }] },
-        })
-      ).docs[0] as Payment | undefined
-    const payment =
-      (await findPayment(REFUNDABLE_PAYMENT_STATUSES)) ?? (await findPayment(['refunded']))
-    if (!payment) {
-      return json({ error: 'This order has no paid payment.' }, 409)
-    }
-
-    try {
-      const result = await refund(payload, {
-        description: `Refund for order ${order.orderNumber ?? order.id}`,
-        idempotencyKey: orderRefundKey(order.id, payment.id),
-        paymentId: payment.id,
-        reason: 'requested_by_customer',
-      })
-      const after = (await payload.findByID({ collection: ordersSlug, depth: 0, id: order.id, overrideAccess: true })) as OrderDoc
-      return json({
-        order: { paymentStatus: after.paymentStatus, status: after.status },
-        refund: { id: result.id, amount: result.amount, failureReason: result.failureReason ?? null, status: result.status },
-      })
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Refund failed.'
-      // A payment refunded in full somewhere else has nothing left for this order's refund.
-      if (payment.status === 'refunded') {
-        return json({ error: 'This order has no paid payment left to refund.' }, 409)
-      }
-      // A concurrent request holds the reservation of this refund; the button may be pressed again.
-      if (/concurrent|in progress|already/i.test(message)) {
-        return json({ error: message }, 409)
-      }
-      return json({ error: message }, 400)
-    }
+const createRefundEndpoints = (ordersSlug: string, paymentsSlug: string, access: RefundAccess): Endpoint[] => [
+  {
+    handler: async (req) => {
+      const resolved = await resolveOrder(req, ordersSlug, access)
+      return json({ allowed: 'order' in resolved })
+    },
+    method: 'get',
+    path: '/:id/refund',
   },
-  method: 'post',
-  path: '/:id/refund',
-})
+  {
+    handler: async (req) => {
+      const resolved = await resolveOrder(req, ordersSlug, access)
+      if (!('order' in resolved) || !resolved.order) {
+        return resolved.response
+      }
+      const { order } = resolved
+      const { payload } = req
+
+      // Refunded payments are included so that a repeated request gets its refunds back.
+      const { docs } = await payload.find({
+        collection: paymentsSlug,
+        depth: 0,
+        limit: 100,
+        overrideAccess: true,
+        sort: 'createdAt',
+        where: { and: [{ order: { equals: order.id } }, { status: { in: [...REFUNDABLE_PAYMENT_STATUSES, 'refunded'] } }] },
+      })
+      const payments = docs as Payment[]
+      if (payments.length === 0) {
+        return json({ error: 'This order has no paid payment.' }, 409)
+      }
+
+      const refunds: Array<Record<string, unknown>> = []
+      const errors: string[] = []
+      for (const payment of payments) {
+        try {
+          const result = await refundPaymentOfOrder(payload, order, payment.id)
+          refunds.push({
+            id: result.id,
+            amount: result.amount,
+            failureReason: result.failureReason ?? null,
+            payment: payment.id,
+            status: result.status,
+          })
+        } catch (error) {
+          // A payment refunded in full some other way has nothing left for this order's refund.
+          if (payment.status !== 'refunded') {
+            errors.push(error instanceof Error ? error.message : 'Refund failed.')
+          }
+        }
+      }
+      const after = (await payload.findByID({ collection: ordersSlug, depth: 0, id: order.id, overrideAccess: true })) as OrderDoc
+      const body = { order: { paymentStatus: after.paymentStatus, status: after.status }, refunds }
+      if (errors.length > 0) {
+        // A concurrent request holds the reservation of a refund; the button may be pressed again.
+        const busy = errors.every((message) => /concurrent|in progress|already/i.test(message))
+        return json({ ...body, error: errors.join(' ') }, busy ? 409 : 400)
+      }
+      if (refunds.length === 0) {
+        return json({ ...body, error: 'This order has no paid payment left to refund.' }, 409)
+      }
+      return json(body)
+    },
+    method: 'post',
+    path: '/:id/refund',
+  },
+]
 
 const findCollection = (config: Config, slug: string): CollectionConfig | undefined =>
   (config.collections || []).find((collection) => collection.slug === slug)
@@ -310,7 +460,11 @@ export const ecommerceBilling =
       )
     }
     const enabled = !options.disabled
-    const access = options.access ?? defaultRefundAccess(ordersSlug)
+    const isAdmin: IsAdmin = custom?.isAdmin ?? (() => false)
+    const access: RefundAccess = options.access ?? (({ req }) => isAdmin({ req }))
+    const invoicesSlug = options.invoicesCollection ?? 'invoices'
+    // Only shop admins and host code (the Local API with full access) may link a payment to an order.
+    const adminOnly: FieldAccess = ({ req }) => isAdmin({ req })
 
     return {
       ...config,
@@ -323,13 +477,18 @@ export const ecommerceBilling =
               {
                 name: 'order',
                 type: 'relationship',
+                access: { create: adminOnly, update: adminOnly },
                 admin: { description: 'The shop order this payment is for.', position: 'sidebar' },
                 index: true,
                 relationTo: ordersSlug,
               },
             ],
             hooks: enabled
-              ? { ...collection.hooks, afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug)] }
+              ? {
+                  ...collection.hooks,
+                  afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug, invoicesSlug)],
+                  beforeOperation: [...(collection.hooks?.beforeOperation || []), createMarkUntrustedWrites(isAdmin)],
+                }
               : collection.hooks,
           }
         }
@@ -337,8 +496,11 @@ export const ecommerceBilling =
           return {
             ...collection,
             endpoints: enabled
-              ? [...(collection.endpoints || []), createRefundEndpoint(ordersSlug, paymentsSlug, access)]
+              ? [...(collection.endpoints || []), ...createRefundEndpoints(ordersSlug, paymentsSlug, access)]
               : collection.endpoints,
+            hooks: enabled
+              ? { ...collection.hooks, afterChange: [...(collection.hooks?.afterChange || []), createRefundOnStaleCancel(paymentsSlug)] }
+              : collection.hooks,
             fields: [
               ...collection.fields,
               {

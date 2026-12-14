@@ -133,7 +133,8 @@ beforeAll(async () => {
   })
   admin = { ...admin, collection: 'users' }
   customer = { ...customer, collection: 'users' }
-})
+  // Starting Payload on MongoDB while the other test files start theirs can take longer than the default 30 seconds.
+}, 120_000)
 
 afterAll(async () => {
   if (typeof payload.db.destroy === 'function') {
@@ -182,7 +183,7 @@ describe('POST /api/orders/:id/refund', () => {
     const { coupon, order, payment, product } = await paidOrder()
     const { body, status } = await callRefund(order.id, admin)
     expect(status).toBe(200)
-    expect(body.refund.status).toBe('succeeded')
+    expect(body.refunds[0].status).toBe('succeeded')
     expect(body.order).toEqual({ paymentStatus: 'refunded', status: 'refunded' })
     expect((await payload.findByID({ collection: 'payments', id: payment.id })).status).toBe('refunded')
     expect(await stockOf(product.id)).toBe(10)
@@ -191,7 +192,7 @@ describe('POST /api/orders/:id/refund', () => {
     // Clicked again after it finished: the same refund, nothing given back twice.
     const again = await callRefund(order.id, admin)
     expect(again.status).toBe(200)
-    expect(again.body.refund.id).toBe(body.refund.id)
+    expect(again.body.refunds[0].id).toBe(body.refunds[0].id)
     expect(await stockOf(product.id)).toBe(10)
     expect(await usageOf(coupon.id)).toBe(0)
     const { totalDocs } = await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })
@@ -207,7 +208,7 @@ describe('POST /api/orders/:id/refund', () => {
       // A loser of the race is either given the winner's refund or told to try again; never a second refund.
       expect([200, 409]).toContain(result.status)
     }
-    expect(new Set(succeeded.map((result) => String(result.body.refund.id))).size).toBe(1)
+    expect(new Set(succeeded.map((result) => String(result.body.refunds[0].id))).size).toBe(1)
     const { totalDocs } = await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })
     expect(totalDocs).toBe(1)
     expect(await stockOf(product.id)).toBe(10)
@@ -299,5 +300,188 @@ describe('a host without the entry', () => {
     const ordersWith = withEntry.collections.find((collection) => collection.slug === 'orders')!
     const names = (fields: typeof orders.fields) => fields.map((field) => ('name' in field ? field.name : field.type))
     expect(names(ordersWith.fields).filter((name) => name !== 'refundOrder')).toEqual(names(orders.fields))
+  })
+})
+
+/** A paid order placed by `user`. */
+const paidOrderOf = async (user: { id: number | string }) => {
+  const placed = await placeOrder()
+  await payload.update({ collection: 'orders', data: { user: user.id }, id: placed.order.id })
+  const payment = await createPayment(placed.order.id)
+  await setPaymentStatus(payment.id, 'succeeded')
+  return { ...placed, payment }
+}
+
+/** The order, its payment, stock and coupon use, as one value to compare. */
+const snapshot = async (placed: Awaited<ReturnType<typeof placeOrder>>, paymentId: number | string) => {
+  const order = await readOrder(placed.order.id)
+  const payment = await payload.findByID({ collection: 'payments', depth: 0, id: paymentId })
+  const { totalDocs: refunds } = await payload.count({ collection: 'refunds', where: { payment: { equals: paymentId } } })
+  return {
+    order: `${order.status}/${order.paymentStatus}`,
+    payment: payment.status,
+    refunds,
+    stock: await stockOf(placed.product.id),
+    usage: await usageOf(placed.coupon.id),
+  }
+}
+
+/** Runs a write again after a transient MongoDB write conflict, as a provider redelivers a webhook. */
+const retryConflict = async <T>(write: () => Promise<T>): Promise<T | undefined> => {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      return await write()
+    } catch (error) {
+      if (!/WriteConflict|write conflict|TransientTransactionError|Write conflict/i.test(String((error as Error)?.message) + JSON.stringify(error))) {
+        throw error
+      }
+    }
+  }
+}
+
+describe('review of PR #93', () => {
+  // Blocking 1: on Postgres the sync wrote `processing` over a cancel that committed in between.
+  refundTest('a payment that succeeds while an admin cancels ends consistent, in both orders', async () => {
+    for (const cancelFirst of [false, true, false, true]) {
+      const placed = await placeOrder()
+      const payment = await createPayment(placed.order.id)
+      const pay = () => retryConflict(() => setPaymentStatus(payment.id, 'succeeded'))
+      const cancel = () =>
+        retryConflict(() =>
+          payload.update({ collection: 'orders', data: { status: 'cancelled' }, id: placed.order.id, overrideAccess: false, user: admin }),
+        )
+      await Promise.allSettled(cancelFirst ? [cancel(), pay()] : [pay(), cancel()])
+      let state = await snapshot(placed, payment.id)
+      // A late-payment refund runs after the commit; give it the time it needs.
+      for (let wait = 0; wait < 50 && state.order.startsWith('cancelled') && state.payment !== 'refunded'; wait += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        state = await snapshot(placed, payment.id)
+      }
+      const kept = { order: 'processing/paid', payment: 'succeeded', refunds: 0, stock: 8, usage: 1 }
+      const refunded = { order: 'cancelled/refunded', payment: 'refunded', refunds: 1, stock: 10, usage: 0 }
+      expect([kept, refunded]).toContainEqual(state)
+    }
+  })
+
+  // Blocking 2: a customer attached a failed payment to someone else's order and cancelled it.
+  test("a customer cannot cancel another customer's order with a payment of their own", async () => {
+    const victim = await placeOrder()
+    await payload.update({ collection: 'orders', data: { user: customer.id }, id: victim.order.id })
+    const intruder = await payload.create({ collection: 'users', data: { email: `intruder-${sequence}@example.com`, password: 'test', role: 'customer' } })
+    const created = await payload
+      .create({
+        collection: 'payments',
+        data: { amount: 1, currency: 'EUR', order: victim.order.id, provider: 'test', status: 'failed' },
+        overrideAccess: false,
+        user: { ...intruder, collection: 'users' },
+      })
+      .catch(() => null)
+    if (created) {
+      expect(created.order ?? null).toBeNull()
+    }
+    expect(await readOrder(victim.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+    expect(await stockOf(victim.product.id)).toBe(8)
+  })
+
+  test("a payment whose invoice belongs to another customer leaves the order alone", async () => {
+    const placed = await placeOrder()
+    await payload.update({ collection: 'orders', data: { user: customer.id }, id: placed.order.id })
+    const invoice = await payload.create({
+      collection: 'invoices',
+      data: {
+        currency: 'EUR',
+        customer: admin.id,
+        customerInfo: { email: 'admin@example.com', name: 'Admin' },
+        items: [{ description: 'Order', quantity: 1, unitAmount: 3500 }],
+        status: 'open',
+      },
+    })
+    const payment = await payload.create({
+      collection: 'payments',
+      data: { amount: 3500, currency: 'EUR', invoice: invoice.id, order: placed.order.id, provider: 'test', status: 'pending' },
+    })
+    await setPaymentStatus(payment.id, 'failed')
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+  })
+
+  // Blocking 3: with billing's default access a customer marked their own payment succeeded.
+  test('a customer who marks their own payment succeeded does not make the order paid', async () => {
+    const placed = await placeOrder()
+    await payload.update({ collection: 'orders', data: { user: customer.id }, id: placed.order.id })
+    const payment = await createPayment(placed.order.id)
+    await payload
+      .update({ collection: 'payments', data: { status: 'succeeded' }, id: payment.id, overrideAccess: false, user: customer })
+      .catch(() => null)
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+  })
+
+  test('an admin who marks a payment succeeded through the API does make the order paid', async () => {
+    const placed = await placeOrder()
+    const payment = await createPayment(placed.order.id)
+    await payload.update({ collection: 'payments', data: { status: 'succeeded' }, id: payment.id, overrideAccess: false, user: admin })
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
+  })
+
+  // Blocking 4: on a host where customers may update their own orders, the default let them refund.
+  test('a customer who may update their own order still cannot refund it', async () => {
+    const { order } = await paidOrderOf(customer)
+    expect((await callRefund(order.id, customer)).status).toBe(403)
+    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
+  })
+
+  // Blocking 5: with two succeeded payments a second click refunded the other one.
+  refundTest('one call refunds every paid payment of the order; a second call refunds nothing more', async () => {
+    const placed = await placeOrder()
+    const first = await createPayment(placed.order.id)
+    await setPaymentStatus(first.id, 'succeeded')
+    const second = await createPayment(placed.order.id, 500)
+    await setPaymentStatus(second.id, 'succeeded')
+
+    const one = await callRefund(placed.order.id, admin)
+    expect(one.status).toBe(200)
+    expect(one.body.refunds).toHaveLength(2)
+    const two = await callRefund(placed.order.id, admin)
+    expect(two.status).toBe(200)
+    expect(two.body.refunds.map((refund: { id: unknown }) => String(refund.id)).sort()).toEqual(
+      one.body.refunds.map((refund: { id: unknown }) => String(refund.id)).sort(),
+    )
+    for (const payment of [first, second]) {
+      expect((await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })).totalDocs).toBe(1)
+      expect((await payload.findByID({ collection: 'payments', id: payment.id })).status).toBe('refunded')
+    }
+    expect(await readOrder(placed.order.id)).toMatchObject({ paymentStatus: 'refunded', status: 'refunded' })
+    expect(await stockOf(placed.product.id)).toBe(10)
+  })
+
+  refundTest('a refund that failed does not block a new attempt', async () => {
+    const { order, payment } = await paidOrder()
+    const { refundPayment } = await import('@xtr-dev/payload-billing')
+    const failed = await refundPayment(payload, {
+      idempotencyKey: `order-${order.id}-payment-${payment.id}`,
+      metadata: { testScenario: 'refund-failed' },
+      paymentId: payment.id,
+      reason: 'other',
+    })
+    expect(failed.status).toBe('failed')
+    const { body, status } = await callRefund(order.id, admin)
+    expect(status).toBe(200)
+    expect(body.refunds[0].status).toBe('succeeded')
+    expect(String(body.refunds[0].id)).not.toBe(String(failed.id))
+    expect(await readOrder(order.id)).toMatchObject({ status: 'refunded' })
+  })
+
+  test('the button asks the endpoint whether the user may refund', async () => {
+    const { order } = await paidOrderOf(customer)
+    const endpoint = (payload.collections.orders.config.endpoints || []).find(
+      (candidate) => candidate.path === '/:id/refund' && candidate.method === 'get',
+    )!
+    const ask = async (user?: Record<string, unknown>) => {
+      const req = (await createLocalReq({ user: user as never }, payload)) as PayloadRequest
+      req.routeParams = { id: String(order.id) }
+      return (await (await endpoint.handler(req)).json()) as { allowed: boolean }
+    }
+    expect(await ask(admin)).toEqual({ allowed: true })
+    expect(await ask(customer)).toEqual({ allowed: false })
+    expect(await ask()).toEqual({ allowed: false })
   })
 })
