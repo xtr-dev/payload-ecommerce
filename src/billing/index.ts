@@ -1,6 +1,7 @@
 import type { Payment, RefundPaymentArgs } from '@xtr-dev/payload-billing'
 import type {
   CollectionAfterChangeHook,
+  CollectionBeforeChangeHook,
   CollectionBeforeOperationHook,
   CollectionConfig,
   Config,
@@ -10,6 +11,8 @@ import type {
   PayloadRequest,
   Plugin,
 } from 'payload'
+
+import { Forbidden } from 'payload'
 
 import { AtomicUpdateUnavailableError, claimUpdate, deferUntilCommitted } from '@xtr-dev/payload-tx'
 
@@ -71,10 +74,13 @@ const REFUNDABLE_PAYMENT_STATUSES = ['succeeded', 'partially_refunded']
 const MAX_REFUND_ATTEMPTS = 10
 
 /**
- * `req.context` key set when a payment is created or updated by an API caller (REST, GraphQL, the
- * admin panel, or the Local API with `overrideAccess: false`) who is not a shop admin. The order
- * sync ignores every payment change of such a request. Provider webhooks, billing's own endpoints
- * and host code use the Local API with full access and are trusted.
+ * `req.context` key set when a payment is created or updated, without full access, by a user who
+ * is not a shop admin. "Without full access" is every operation whose `overrideAccess` is not
+ * `true`: REST, GraphQL and the admin panel leave it undefined (and still check access), the
+ * Local API with `overrideAccess: false` sets it to false. The Local API sets it to `true` by
+ * default, which is how provider webhooks, billing's own endpoints and host code call it, so they
+ * stay trusted. Such a request may not change the status of a payment that pays an order (see
+ * `createRefuseUntrustedStatusChange`), and the order sync ignores its payment changes.
  */
 const UNTRUSTED_PAYMENT_WRITE = 'ecommerceBillingUntrustedPaymentWrite'
 
@@ -154,11 +160,30 @@ const createMarkUntrustedWrites =
   (isAdmin: IsAdmin): CollectionBeforeOperationHook =>
   async ({ args, operation, req }) => {
     const writes = operation === 'create' || operation === 'update' || operation === 'updateByID'
-    if (writes && (args as { overrideAccess?: boolean }).overrideAccess === false && !(await isAdmin({ req }))) {
+    if (writes && (args as { overrideAccess?: boolean }).overrideAccess !== true && !(await isAdmin({ req }))) {
       req.context[UNTRUSTED_PAYMENT_WRITE] = true
     }
     return args
   }
+
+/**
+ * Refuses a change of `status` on a payment that pays an order, by a request that
+ * `createMarkUntrustedWrites` marked. Without this, a customer who may update their own payments
+ * (billing's default access lets every user of the admin users collection) could store `succeeded`
+ * on a payment that was never paid. The order sync would ignore it, but the payment would still
+ * look paid, and a later cancel of the order would refund money that never arrived.
+ */
+const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operation, originalDoc, req }) => {
+  if (!req.context[UNTRUSTED_PAYMENT_WRITE] || operation !== 'update') {
+    return data
+  }
+  const before = originalDoc as (Payment & { order?: unknown }) | undefined
+  const linked = getRelationshipId(before?.order) !== undefined || getRelationshipId((data as { order?: unknown }).order) !== undefined
+  if (linked && data.status !== undefined && data.status !== before?.status) {
+    throw new Forbidden(req.t)
+  }
+  return data
+}
 
 /**
  * Whether the payment's invoice is for another customer than the order's user. Only decided when
@@ -487,6 +512,7 @@ export const ecommerceBilling =
               ? {
                   ...collection.hooks,
                   afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug, invoicesSlug)],
+                  beforeChange: [...(collection.hooks?.beforeChange || []), refuseUntrustedStatusChange],
                   beforeOperation: [...(collection.hooks?.beforeOperation || []), createMarkUntrustedWrites(isAdmin)],
                 }
               : collection.hooks,
