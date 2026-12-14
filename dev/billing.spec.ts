@@ -589,7 +589,7 @@ describe('fourth review of PR #93: refunds', () => {
       expect(pending.status).toBe(403)
       const { processPendingRefunds } = await import('@xtr-dev/payload-billing')
       // Billing 0.16's sweep fails on MongoDB with Payload 3.37 (CastError on its `manual` field,
-      // xtr-dev/payload-billing#210). The refund count below shows there is nothing to sweep anyway.
+      // xtr-dev/payload-billing#211). The refund count below shows there is nothing to sweep anyway.
       await processPendingRefunds(payload).catch((error: unknown) => {
         if (!/Cast to Boolean failed .*manual/.test(String(error))) {
           throw error
