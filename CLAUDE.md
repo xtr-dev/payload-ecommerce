@@ -46,7 +46,7 @@ pnpm dev:generate-types    # Regenerate Payload types
 
 ### Exports
 - `.` - Plugin, collections, `getEcommerce(payload)` server helpers and utilities (`calculateOrderTotal`, `deleteExpiredCarts`, `slugify`, `getRelationshipId`, ...)
-- `./billing` - `ecommerceBilling()` (`src/billing/index.ts`): optional glue with @xtr-dev/payload-billing (`order` field on payments, payment → order status sync, refund of a late payment after commit, `POST /api/<orders>/:id/refund`). Billing is an optional peer dependency; the main entry must never import it or this directory (`pnpm test:pack` imports `.` without billing installed)
+- `./billing` - `ecommerceBilling()` (`src/billing/index.ts`): optional glue with @xtr-dev/payload-billing (`order` field on payments, payment → order status sync, refund of a late payment after commit, `POST /api/<orders>/:id/refund`). Billing is an optional peer dependency; the main entry must never import it or this directory (`pnpm test:pack` imports `.` without billing installed). It reads `isAdmin` from `config.custom['payload-ecommerce']`. Rules: only admins/host code may set `payments.order` (field access); payment writes by non-admin API callers (`overrideAccess: false`, marked in a payments `beforeOperation` hook) never change an order; `pending → processing` is a `claimUpdate` on `status = pending` and a lost claim refunds the payment; an orders `afterChange` hook refunds succeeded payments of an order cancelled while not marked paid; the endpoint refunds every paid payment, with a fresh key after a failed refund
 - `./billing/client` - `RefundOrderButton` (`src/billing/client.tsx`), the admin sidebar button, referenced from the import map
 
 The main entry has no React code and no endpoints.

@@ -7,7 +7,7 @@ The entry adds:
 - an `order` relationship on billing's payments collection;
 - a hook that copies a payment's status to its order;
 - an automatic refund of a payment that arrives for an order that was cancelled first;
-- `POST /api/orders/:id/refund`, which refunds an order in full;
+- `POST /api/orders/:id/refund`, which refunds every paid payment of an order in full;
 - a **Refund order** button in the sidebar of an order in the admin panel.
 
 ## Requirements
@@ -47,6 +47,39 @@ The entry adds:
 
 5. Run `payload generate:types`. Your `Payment` type then has `order`.
 
+6. Restrict billing's payments collection, see the next section.
+
+7. If you copied a payment sync from the demo in this repository or from Kiln into your config, remove it. Otherwise the order is updated twice. Payments find their order through the `order` field now, not through `metadata.orderId`.
+
+## Keep customers away from payments
+
+> [!WARNING]
+> Billing lets every user of your admin users collection create and update payments by default. When your customers sign in through that same collection, a customer could mark their own payment `succeeded`. Give billing's payments collection access rules of your own.
+
+Restrict billing's payments to admins for writes, and let customers read only what they need:
+
+```typescript
+billingPlugin({
+  collections: {
+    payments: {
+      access: {
+        create: ({ req }) => req.user?.role === 'admin',
+        update: ({ req }) => req.user?.role === 'admin',
+        delete: ({ req }) => req.user?.role === 'admin',
+      },
+    },
+  },
+})
+```
+
+Your checkout code creates the payment with the Local API, which runs with full access. Provider webhooks and billing's own endpoints do too.
+
+The entry also protects orders when these rules are missing:
+
+- Only shop admins (`isAdmin` of `payloadEcommerce`) and code that uses the Local API with full access can set or change a payment's `order` field. For anybody else, Payload leaves the field out of the write.
+- A payment change made through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`, by a user who is not a shop admin, does not change any order. The entry logs a warning instead.
+- When billing relates invoices to customers (its `customerRelationSlug` option), a payment whose invoice belongs to another customer than the order's `user` does not change the order.
+
 ## Pay for an order
 
 Create the payment with the order in its `order` field and the order's total as the amount. Take the amount from the order, never from the browser.
@@ -76,12 +109,15 @@ The entry acts when a payment's `status` changes. It updates the order in the sa
 | The payment becomes | The order is | The order becomes |
 | --- | --- | --- |
 | `succeeded` | `pending` | `status: processing`, `paymentStatus: paid`. `paymentMethod` is the provider, `paymentId` the provider's payment id |
+| `succeeded` | any other status but `cancelled` | unchanged. The payment is kept, and a warning is logged |
 | `failed` or `canceled` | `pending` | `status: cancelled`, `paymentStatus: failed` |
 | `refunded` | paid (`paymentStatus: paid`) | `status: refunded`, `paymentStatus: refunded` |
 | `refunded` | `cancelled` | `paymentStatus: refunded`; `status` stays `cancelled` |
 | `succeeded` | `cancelled` | unchanged, and the payment is refunded. See the next section |
 
 Any other change leaves the order alone. A partial refund (`partially_refunded`) does not change the order, because the plugin releases stock for whole orders only.
+
+A refund of the payment of an order that is `shipped` or `delivered` also makes the order `refunded`, and its stock goes back on sale. If the goods do not come back, correct the stock yourself.
 
 Stock and coupon use follow the order's `status`, as they always do. A `cancelled` or `refunded` order gives them back once, however many payment updates arrive. See [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md).
 
@@ -97,41 +133,45 @@ await payload.update({ collection: 'payments', id, data: { status: 'failed' }, c
 
 An order can be cancelled while its customer is still paying. For example, a job of yours cancels orders that stayed unpaid for an hour. The order's stock is then for sale again, so the order cannot be delivered. When its payment succeeds after that, the entry refunds the payment in full.
 
+The payment and the cancel can also happen at the same moment. The entry marks an order paid only if the order is still `pending` at that moment, checked and written as one database statement. Otherwise the payment is refunded. An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment; that payment is refunded as well. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
+
 The refund starts after the payment's new status is committed, never inside the request's transaction. `refundPayment` of billing needs this: it stores its refund before it asks the provider for the money. On a database without transactions the status is stored already, and the refund starts at once.
 
 The refund uses the idempotency key `late-payment-<payment id>`, so a webhook that arrives twice refunds once. A refund that fails is logged as an error. Retry it from the payment in the admin panel.
 
 ## Refund an order
 
-`POST /api/orders/:id/refund` refunds the newest paid payment of the order, in full, through billing's `refundPayment`. When the refund succeeds the payment becomes `refunded`, and the order becomes `refunded` and gives back its stock and coupon use.
+`POST /api/orders/:id/refund` refunds every paid payment of the order, each for what is left of it, through billing's `refundPayment`. An order usually has one. When the refunds succeed the payments become `refunded`, and the order becomes `refunded` and gives back its stock and coupon use.
 
 A successful call answers `200`:
 
 ```json
 {
-  "refund": { "id": 12, "amount": 3500, "status": "succeeded", "failureReason": null },
+  "refunds": [{ "id": 12, "payment": 7, "amount": 3500, "status": "succeeded", "failureReason": null }],
   "order": { "status": "refunded", "paymentStatus": "refunded" }
 }
 ```
 
-The refund's `status` can also be `processing` or `pending`, when the provider has not finished. The order changes when the provider reports the refund as done.
+A refund's `status` can also be `processing` or `pending`, when the provider has not finished, or `failed`, with the provider's reason in `failureReason`. The order changes when the provider reports the refund as done.
 
 | Status | When |
 | --- | --- |
 | `403` | Nobody is signed in, or the `access` option refuses the user |
 | `404` | There is no order with this id |
 | `409` | The order has no paid payment, its payment was refunded in full some other way, or another refund of the payment is in progress. Try again in a moment for the last case |
-| `400` | Billing refused the refund. The `error` field has its message |
+| `400` | Billing refused a refund. The `error` field has its message, and `refunds` lists the refunds that were made |
 
-The idempotency key is `order-<order id>-payment-<payment id>`. A second call for the same order, also a double click, returns the first refund and refunds nothing more. A payment that was partly refunded before is refunded for what is left.
+Each payment has its own idempotency key, `order-<order id>-payment-<payment id>`. A second call for the same order, also a double click, returns the same refunds and refunds nothing more. A payment that was partly refunded before is refunded for what is left.
+
+A refund that failed does not block a new one. When the refund under a key had failed before the call, the endpoint tries again under the next key, `order-<order id>-payment-<payment id>-attempt-2` and so on.
 
 ### The Refund order button
 
-On a paid order that is not cancelled or refunded, the sidebar shows **Refund order**. It asks for confirmation, calls the endpoint and reloads the page. Users who cannot save the order do not see it.
+On a paid order that is not cancelled or refunded, the sidebar shows **Refund order** to users who may refund it. The button asks the endpoint first: `GET /api/orders/:id/refund` answers `{ "allowed": true }` or `{ "allowed": false }`, decided by the same `access` rule. The button asks for confirmation, calls the endpoint and reloads the page.
 
 ### Who may refund
 
-By default, a user may refund an order when the orders collection's own `update` access allows that user to update that order. With the plugin's default access that means the shop admins of the `isAdmin` option. Customers cannot refund their own orders.
+By default, only the shop admins of the `isAdmin` option of `payloadEcommerce` may refund. This holds also when your orders access lets customers update their own orders.
 
 To decide differently, pass `access`. It receives the request and the order, read without access control:
 
@@ -145,7 +185,8 @@ ecommerceBilling({
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `access` | the orders collection's `update` access | `({ req, order }) => boolean`. Who may call the refund endpoint |
+| `access` | `isAdmin` of `payloadEcommerce` | `({ req, order }) => boolean`. Who may call the refund endpoint and see the button |
+| `invoicesCollection` | `'invoices'` | The slug of billing's invoices collection, for the customer check |
 | `paymentsCollection` | `'payments'` | The slug of billing's payments collection. Set it when you gave billing another one through `collections.payments` |
 | `disabled` | `false` | Keeps the `order` field and the button's place, so the schema does not change, but adds no hook and no endpoint |
 
@@ -154,6 +195,6 @@ The slug of the orders collection is read from `payloadEcommerce()`, also when y
 ## Limits
 
 - The entry does not check that a payment's amount matches the order's total. Your checkout code sets the amount.
-- A payment that fails for an order that is already `processing` changes nothing. That happens when an order has a second payment.
+- A payment that fails for an order that is already `processing` changes nothing. That happens when an order has a second payment. A second payment that succeeds is kept and logged, not refunded.
 - Refunds are for the whole order. To refund part of an order, call billing's `refundPayment` with an `amount`. The order stays paid.
 - The entry does not change invoices. Void an invoice of a failed payment yourself if you use them.

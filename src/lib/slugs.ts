@@ -1,4 +1,4 @@
-import type { Payload } from 'payload'
+import type { Payload, PayloadRequest } from 'payload'
 
 /**
  * The slugs of the plugin's five collections and of the two host collections they relate
@@ -32,6 +32,8 @@ export const DEFAULT_ECOMMERCE_SLUGS: EcommerceSlugs = {
 export const ECOMMERCE_CUSTOM_KEY = 'payload-ecommerce'
 
 export interface EcommerceCustomConfig {
+  /** The `isAdmin` option (or `defaultIsAdmin`); read by the `./billing` entry. */
+  isAdmin: (args: { req: PayloadRequest }) => boolean | Promise<boolean>
   /** See `getAllowFractionalQuantities` in quantity.ts. */
   allowFractionalQuantities: boolean
   /** See `getAllowLinesWithoutVariant` in products.ts. */

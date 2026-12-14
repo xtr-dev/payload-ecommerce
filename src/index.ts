@@ -411,6 +411,7 @@ export const payloadEcommerce =
     const customConfig: EcommerceCustomConfig = {
       allowFractionalQuantities,
       allowLinesWithoutVariant,
+      isAdmin,
       maxQuantityCap,
       productSearchFields,
       roundMoney,
