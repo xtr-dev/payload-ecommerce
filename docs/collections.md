@@ -1,6 +1,6 @@
 # Collections
 
-Field reference for the five collections of `@xtr-dev/payload-ecommerce`. Setup and tasks are in the [README](https://github.com/xtr-dev/payload-ecommerce#readme).
+Field reference for the five collections of `@xtr-dev/payload-ecommerce`. Setup is in [Getting started](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/getting-started.md).
 
 Field names are what you use in the Local API, REST and generated types. "Set by the plugin" means a value you pass is replaced or ignored.
 
@@ -24,7 +24,7 @@ Field names are what you use in the Local API, REST and generated types. "Set by
 | `variants[].name` | text, required | Identifies the variant on cart and order lines, matched exactly |
 | `variants[].sku` | text | |
 | `variants[].price` | number, min 0 | Replaces the product's price for this variant. Leave empty to use the product's price; `0` is a real price |
-| `variants[].inventory` | number, min 0 | Own stock number of the variant. When filled in, orders for the variant are checked against it and take from it, also when `inventory.trackQuantity` is off, and `0` means sold out. Leave empty to follow the product: `inventory.quantity` when `trackQuantity` is on, no limit otherwise. See [Stock](https://github.com/xtr-dev/payload-ecommerce#stock) |
+| `variants[].inventory` | number, min 0 | Own stock number of the variant. When filled in, orders for the variant are checked against it and take from it, also when `inventory.trackQuantity` is off, and `0` means sold out. Leave empty to follow the product: `inventory.quantity` when `trackQuantity` is on, no limit otherwise. See [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md) |
 | `status` | `draft` \| `active` \| `archived`, default `draft` | Visitors read `active` products only |
 
 No field is localized. Add `localized: true` to the fields you need through a collection extender.
@@ -63,7 +63,7 @@ If you change `description` in a collection extender:
 | `sessionId` | text, indexed | The guest session |
 | `items[].product` | relationship to products, required | |
 | `items[].variant` | text | Exactly the `name` of one of the product's variants. Empty for a product without variants, and for any product with the option `allowLinesWithoutVariant: true`. See [Lines that are refused](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md#lines-that-are-refused) |
-| `items[].quantity` | number, required, min 1 | A whole number. With the `allowFractionalQuantities` option: a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities) |
+| `items[].quantity` | number, required, min 1 | A whole number. With the `allowFractionalQuantities` option: a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/quantities.md) |
 | `items[].title` | text, read-only in the admin panel | The product's title, set by the plugin on every save of the cart while the product is `active` and kept once it is not. A value in a write is replaced. The cart helpers show it for a line whose product is no longer for sale |
 | `subtotal` | number | Set by the plugin on every save that includes `items` |
 | `expiresAt` | date | 30 days after the last change. See [Cart expiry and cleanup](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#cart-expiry-and-cleanup) |
@@ -76,7 +76,7 @@ A cart holds one line per product and variant combination, so two variants of on
 | Field | Type | Notes |
 | --- | --- | --- |
 | `orderNumber` | text, unique | Generated when empty: `ORD-<timestamp>-<6 random digits>`. See [Order numbers](#order-numbers) |
-| `accessToken` | text | Set by the plugin. See [Guest checkout and order links](https://github.com/xtr-dev/payload-ecommerce#guest-checkout-and-order-links) |
+| `accessToken` | text | Set by the plugin. See [Guest checkout and order links](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/checkout.md#guest-checkout-and-order-links) |
 | `user` | relationship to `userCollection` | Empty for a guest order |
 | `customerEmail` | email | Where to reach the customer of a guest order |
 | `items[].product` | relationship to products, required | |
@@ -90,12 +90,12 @@ A cart holds one line per product and variant combination, so two variants of on
 | `shipping` | number, min 0, default 0 | Set to 0 by a free shipping coupon |
 | `total` | number | Set by the plugin: `subtotal − discount + tax + shipping`, never negative. On update it is computed again only when one of the amounts differs from the stored order |
 | `status` | `pending` \| `processing` \| `shipped` \| `delivered` \| `cancelled` \| `refunded`, default `pending` | `cancelled` and `refunded` release stock and coupon use |
-| `paymentStatus` | `pending` \| `paid` \| `failed` \| `refunded`, default `pending` | Yours to set. See [Connecting payments](https://github.com/xtr-dev/payload-ecommerce#connecting-payments) |
+| `paymentStatus` | `pending` \| `paid` \| `failed` \| `refunded`, default `pending` | Yours to set. See [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md) |
 | `paymentMethod`, `paymentId` | text | Yours to set |
 | `shippingAddress` | group | `firstName`, `lastName`, `address1`, `city` and `country` are required. `address2`, `state`, `postalCode` and `phone` are optional. All are free text; `country` has no fixed format |
 | `billingAddress` | group | The same fields, none required |
 | `notes` | textarea | |
-| `coupon` | relationship to coupons | Applied when the order is created. See [Coupons](https://github.com/xtr-dev/payload-ecommerce#coupons) |
+| `coupon` | relationship to coupons | Applied when the order is created. See [Coupons](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/coupons.md) |
 | `inventoryReduced`, `couponUsageCounted` | checkbox | Set by the plugin: what the order still holds |
 | `trackingNumber`, `trackingUrl` | text | |
 

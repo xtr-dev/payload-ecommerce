@@ -1,12 +1,45 @@
 # Helpers, hooks and exports
 
-Reference for `getEcommerce(payload)`, the order hooks and the other exports of `@xtr-dev/payload-ecommerce`. Setup and tasks are in the [README](https://github.com/xtr-dev/payload-ecommerce#readme).
+Reference for `getEcommerce(payload)`, the order hooks and the other exports of `@xtr-dev/payload-ecommerce`. Setup is in [Getting started](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/getting-started.md).
 
 `getEcommerce(payload, options?)` returns four namespaces: `cart`, `orders`, `coupons` and `products`. It is a plain function for server code (server actions, route handlers, hooks, scripts). A call is cheap: it reads the configured slugs and builds the functions, so call it wherever you need it.
 
 Ids are strings on MongoDB and numbers on Postgres and SQLite. Every helper accepts both and converts an id to the type its collection uses, so `'5'` from a URL works on SQL databases. In the tables, `Id` means `string | number`, and `{ req }?` is an optional last argument with a request whose transaction the call joins.
 
 Errors are plain `Error` objects with the quoted message unless the table names another class. `NotFound` is Payload's error (HTTP status 404).
+
+## Overview of the helpers
+
+The second argument of `getEcommerce` is `{ overrideAccess?, user?, req? }`:
+
+- By default (`overrideAccess: true`) the helpers bypass the collections' access rules. A guest checkout needs that, because no access rule can identify a guest.
+- With `{ overrideAccess: false, user }` the helpers read carts, orders and products and change carts and order statuses as that user, under the [access rules](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/access-control.md). `{ overrideAccess: false, req }` uses the user of that request.
+- A `req` also makes every call join that request's database transaction.
+
+| Helper | What it does |
+| --- | --- |
+| `cart.addToCart({ productId, quantity, variant?, userId?, sessionId? })` | Adds a line to the customer's cart, or adds to the quantity of the line when the cart has it. Creates the cart when there is none. Returns the cart |
+| `cart.getCart(userId?, sessionId?)` | The customer's cart, or `null`. The arguments are positional: `getCart(userId)` or `getCart(undefined, sessionId)` |
+| `cart.updateCartItem({ cartId, productId, quantity, variant?, owner? })` | Sets the quantity of a line. 0 removes the line. Returns the cart |
+| `cart.removeFromCart({ cartId, productId, variant?, owner? })` | Removes a line. Returns the cart |
+| `cart.clearCart(cartId, owner?)` | Removes every line. Returns the cart |
+| `orders.createOrderFromCart({ cartId, orderData, owner? })` | Creates an order from the cart's lines, takes the stock, counts the coupon use and empties the cart |
+| `orders.getOrder(orderId)` | The order. Throws Payload's `NotFound` when there is none |
+| `orders.getOrderByToken({ orderNumber, token })` | The order when `token` is its access token, otherwise `null`. Takes `orderId` in place of `orderNumber` |
+| `orders.getUserOrders(userId)` | A page (`docs`) with the customer's 10 newest orders. It takes no paging arguments (see [Limits](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/limits.md)) |
+| `orders.updateOrderStatus({ orderId, status, trackingNumber?, trackingUrl? })` | Sets the `status`, the same as a `payload.update`, and returns the order as the other order helpers do |
+| `coupons.validateCoupon({ code, cartTotal, userId?, productIds?, categoryIds? })` | Checks a coupon code for a cart without using it. Returns whether it is valid, the discount and the reason for a refusal. See [Coupons](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/coupons.md) |
+| `products.getProducts({ category?, search?, minPrice?, maxPrice?, limit?, page? })` | A page of `active` products. See [Showing products](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/products.md) |
+
+Pass `userId` or `sessionId`, not both: with neither the cart helpers throw, and with both they look the cart up by `userId`. `owner` is `{ userId }` or `{ sessionId }`. With it, a helper throws for a cart that belongs to someone else, as it does for a cart that does not exist.
+
+The cart helpers and `validateCoupon` return results made for the customer, built from fields picked by name:
+
+- A cart is `{ id, items, subtotal }`. Each line is `{ id, product, variant?, quantity, unitPrice, total, availability, maxQuantity }`, with the product as `{ id, title, slug, price, image, categories, available, maxQuantity }` and the variant as `{ name, price, available, maxQuantity }`. `availability` is `available`, `insufficient_stock`, `out_of_stock`, `unavailable` or `variant_required`. `maxQuantity` is the most the customer can order now, never more than the [`maxQuantityCap` option](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md) (10 by default). Stock numbers above that cap, the cart's `sessionId` and `user`, and fields you added to the carts or products collection are not in it. A product that is no longer `active` is reduced to `{ id, title, available: false, maxQuantity: 0 }`, where `title` is the one the cart line stored while the product was for sale.
+- `validateCoupon` returns `{ valid, code, type, value?, discount, freeShipping }`, or `{ valid: false, code, reason, error, discount, freeShipping, minPurchase? }`.
+- To get the stored documents from a cart helper or from `validateCoupon`, pass `{ fullDocument: true }` as the last argument: `getCart(userId, undefined, { fullDocument: true })`. Only the boolean `true` counts. The exact shapes are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md#what-the-cart-helpers-return).
+
+Every order helper returns the order with customer-facing fields only: `user` and `coupon` are ids, `couponCode` is the code of that coupon, and each line's `product` is `{ id, title, slug, sku, images }`. The order includes its `accessToken`. The other helpers (`cart.deleteExpiredCarts`, `orders.calculateTotal`, `coupons.findCouponByCode`, `products.getProduct`, and the helpers that check, take and give back stock or coupon uses outside an order), and all arguments, return values and errors, are in the [helpers reference](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/helpers.md).
 
 ## Helpers that run as a user
 
@@ -39,7 +72,7 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 
 "The cart" in the table is a `CartView`, described next, or the cart document when the last argument is `{ fullDocument: true }`.
 
-A quantity may arrive as text, as it does from a form: `'2'` is read as 2, and text that is not a number is rejected like a fraction. With the `allowFractionalQuantities` option the rule is a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce#quantities).
+A quantity may arrive as text, as it does from a form: `'2'` is read as 2, and text that is not a number is rejected like a fraction. With the `allowFractionalQuantities` option the rule is a number above 0 with at most six decimals. See [Quantities](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/quantities.md).
 
 ### What the cart helpers return
 
@@ -105,7 +138,7 @@ A `variant_required` line was stored before the plugin refused such lines (until
 
 | The line | `maxQuantity` |
 | --- | --- |
-| Draws from a stock number (see [Stock](https://github.com/xtr-dev/payload-ecommerce#stock)) | That stock, less the quantities of the other lines of this cart that draw from the same number, and at most the cap |
+| Draws from a stock number (see [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md)) | That stock, less the quantities of the other lines of this cart that draw from the same number, and at most the cap |
 | Draws from no stock number | The cap |
 | Is `out_of_stock` or `unavailable`, or the other lines take all there is | `0` |
 
@@ -196,7 +229,7 @@ With a `schedule`, Payload queues the task at those times, provided something ha
 | `paymentMethod`, `notes` | `string` | none | |
 | `couponCode` | `string` | none | Looked up ignoring case. An unknown code rejects the order with `not_found` |
 | `coupon` | `Id` | none | The coupon's id, as an alternative to `couponCode`. When both are passed, `coupon` is used and the code is not looked up |
-| `shipping` | `number` | 0 | Stored as given. Must never come from the client, see [Security](https://github.com/xtr-dev/payload-ecommerce#security) |
+| `shipping` | `number` | 0 | Stored as given. Must never come from the client, see [Security](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/security.md) |
 | `tax` | `number` | 0 | Stored as given. Must never come from the client. Replaced by the `calculateTax` hook when one is configured |
 | `discount` | `number` | 0 | Must never come from the client. Lowered to the subtotal when it is larger. Ignored when the order has a coupon |
 | `subtotal` | `number` | sum of the line totals | Leave it out. A value that differs from the sum of the line totals, after rounding both with `roundMoney`, rejects the order with `subtotal_mismatch`. The computed subtotal is what is stored |
@@ -247,7 +280,7 @@ On a database adapter other than Payload's Postgres, SQLite and MongoDB adapters
 
 ## Order access tokens
 
-Every order gets an `accessToken` when it is created: 32 random bytes written as 43 URL-safe characters. The README shows the [order link](https://github.com/xtr-dev/payload-ecommerce#guest-checkout-and-order-links) it is meant for.
+Every order gets an `accessToken` when it is created: 32 random bytes written as 43 URL-safe characters. The README shows the [order link](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/checkout.md#guest-checkout-and-order-links) it is meant for.
 
 - `getOrderByToken` returns the order only when the token is that order's token, and `null` otherwise. A wrong token, an order that does not exist and input that is not a string all give the same `null`, so order numbers cannot be probed. The token is compared in constant time.
 - It reads with full access, also for helpers created with `overrideAccess: false`, because holding the token is the permission.
@@ -439,7 +472,7 @@ The return type of a cart helper and of `validateCoupon` follows the option: the
 | `getRelationshipId(value)` | The id of a relationship value, whether it is a bare id or a populated document |
 | `isSameDocument(a, b)` | Whether two relationship values point at the same document |
 | `toDocumentId(payload, collectionSlug, id)` | Converts an id to the type the collection stores, for your own Local API calls |
-| `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce#prices-tax-and-totals) |
+| `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/prices-and-tax.md) |
 | `calculateOrderTotal(parts, roundMoney?)` | The function behind `orders.calculateTotal`. Without the second argument it only removes floating point noise |
 | `DEFAULT_MAX_QUANTITY_CAP` | `10`, the `maxQuantityCap` a shop has when it does not set the option |
 | `getRoundMoney(payload)`, `roundToTwoDecimals` | The configured rounding function, and the default |
