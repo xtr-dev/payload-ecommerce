@@ -76,9 +76,8 @@ Your checkout code creates the payment with the Local API, which runs with full 
 
 The entry also protects orders when these rules are missing:
 
-- Only shop admins (`isAdmin` of `payloadEcommerce`) and code that uses the Local API with full access can set or change a payment's `order` field. For anybody else, Payload leaves the field out of the write.
-- A user who is not a shop admin cannot change the `status` of a payment that pays an order through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`. The write is refused with `403 Forbidden`. Any other payment change made that way does not change an order; the entry logs a warning instead. Code that calls the Local API with full access (the default), such as your checkout, provider webhooks and billing's own endpoints, is not affected.
-- When billing relates invoices to customers (its `customerRelationSlug` option), a payment whose invoice belongs to another customer than the order's `user` does not change the order.
+- Only shop admins (`isAdmin` of `payloadEcommerce`) and code that uses the Local API with full access can set or change a payment's `order` field. For anybody else, Payload leaves the field out of the write. The `order` field is the only link the entry follows. An invoice or metadata on the payment does not change which order it pays.
+- A user who is not a shop admin cannot change the `status` of a payment that pays an order through REST, GraphQL, the admin panel or the Local API with `overrideAccess: false`. The write is refused with `403` and the message `This payment belongs to an order; only shop admins can change its status.` Any other payment change made that way does not change an order; the entry logs a warning instead. Code that calls the Local API with full access (the default), such as your checkout, provider webhooks and billing's own endpoints, is not affected.
 
 ## Pay for an order
 
@@ -186,7 +185,6 @@ ecommerceBilling({
 | Option | Default | What it does |
 | --- | --- | --- |
 | `access` | `isAdmin` of `payloadEcommerce` | `({ req, order }) => boolean`. Who may call the refund endpoint and see the button |
-| `invoicesCollection` | `'invoices'` | The slug of billing's invoices collection, for the customer check |
 | `paymentsCollection` | `'payments'` | The slug of billing's payments collection. Set it when you gave billing another one through `collections.payments` |
 | `disabled` | `false` | Keeps the `order` field and the button's place, so the schema does not change, but adds no hook and no endpoint |
 

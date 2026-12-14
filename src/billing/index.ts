@@ -12,7 +12,7 @@ import type {
   Plugin,
 } from 'payload'
 
-import { Forbidden } from 'payload'
+import { APIError } from 'payload'
 
 import { AtomicUpdateUnavailableError, claimUpdate, deferUntilCommitted } from '@xtr-dev/payload-tx'
 
@@ -55,11 +55,6 @@ export interface EcommerceBillingOptions {
    * endpoint. The database schema stays the same.
    */
   disabled?: boolean
-  /**
-   * Slug of billing's invoices collection, when `billingPlugin` was given another one through
-   * `collections.invoices`. Default: `'invoices'`.
-   */
-  invoicesCollection?: string
   /**
    * Slug of billing's payments collection, when `billingPlugin` was given another one through
    * `collections.payments`. Default: `'payments'`.
@@ -180,31 +175,9 @@ const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operati
   const before = originalDoc as (Payment & { order?: unknown }) | undefined
   const linked = getRelationshipId(before?.order) !== undefined || getRelationshipId((data as { order?: unknown }).order) !== undefined
   if (linked && data.status !== undefined && data.status !== before?.status) {
-    throw new Forbidden(req.t)
+    throw new APIError('This payment belongs to an order; only shop admins can change its status.', 403)
   }
   return data
-}
-
-/**
- * Whether the payment's invoice is for another customer than the order's user. Only decided when
- * both are set: billing relates invoices to customers only with its `customerRelationSlug` option.
- */
-const invoiceOfAnotherCustomer = async (req: PayloadRequest, payment: Payment, order: OrderDoc, invoicesSlug: string) => {
-  const invoiceId = getRelationshipId(payment.invoice)
-  const orderUser = getRelationshipId(order.user)
-  if (invoiceId === undefined || orderUser === undefined || !req.payload.collections[invoicesSlug]) {
-    return false
-  }
-  const invoice = (await req.payload.findByID({
-    collection: invoicesSlug,
-    depth: 0,
-    disableErrors: true,
-    id: invoiceId,
-    overrideAccess: true,
-    req,
-  })) as null | { customer?: unknown }
-  const invoiceCustomer = getRelationshipId(invoice?.customer)
-  return invoiceCustomer !== undefined && String(invoiceCustomer) !== String(orderUser)
 }
 
 /**
@@ -222,10 +195,11 @@ const invoiceOfAnotherCustomer = async (req: PayloadRequest, payment: Payment, o
  * - `refunded` for a cancelled order (a late payment): only `paymentStatus`.
  * - `succeeded` for a `cancelled` order: the payment is refunded.
  *
- * Ignored: changes made by untrusted API callers, and payments whose invoice is another customer's.
+ * Ignored: changes made by untrusted API callers. The `order` field itself is the link: only shop
+ * admins and code with full access can set it, so no other link (an invoice, metadata) is consulted.
  */
 const createSyncOrder =
-  (ordersSlug: string, invoicesSlug: string): CollectionAfterChangeHook =>
+  (ordersSlug: string): CollectionAfterChangeHook =>
   async ({ context, doc, operation, previousDoc, req }) => {
     if (context?.[SKIP_ORDER_SYNC]) {
       return doc
@@ -251,12 +225,6 @@ const createSyncOrder =
       (await payload.findByID({ collection: ordersSlug, depth: 0, disableErrors: true, id: orderId, overrideAccess: true, req })) as null | OrderDoc
     const order = await readOrder()
     if (!order) {
-      return doc
-    }
-    if (await invoiceOfAnotherCustomer(req, payment, order, invoicesSlug)) {
-      payload.logger.warn(
-        `${PACKAGE_NAME}: payment ${payment.id} has an invoice of another customer than order ${orderName(order)}; the order is left as it is`,
-      )
       return doc
     }
     const update = (data: Record<string, unknown>) =>
@@ -487,7 +455,6 @@ export const ecommerceBilling =
     const enabled = !options.disabled
     const isAdmin: IsAdmin = custom?.isAdmin ?? (() => false)
     const access: RefundAccess = options.access ?? (({ req }) => isAdmin({ req }))
-    const invoicesSlug = options.invoicesCollection ?? 'invoices'
     // Only shop admins and host code (the Local API with full access) may link a payment to an order.
     const adminOnly: FieldAccess = ({ req }) => isAdmin({ req })
 
@@ -511,7 +478,7 @@ export const ecommerceBilling =
             hooks: enabled
               ? {
                   ...collection.hooks,
-                  afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug, invoicesSlug)],
+                  afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug)],
                   beforeChange: [...(collection.hooks?.beforeChange || []), refuseUntrustedStatusChange],
                   beforeOperation: [...(collection.hooks?.beforeOperation || []), createMarkUntrustedWrites(isAdmin)],
                 }

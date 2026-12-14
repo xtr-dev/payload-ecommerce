@@ -50,7 +50,7 @@ export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
           }),
         },
       }),
-      // Invoices relate to the users who pay them, so the entry can compare that customer with the order's user.
+      // Invoices relate to users, as on a host where a customer could link an invoice to another customer's payment.
       billingPlugin({ customerRelationSlug: 'users', providers: [testProvider({ enabled: true })] }),
       ...(withEntry ? [ecommerceBilling()] : []),
     ],
