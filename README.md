@@ -19,7 +19,9 @@ It does not take payments, send emails or calculate shipping rates. It ships no 
 
 ## Live demo
 
-[Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. Its shop on [/shop](https://kiln.xtr.dev/shop) uses this plugin for products, categories, search, the cart, discount codes, stock and orders, with payment through [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing). Guests can order without an account. The codes `WELCOME10`, `FREESHIP` and `STUDIO5` work at checkout. [/showcase#ecommerce](https://kiln.xtr.dev/showcase#ecommerce) shows how it is wired, and the plugin is configured in [`src/plugins/ecommerce.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/plugins/ecommerce.ts).
+[Kiln](https://kiln.xtr.dev/) is a demo site for a made-up ceramics studio, built on Payload with this plugin and five other xtr-dev plugins. Its shop on [/shop](https://kiln.xtr.dev/shop) uses this plugin for products, categories, search, the cart, discount codes, stock and orders, with payment through [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing).
+
+Guests can order without an account. The codes `WELCOME10`, `FREESHIP` and `STUDIO5` work at checkout. [/showcase#ecommerce](https://kiln.xtr.dev/showcase#ecommerce) shows how it is wired, and the plugin is configured in [`src/plugins/ecommerce.ts`](https://github.com/xtr-dev/payload-showcase/blob/main/src/plugins/ecommerce.ts).
 
 ## Requirements
 
@@ -30,7 +32,9 @@ It does not take payments, send emails or calculate shipping rates. It ships no 
 | Database | `@payloadcms/db-postgres`, `@payloadcms/db-mongodb` or `@payloadcms/db-sqlite`. They differ in what happens when creating or cancelling an order fails partway. See [Database support](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md) |
 | Your Payload config | An auth collection for the customers who sign in (`users` by default), an upload collection for product images (`media` by default) and an `editor`, because the product description is a rich text field. Without the upload collection or the editor the config fails to build (`InvalidFieldRelationship`, `MissingEditorProp`) |
 
-The main entry has no React code and no admin components, so it needs no particular Next.js or React version and no `generate:importmap` run. Only the optional [billing entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md) adds an admin component. It reads no environment variables. Its dependency `@xtr-dev/payload-tx` reads one, `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING`, which silences a startup warning (see [Database support](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)).
+The main entry has no React code and no admin components, so it needs no particular Next.js or React version and no `generate:importmap` run. Only the optional [billing entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md) adds an admin component.
+
+The plugin reads no environment variables. Its dependency `@xtr-dev/payload-tx` reads one, `PAYLOAD_TX_SILENCE_NO_TRANSACTIONS_WARNING`, which silences a startup warning (see [Database support](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/database.md)).
 
 ## Quick start
 

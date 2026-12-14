@@ -110,7 +110,9 @@ console.log(order.total) // 59: subtotal 54 − discount 0 + tax 0 + shipping 5
 console.log(order.status, order.paymentStatus) // 'pending' 'pending'
 ```
 
-The order was priced from the product on the server. A cart stores no prices: its `subtotal` is recomputed from the products on every save. The Large variant's `inventory` went from 3 to 1 when the order was created, before any payment. The product's `inventory.quantity` is still 10, because Large has a stock number of its own. The cart still exists and is empty. Sign in to the admin panel as `admin@example.com` to see the order under Orders, and change the password there.
+The order was priced from the product on the server. A cart stores no prices: its `subtotal` is recomputed from the products on every save. The Large variant's `inventory` went from 3 to 1 when the order was created, before any payment.
+
+The product's `inventory.quantity` is still 10, because Large has a stock number of its own. The cart still exists and is empty. Sign in to the admin panel as `admin@example.com` to see the order under Orders, and change the password there.
 
 When the order cannot be created (not enough stock, an invalid coupon, a product that is no longer `active`), `createOrderFromCart` throws and the cart keeps its contents. See [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md). [Checkout](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/checkout.md) shows the same calls behind routes that a browser can use, and [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md) how to mark the order paid.
 
