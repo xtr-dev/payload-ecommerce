@@ -1,5 +1,5 @@
 import { lexicalEditor } from '@payloadcms/richtext-lexical'
-import { billingPlugin, testProvider } from '@xtr-dev/payload-billing'
+import { billingPlugin, isAdminCollectionUser, testProvider } from '@xtr-dev/payload-billing'
 import { testDatabaseAdapter } from '@xtr-dev/payload-tx/testing'
 import path from 'path'
 import { buildConfig } from 'payload'
@@ -18,6 +18,15 @@ import { ecommerceBilling } from '../src/billing/index.js'
  * the entry changes nothing when it is not added.
  */
 const dirname = path.dirname(fileURLToPath(import.meta.url))
+
+/**
+ * Billing 0.16.0's default for writes, which billing 0.17 exports as `isAdminCollectionUser`:
+ * every user of the admin collection may create, update and delete payments, invoices and
+ * refunds. Customers sign in through that collection here, so the tests can show that the entry
+ * keeps them away from order-linked payments and refunds even on a host whose billing access
+ * lets them write.
+ */
+const adminCollectionWrites = { create: isAdminCollectionUser, delete: isAdminCollectionUser, update: isAdminCollectionUser }
 
 export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
   buildConfig({
@@ -51,7 +60,15 @@ export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
         },
       }),
       // Invoices relate to users, as on a host where a customer could link an invoice to another customer's payment.
-      billingPlugin({ customerRelationSlug: 'users', providers: [testProvider({ enabled: true })] }),
+      billingPlugin({
+        collections: {
+          invoices: { access: adminCollectionWrites },
+          payments: { access: adminCollectionWrites },
+          refunds: { access: adminCollectionWrites },
+        },
+        customerRelationSlug: 'users',
+        providers: [testProvider({ enabled: true })],
+      }),
       ...(withEntry ? [ecommerceBilling()] : []),
     ],
     secret: 'test-secret_key',

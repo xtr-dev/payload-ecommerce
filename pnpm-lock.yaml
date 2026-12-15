@@ -60,8 +60,8 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
       '@xtr-dev/payload-billing':
-        specifier: ^0.16.0
-        version: 0.16.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))
+        specifier: ^0.17.1
+        version: 0.17.1(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))
       autoprefixer:
         specifier: ^10.4.20
         version: 10.7.1(postcss@8.5.35)
@@ -2286,15 +2286,18 @@ packages:
     resolution: {integrity: sha512-y5ArHvQ7BVule/+L9yE2nYMhceiJhgsqo58lOfnisQ7bg+Kjfmkgr7JBuVFiTkl+ErdShpp829QstZQyLugl8g==}
     engines: {node: '>=20'}
 
-  '@xtr-dev/payload-billing@0.16.0':
-    resolution: {integrity: sha512-/NVY9qtb+J3ZAqbpEzP41sVHuW4TVBoqZBS3mCADllVI09Gn9R7tS3E5YDfvxTwDkL4CpRvWekfNUlJ0ZuIHZw==}
-    engines: {node: ^18.20.2 || >=20.9.0, pnpm: ^9 || ^10}
+  '@xtr-dev/payload-billing@0.17.1':
+    resolution: {integrity: sha512-l/ICHmI6aYP1T0SiH5VEJiAkZVdp6HfkFCHDb43C1j+mBjPfnmQds7Evm7EYqA/TDpvsmKeeUGtJiPqgq8eWrw==}
+    engines: {node: ^22.23.5 || ^24.22.3 || >=26.13.1, pnpm: ^9 || ^10}
     peerDependencies:
       '@mollie/api-client': ^4.0.0
       payload: ^3.37.0
+      pdfmake: ^0.3.14
       stripe: ^18.5.0 || ^19.0.0 || ^20.0.0 || ^21.0.0 || ^22.0.0
     peerDependenciesMeta:
       '@mollie/api-client':
+        optional: true
+      pdfmake:
         optional: true
       stripe:
         optional: true
@@ -7789,7 +7792,7 @@ snapshots:
     dependencies:
       system-architecture: 1.0.0
 
-  '@xtr-dev/payload-billing@0.16.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))':
+  '@xtr-dev/payload-billing@0.17.1(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(stripe@18.5.0(@types/node@22.20.8))':
     dependencies:
       '@xtr-dev/payload-tx': 0.2.2(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))
       payload: 3.96.0(graphql@16.15.0)(typescript@5.9.3)

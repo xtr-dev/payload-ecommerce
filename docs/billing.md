@@ -53,10 +53,17 @@ The entry adds:
 
 ## Keep customers away from payments, invoices and refunds
 
-> [!WARNING]
-> Billing lets every user of your admin users collection create and update payments, invoices and refunds by default. When your customers sign in through that same collection, a customer could mark a payment `succeeded`, or record a refund that no provider paid. Give billing's three collections access rules of your own.
+Who may write billing's payments, invoices and refunds through the API (REST, GraphQL and the admin panel) depends on the billing version:
 
-Billing also lets every signed-in user read every payment, invoice and refund by default, so a customer can see other customers' payments. Restrict reads and writes to admins:
+- Billing 0.17 refuses every create, update and delete until you set `access`. In the admin panel the three collections are read-only, also for your admins.
+- Billing 0.16 lets every user of your admin users collection create, update and delete them.
+
+In both versions, every user of your admin users collection may read all three collections by default.
+
+> [!WARNING]
+> When your customers sign in through your admin users collection, give billing's three collections access rules of your own. With billing 0.16, or with billing 0.17's `isAdminCollectionUser` (the rule of 0.16), a customer could mark a payment `succeeded`, or record a refund that no provider paid. With the default `read`, a customer can see other customers' payments.
+
+This config lets admins read and write, and nobody else:
 
 ```typescript
 const adminOnly = ({ req }) => req.user?.role === 'admin'
@@ -71,11 +78,17 @@ billingPlugin({
 })
 ```
 
+Give `role` field access of its own, so that a user cannot change their own role.
+
+You may leave out an operation that nobody needs, such as `delete` on payments and refunds. Billing 0.17 then refuses it. Billing 0.16 then lets every user of your admin users collection do it.
+
+If only your server code and the provider webhooks write billing documents, billing 0.17 needs no write rules at all. Still set `read` when customers sign in through your admin users collection.
+
 To let customers see their own payments, give `read` a rule that returns a query instead, for example on the customer relation you set in `customerRelationSlug`.
 
 Your checkout code creates payments with the Local API, which runs with full access. Provider webhooks, billing's own endpoints and the refund endpoint of this entry do too, so they keep working.
 
-The entry also protects orders when these rules are missing. It narrows the access rules of billing's payments and refunds collections, yours or billing's defaults, for every user who is not a shop admin (`isAdmin` of `payloadEcommerce`):
+The entry also protects orders when your rules let customers write, as billing 0.16's defaults and `isAdminCollectionUser` do. It narrows the access rules of billing's payments and refunds collections, yours or billing's defaults, for every user who is not a shop admin (`isAdmin` of `payloadEcommerce`):
 
 - **Payments.** Such a user may update or delete only payments without an `order`, and cannot create one with an `order`. A payment they duplicate never pays an order: depending on the Payload version, the copy has no `order` or the duplicate is refused with `403`.
 - **Refunds.** Such a user may update or delete only refunds of payments without an `order`, and cannot create or duplicate a refund of a payment that has one.
@@ -92,7 +105,7 @@ Because these are access rules, they hold for every way Payload offers to write.
 | Delete an order-linked payment | `DELETE /api/payments/:id`: `403` | `deletePayment`: error | through REST |
 | Delete order-linked payments by query | `DELETE /api/payments?where=…`: left out | none | through REST |
 | Create a refund of an order-linked payment | `POST /api/refunds`: `403` | `createRefund`: error | through REST |
-| Duplicate, update or delete such a refund | `POST …/duplicate`, `PATCH`, `DELETE` by id: `403`; by query: left out | `duplicateRefund`, `updateRefund`, `deleteRefund`: error | through REST |
+| Duplicate, update or delete such a refund | `POST …/duplicate`, `PATCH`, `DELETE` by id: `403`; by query: left out. Billing 0.17 refuses the copy of a `succeeded` refund with `400` first | `duplicateRefund`, `updateRefund`, `deleteRefund`: error | through REST |
 
 Billing's collections have no drafts, versions or trash, so there are no other write operations. Two hooks stay in place behind the access rules: a payment status change and a refund write by such a user, on anything linked to an order, are refused with a message that says why, and a payment change made by such a user never changes an order.
 
