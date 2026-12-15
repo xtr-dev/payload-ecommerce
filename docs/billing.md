@@ -139,8 +139,8 @@ The entry acts when a payment's `status` changes. It updates the order in the sa
 | `succeeded` | `pending` | `status: processing`, `paymentStatus: paid`. `paymentMethod` is the provider, `paymentId` the provider's payment id |
 | `succeeded` | any other status but `cancelled` | unchanged. The payment is kept, and a warning is logged |
 | `failed` or `canceled` | `pending` | `status: cancelled`, `paymentStatus: failed` |
-| `refunded` | paid (`paymentStatus: paid`) | `status: refunded`, `paymentStatus: refunded` |
-| `refunded` | `cancelled` | `paymentStatus: refunded`; `status` stays `cancelled` |
+| `refunded` | paid (`paymentStatus: paid`), also when it was cancelled | `status: refunded`, `paymentStatus: refunded` |
+| `refunded` | `cancelled`, and `paymentStatus` is not `paid` | `paymentStatus: refunded`; `status` stays `cancelled` |
 | `succeeded` | `cancelled` | unchanged, and the payment is refunded. See the next section |
 
 Any other change leaves the order alone. A partial refund (`partially_refunded`) does not change the order, because the plugin releases stock for whole orders only.
