@@ -1,5 +1,6 @@
 import type { Payment, RefundPaymentArgs } from '@xtr-dev/payload-billing'
 import type {
+  Access,
   CollectionAfterChangeHook,
   CollectionBeforeChangeHook,
   CollectionBeforeOperationHook,
@@ -10,6 +11,7 @@ import type {
   Payload,
   PayloadRequest,
   Plugin,
+  Where,
 } from 'payload'
 
 import { APIError } from 'payload'
@@ -174,7 +176,18 @@ const createMarkUntrustedWrites =
  * look paid, and a later cancel of the order would refund money that never arrived.
  */
 const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operation, originalDoc, req }) => {
-  if (!req.context[UNTRUSTED_PAYMENT_WRITE] || operation !== 'update') {
+  if (!req.context[UNTRUSTED_PAYMENT_WRITE]) {
+    return data
+  }
+  if (operation === 'create') {
+    // Payload 3.37 runs a duplicate's create access before it loads the source document and then
+    // copies the admin-only `order` field into the copy, so the create access cannot see it.
+    if (getRelationshipId((data as { order?: unknown }).order) !== undefined) {
+      throw new APIError('This payment belongs to an order; only shop admins can create or copy it.', 403)
+    }
+    return data
+  }
+  if (operation !== 'update') {
     return data
   }
   const before = originalDoc as (Payment & { order?: unknown }) | undefined
@@ -215,6 +228,79 @@ const createRefuseUntrustedRefund =
       throw new APIError('This refund is for a payment that belongs to an order; only shop admins can create or change it.', 403)
     }
     return data
+  }
+
+/** Payments that pay no order: the `order` field is absent (MongoDB) or empty. */
+const PAYMENT_WITHOUT_ORDER: Where = { or: [{ order: { exists: false } }, { order: { equals: null } }] }
+
+/** Refunds of payments that pay no order, through the refund's `payment` relationship. */
+const REFUND_WITHOUT_ORDER: Where = {
+  or: [{ 'payment.order': { exists: false } }, { 'payment.order': { equals: null } }],
+}
+
+/**
+ * Narrows a host's (or billing's) access function for users who are not shop admins: whatever it
+ * allows, they may only act on documents that `unlinked` matches. Payload applies an access result
+ * that is a query to every operation it guards (update and delete by id, by query, over REST,
+ * GraphQL and the admin panel), so this closes those operations as a class rather than one path at
+ * a time. Shop admins get the original result. A missing function means Payload's default, any
+ * signed-in user.
+ */
+const restrictToUnlinked =
+  (isAdmin: IsAdmin, original: Access | undefined, unlinked: Where): Access =>
+  async (args) => {
+    if (await isAdmin({ req: args.req })) {
+      return original ? original(args) : Boolean(args.req.user)
+    }
+    const result = original ? await original(args) : Boolean(args.req.user)
+    if (!result) {
+      return false
+    }
+    return result === true ? unlinked : { and: [result, unlinked] }
+  }
+
+/**
+ * Create access for refunds, for users who are not shop admins: whatever the original allows, not
+ * for a payment that pays an order. A create cannot be narrowed by a query, so the payment named
+ * in the data is read. Duplicating a refund is a create with the refund's data and is refused the
+ * same way.
+ */
+const createRefundCreateAccess =
+  (isAdmin: IsAdmin, original: Access | undefined, paymentsSlug: string): Access =>
+  async (args) => {
+    const result = original ? await original(args) : Boolean(args.req.user)
+    if (!result || (await isAdmin({ req: args.req }))) {
+      return result
+    }
+    const paymentId = getRelationshipId((args.data as { payment?: unknown } | undefined)?.payment)
+    if (paymentId === undefined) {
+      return result
+    }
+    const payment = (await args.req.payload.findByID({
+      collection: paymentsSlug,
+      depth: 0,
+      disableErrors: true,
+      id: paymentId,
+      overrideAccess: true,
+      req: args.req,
+    })) as null | { order?: unknown }
+    return getRelationshipId(payment?.order) === undefined ? result : false
+  }
+
+/**
+ * Create access for payments, for users who are not shop admins: whatever the original allows, not
+ * with an `order`. The field's own access already drops the value on a create, and the create
+ * itself is refused. On a duplicate in Payload 3.37 this sees no data; `refuseUntrustedStatusChange`
+ * refuses that copy.
+ */
+const createPaymentCreateAccess =
+  (isAdmin: IsAdmin, original: Access | undefined): Access =>
+  async (args) => {
+    const result = original ? await original(args) : Boolean(args.req.user)
+    if (!result || (await isAdmin({ req: args.req }))) {
+      return result
+    }
+    return getRelationshipId((args.data as { order?: unknown } | undefined)?.order) === undefined ? result : false
   }
 
 /**
@@ -508,6 +594,12 @@ export const ecommerceBilling =
         if (collection.slug === refundsSlug && enabled) {
           return {
             ...collection,
+            access: {
+              ...collection.access,
+              create: createRefundCreateAccess(isAdmin, collection.access?.create, paymentsSlug),
+              delete: restrictToUnlinked(isAdmin, collection.access?.delete, REFUND_WITHOUT_ORDER),
+              update: restrictToUnlinked(isAdmin, collection.access?.update, REFUND_WITHOUT_ORDER),
+            },
             hooks: {
               ...collection.hooks,
               // First, so that none of billing's own hooks acts on a refund that is refused.
@@ -519,6 +611,14 @@ export const ecommerceBilling =
         if (collection.slug === paymentsSlug) {
           return {
             ...collection,
+            access: enabled
+              ? {
+                  ...collection.access,
+                  create: createPaymentCreateAccess(isAdmin, collection.access?.create),
+                  delete: restrictToUnlinked(isAdmin, collection.access?.delete, PAYMENT_WITHOUT_ORDER),
+                  update: restrictToUnlinked(isAdmin, collection.access?.update, PAYMENT_WITHOUT_ORDER),
+                }
+              : collection.access,
             fields: [
               ...collection.fields,
               {

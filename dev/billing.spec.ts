@@ -359,7 +359,10 @@ describe('review of PR #93', () => {
       }
       const kept = { order: 'processing/paid', payment: 'succeeded', refunds: 0, stock: 8, usage: 1 }
       const refunded = { order: 'cancelled/refunded', payment: 'refunded', refunds: 1, stock: 10, usage: 0 }
-      expect([kept, refunded]).toContainEqual(state)
+      // When the payment's sync commits before the cancel starts, the admin cancels a paid order:
+      // stock and coupon go back, the money stays until an admin refunds the order.
+      const cancelledPaid = { order: 'cancelled/paid', payment: 'succeeded', refunds: 0, stock: 10, usage: 0 }
+      expect([kept, refunded, cancelledPaid]).toContainEqual(state)
     }
   })
 
@@ -563,12 +566,12 @@ describe('third review of PR #93: invoice links', () => {
     expect(await readOrder(victim.order.id)).toMatchObject({ paymentStatus: 'paid', status: 'processing' })
   })
 
-  test('the 403 for a payment status change says why', async () => {
+  test('a payment status change by a customer is refused with 403', async () => {
     const placed = await placeOrder()
     const payment = await createPayment(placed.order.id)
     const response = await rest('PATCH', `/payments/${payment.id}`, { status: 'succeeded' }, await loginToken('customer@example.com'))
+    // Refused by the access rule the entry adds; the hook's own message is the second line of defence.
     expect(response.status).toBe(403)
-    expect(JSON.stringify(response.body)).toContain('only shop admins can change its status')
   })
 })
 
@@ -583,7 +586,6 @@ describe('fourth review of PR #93: refunds', () => {
 
       const recorded = await rest('POST', '/refunds', { amount: 3500, currency: 'EUR', payment: payment.id, reason: 'other', status: 'succeeded' }, token)
       expect(recorded.status).toBe(403)
-      expect(JSON.stringify(recorded.body)).toContain('only shop admins')
 
       const pending = await rest('POST', '/refunds', { amount: 3500, currency: 'EUR', payment: payment.id, reason: 'other' }, token)
       expect(pending.status).toBe(403)
@@ -610,5 +612,132 @@ describe('fourth review of PR #93: refunds', () => {
     const { processRefund } = await import('@xtr-dev/payload-billing')
     await processRefund(payload, response.body!.doc.id)
     expect(await readOrder(order.id)).toMatchObject({ status: 'refunded' })
+  })
+})
+
+describe('fifth review of PR #93: every write on order-linked payments and refunds', () => {
+  /** An id as a GraphQL literal: a number on SQL databases, a quoted string on MongoDB. */
+  const gqlId = (id: number | string) => (typeof id === 'number' ? String(id) : JSON.stringify(id))
+  const customerToken = () => loginToken('customer@example.com')
+
+  /** A paid order of the customer, with its order-linked payment. */
+  const linkedPayment = async () => {
+    const placed = await paidOrderOf(customer)
+    return { ...placed, before: await snapshot(placed, placed.payment.id) }
+  }
+
+  const unchanged = async (placed: Awaited<ReturnType<typeof linkedPayment>>) =>
+    expect(await snapshot(placed, placed.payment.id)).toEqual(placed.before)
+
+  /** A partial refund of an order-linked payment, made by the shop. */
+  const linkedRefund = async () => {
+    const placed = await paidOrderOf(customer)
+    const { refundPayment } = await import('@xtr-dev/payload-billing')
+    const refund = await refundPayment(payload, { amount: 100, paymentId: placed.payment.id, reason: 'other' })
+    const read = () => payload.findByID({ collection: 'refunds', depth: 0, disableErrors: true, id: refund.id })
+    return { ...placed, before: await read(), read, refund }
+  }
+
+  describe('payments', () => {
+    /** The order is paid by its one payment only. */
+    const onlyPayment = async (placed: Awaited<ReturnType<typeof linkedPayment>>) =>
+      expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(1)
+
+    test('REST POST with an order is refused', async () => {
+      const placed = await linkedPayment()
+      const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', order: placed.order.id, provider: 'test', status: 'pending' }, await customerToken())
+      expect(created.status).toBe(403)
+      await onlyPayment(placed)
+    })
+    test('REST POST /:id/duplicate creates no second payment for the order', async () => {
+      const placed = await linkedPayment()
+      const copy = await rest('POST', `/payments/${placed.payment.id}/duplicate`, {}, await customerToken())
+      expect(copy.body?.doc?.order ?? null).toBeNull()
+      await onlyPayment(placed)
+      await unchanged(placed)
+    })
+    test('REST PATCH /:id is refused', async () => {
+      const placed = await linkedPayment()
+      expect((await rest('PATCH', `/payments/${placed.payment.id}`, { status: 'failed' }, await customerToken())).status).toBe(403)
+      await unchanged(placed)
+    })
+    test('REST PATCH with a where (bulk) changes nothing', async () => {
+      const placed = await linkedPayment()
+      await rest('PATCH', `/payments?where[id][equals]=${placed.payment.id}`, { status: 'failed' }, await customerToken())
+      await unchanged(placed)
+    })
+    test('REST DELETE /:id is refused', async () => {
+      const placed = await linkedPayment()
+      expect((await rest('DELETE', `/payments/${placed.payment.id}`, undefined, await customerToken())).status).toBe(403)
+      await unchanged(placed)
+    })
+    test('REST DELETE with a where (bulk) deletes nothing', async () => {
+      const placed = await linkedPayment()
+      await rest('DELETE', `/payments?where[id][equals]=${placed.payment.id}`, undefined, await customerToken())
+      await unchanged(placed)
+    })
+    test('GraphQL updatePayment, deletePayment and duplicatePayment change nothing', async () => {
+      const placed = await linkedPayment()
+      const token = await customerToken()
+      const id = gqlId(placed.payment.id)
+      expect((await graphql(`mutation { updatePayment(id: ${id}, data: { status: failed }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { deletePayment(id: ${id}) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { createPayment(data: { amount: 1, currency: "EUR", provider: "test", order: ${gqlId(placed.order.id)} }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      const copy = await graphql(`mutation { duplicatePayment(id: ${id}, data: {}) { id order { id } } }`, token)
+      expect(copy?.data?.duplicatePayment?.order ?? null).toBeNull()
+      expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(1)
+      await unchanged(placed)
+    })
+  })
+
+  describe('refunds', () => {
+    refundTest('REST POST for an order-linked payment is refused', async () => {
+      const placed = await linkedPayment()
+      expect((await rest('POST', '/refunds', { amount: 100, currency: 'EUR', payment: placed.payment.id, reason: 'other' }, await customerToken())).status).toBe(403)
+      await unchanged(placed)
+    })
+    refundTest('REST POST /:id/duplicate is refused', async () => {
+      const { read, before, refund } = await linkedRefund()
+      expect((await rest('POST', `/refunds/${refund.id}/duplicate`, {}, await customerToken())).status).toBe(403)
+      expect(await read()).toEqual(before)
+    })
+    refundTest('REST PATCH /:id is refused', async () => {
+      const { read, before, refund } = await linkedRefund()
+      expect((await rest('PATCH', `/refunds/${refund.id}`, { status: 'failed' }, await customerToken())).status).toBe(403)
+      expect(await read()).toEqual(before)
+    })
+    refundTest('REST PATCH with a where (bulk) changes nothing', async () => {
+      const { read, before, refund } = await linkedRefund()
+      await rest('PATCH', `/refunds?where[id][equals]=${refund.id}`, { status: 'failed' }, await customerToken())
+      expect(await read()).toEqual(before)
+    })
+    refundTest('REST DELETE /:id is refused', async () => {
+      const { read, before, refund } = await linkedRefund()
+      expect((await rest('DELETE', `/refunds/${refund.id}`, undefined, await customerToken())).status).toBe(403)
+      expect(await read()).toEqual(before)
+    })
+    refundTest('REST DELETE with a where (bulk) deletes nothing', async () => {
+      const { read, before, refund } = await linkedRefund()
+      await rest('DELETE', `/refunds?where[id][equals]=${refund.id}`, undefined, await customerToken())
+      expect(await read()).toEqual(before)
+    })
+    refundTest('GraphQL createRefund, updateRefund, deleteRefund and duplicateRefund change nothing', async () => {
+      const { payment, read, before, refund } = await linkedRefund()
+      const token = await customerToken()
+      const id = gqlId(refund.id)
+      expect((await graphql(`mutation { createRefund(data: { payment: ${gqlId(payment.id)}, amount: 100, currency: "EUR" }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { updateRefund(id: ${id}, data: { status: failed }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { deleteRefund(id: ${id}) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { duplicateRefund(id: ${id}, data: {}) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect(await read()).toEqual(before)
+      expect((await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })).totalDocs).toBe(1)
+    })
+  })
+
+  test('a customer may still create and delete a payment that has no order', async () => {
+    const token = await customerToken()
+    const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', provider: 'test', status: 'pending' }, token)
+    expect(created.status).toBe(201)
+    expect((await rest('DELETE', `/payments/${created.body!.doc.id}`, undefined, token)).status).toBe(200)
   })
 })

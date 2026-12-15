@@ -73,11 +73,26 @@ billingPlugin({
 
 Your checkout code creates payments with the Local API, which runs with full access. Provider webhooks, billing's own endpoints and the refund endpoint of this entry do too, so they keep working.
 
-The entry also protects orders when these rules are missing. The rules below apply to writes through REST, GraphQL, the admin panel and the Local API with `overrideAccess: false`, by a user who is not a shop admin (`isAdmin` of `payloadEcommerce`). Code that calls the Local API with full access (the default) is not affected.
+The entry also protects orders when these rules are missing. It narrows the access rules of billing's payments and refunds collections, yours or billing's defaults, for every user who is not a shop admin (`isAdmin` of `payloadEcommerce`):
 
-- **Payments.** Such a user cannot set or change a payment's `order` field: Payload leaves the field out of the write. Such a user also cannot change the `status` of a payment that pays an order. The write is refused with `403` and the message `This payment belongs to an order; only shop admins can change its status.` Any other payment change made that way does not change an order; the entry logs a warning instead.
+- **Payments.** Such a user may update or delete only payments without an `order`, and cannot create one with an `order`. A payment they duplicate never pays an order: depending on the Payload version, the copy has no `order` or the duplicate is refused with `403`.
+- **Refunds.** Such a user may update or delete only refunds of payments without an `order`, and cannot create or duplicate a refund of a payment that has one.
 - **Invoices.** The `order` field is the only link the entry follows. An invoice linked to a payment, or metadata on the payment, does not change which order the payment pays.
-- **Refunds.** Such a user cannot create or change a refund of a payment that pays an order, also not a `pending` one that billing's sweep would pay out. The write is refused with `403` and the message `This refund is for a payment that belongs to an order; only shop admins can create or change it.` Refund orders through the endpoint below instead.
+
+Because these are access rules, they hold for every way Payload offers to write. A refused write answers `403`, and a write by query (bulk) leaves the document out. Code that calls the Local API with full access (the default), such as your checkout, provider webhooks, billing's own endpoints and the refund endpoint below, is not affected.
+
+| Operation | REST | GraphQL | Admin panel |
+| --- | --- | --- | --- |
+| Create a payment with an `order` | `POST /api/payments`: `403` | `createPayment`: error | through REST |
+| Duplicate an order-linked payment | `POST /api/payments/:id/duplicate`: the copy has no `order`, or `403` | `duplicatePayment`: the same | through REST |
+| Update an order-linked payment | `PATCH /api/payments/:id`: `403` | `updatePayment`: error | through REST |
+| Update order-linked payments by query | `PATCH /api/payments?where=…`: left out | none | through REST |
+| Delete an order-linked payment | `DELETE /api/payments/:id`: `403` | `deletePayment`: error | through REST |
+| Delete order-linked payments by query | `DELETE /api/payments?where=…`: left out | none | through REST |
+| Create a refund of an order-linked payment | `POST /api/refunds`: `403` | `createRefund`: error | through REST |
+| Duplicate, update or delete such a refund | `POST …/duplicate`, `PATCH`, `DELETE` by id: `403`; by query: left out | `duplicateRefund`, `updateRefund`, `deleteRefund`: error | through REST |
+
+Billing's collections have no drafts, versions or trash, so there are no other write operations. Two hooks stay in place behind the access rules: a payment status change and a refund write by such a user, on anything linked to an order, are refused with a message that says why, and a payment change made by such a user never changes an order.
 
 Payments, invoices and refunds that have nothing to do with an order are left to billing's own access rules.
 
