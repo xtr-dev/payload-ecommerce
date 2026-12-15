@@ -164,7 +164,7 @@ To return the money, refund the order after you cancel it:
 - In the admin panel, open the order and select **Refund order** in the sidebar.
 - From code or another system, call `POST /api/orders/:id/refund`, described below.
 
-The payment then becomes `refunded`, and the order's `paymentStatus` becomes `refunded`. The order stays `cancelled`.
+When the refund succeeds, the payment becomes `refunded`, and the order's status and `paymentStatus` both become `refunded`.
 
 ## Refund an order
 

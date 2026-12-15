@@ -756,6 +756,6 @@ describe('a paid order that an admin cancels', () => {
     expect(refunded.body.refunds).toHaveLength(1)
     const after = await payload.findByID({ collection: 'payments', depth: 0, id: payment.id })
     expect(after.status).toBe('refunded')
-    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'refunded', status: 'cancelled' })
+    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'refunded', status: 'refunded' })
   })
 })
