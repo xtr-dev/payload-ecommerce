@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.11.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.10.0...v0.11.0) - 2026-12-15
+
+### Features
+- optional billing entry for payments and refunds ([#93](https://github.com/xtr-dev/payload-ecommerce/issues/93)) ([4b782e0](https://github.com/xtr-dev/payload-ecommerce/commit/4b782e0ffbc024e893621ca31c5246bba8403e2c))
+
+### Fixes
+- **billing:** show Refund order on a cancelled order that is still paid ([#101](https://github.com/xtr-dev/payload-ecommerce/issues/101)) ([241fac4](https://github.com/xtr-dev/payload-ecommerce/commit/241fac47cdbf2bee2b97d52c323e53323410dc9b))
+- **billing:** close writes on order-linked payments and refunds through access ([#100](https://github.com/xtr-dev/payload-ecommerce/issues/100)) ([05fedc9](https://github.com/xtr-dev/payload-ecommerce/commit/05fedc99f2c763e20854987dadbd280836af8df4))
+- **billing:** refuse untrusted refunds of payments that pay an order ([#99](https://github.com/xtr-dev/payload-ecommerce/issues/99)) ([aad2a95](https://github.com/xtr-dev/payload-ecommerce/commit/aad2a9594c0f045742ad833fdb915b38469cf5ef))
+- **billing:** follow only the payment's order field, not its invoice ([#98](https://github.com/xtr-dev/payload-ecommerce/issues/98)) ([15dedd7](https://github.com/xtr-dev/payload-ecommerce/commit/15dedd736c0bc6bafce77c3ac88f47c9a665a249))
+- **billing:** treat REST, GraphQL and admin-panel payment writes as untrusted ([#97](https://github.com/xtr-dev/payload-ecommerce/issues/97)) ([07c1f2c](https://github.com/xtr-dev/payload-ecommerce/commit/07c1f2cb3bc2aa0e75b5ad996d5508553de6f19b))
+- **billing:** order races and access gaps found in review ([#96](https://github.com/xtr-dev/payload-ecommerce/issues/96)) ([84bee91](https://github.com/xtr-dev/payload-ecommerce/commit/84bee915f38ddd307a2279338dd914b042e0707e))
+
+### Other
+- **billing:** restrict reads and explain rights of billing staff ([#102](https://github.com/xtr-dev/payload-ecommerce/issues/102)) ([3e9185f](https://github.com/xtr-dev/payload-ecommerce/commit/3e9185f7eecf2395833afbd0d92111d070df7c99))
+- point self-referencing links at the sections that hold the content ([#95](https://github.com/xtr-dev/payload-ecommerce/issues/95)) ([cf254b7](https://github.com/xtr-dev/payload-ecommerce/commit/cf254b7c4cd6cb42ae1d00aee8ee1f733837c858))
+- plainer wording, shorter paragraphs, no contractions ([#94](https://github.com/xtr-dev/payload-ecommerce/issues/94)) ([b979314](https://github.com/xtr-dev/payload-ecommerce/commit/b979314dc980387f44a65061ca718c54dfa1b518))
+- add a Works with section to the README ([#92](https://github.com/xtr-dev/payload-ecommerce/issues/92)) ([a2b82b8](https://github.com/xtr-dev/payload-ecommerce/commit/a2b82b863a3ba7bd2c1d35225f464ca08b3f73ff))
+- link the Kiln live demo and move README detail into docs pages ([#91](https://github.com/xtr-dev/payload-ecommerce/issues/91)) ([49307d2](https://github.com/xtr-dev/payload-ecommerce/commit/49307d2635211e085ffb00e3fc9ed42a573bac18))
+
 ## [0.10.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.9.0...v0.10.0) - 2026-12-14
 
 ### Breaking

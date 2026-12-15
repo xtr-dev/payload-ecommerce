@@ -3,6 +3,128 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.11.0",
+      "date": "2026-12-15",
+      "commit": "3e9185f",
+      "breaking": false,
+      "groups": {
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "optional billing entry for payments and refunds (#93)",
+            "commit": "4b782e0",
+            "hash": "4b782e0ffbc024e893621ca31c5246bba8403e2c",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": "billing",
+            "description": "show Refund order on a cancelled order that is still paid (#101)",
+            "commit": "241fac4",
+            "hash": "241fac47cdbf2bee2b97d52c323e53323410dc9b",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": "billing",
+            "description": "close writes on order-linked payments and refunds through access (#100)",
+            "commit": "05fedc9",
+            "hash": "05fedc99f2c763e20854987dadbd280836af8df4",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": "billing",
+            "description": "refuse untrusted refunds of payments that pay an order (#99)",
+            "commit": "aad2a95",
+            "hash": "aad2a9594c0f045742ad833fdb915b38469cf5ef",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": "billing",
+            "description": "follow only the payment's order field, not its invoice (#98)",
+            "commit": "15dedd7",
+            "hash": "15dedd736c0bc6bafce77c3ac88f47c9a665a249",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": "billing",
+            "description": "treat REST, GraphQL and admin-panel payment writes as untrusted (#97)",
+            "commit": "07c1f2c",
+            "hash": "07c1f2cb3bc2aa0e75b5ad996d5508553de6f19b",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": "billing",
+            "description": "order races and access gaps found in review (#96)",
+            "commit": "84bee91",
+            "hash": "84bee915f38ddd307a2279338dd914b042e0707e",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": "billing",
+            "description": "restrict reads and explain rights of billing staff (#102)",
+            "commit": "3e9185f",
+            "hash": "3e9185f7eecf2395833afbd0d92111d070df7c99",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "point self-referencing links at the sections that hold the content (#95)",
+            "commit": "cf254b7",
+            "hash": "cf254b7c4cd6cb42ae1d00aee8ee1f733837c858",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "plainer wording, shorter paragraphs, no contractions (#94)",
+            "commit": "b979314",
+            "hash": "b979314dc980387f44a65061ca718c54dfa1b518",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "add a Works with section to the README (#92)",
+            "commit": "a2b82b8",
+            "hash": "a2b82b863a3ba7bd2c1d35225f464ca08b3f73ff",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "link the Kiln live demo and move README detail into docs pages (#91)",
+            "commit": "49307d2",
+            "hash": "49307d2635211e085ffb00e3fc9ed42a573bac18",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.10.0",
       "date": "2026-12-14",
       "commit": "6843184",
@@ -660,36 +782,6 @@
             "description": "keep variant names and text ids inside their SQL literals, and a refused statement from ending its transaction (#34)",
             "commit": "4e70302",
             "hash": "4e70302ac57b2bedad739f8f50145273f45d761d",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.3.1",
-      "date": "2026-12-10",
-      "commit": "15a9f2f",
-      "breaking": false,
-      "groups": {
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "product search no longer fails on Postgres (#32)",
-            "commit": "9079907",
-            "hash": "9079907d6a0214d2bbdc63d3a0370705864ea107",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "other": [
-          {
-            "type": "ci",
-            "scope": null,
-            "description": "run the integration tests on Postgres (#33)",
-            "commit": "15a9f2f",
-            "hash": "15a9f2fb5645139e28f25765b45ad0a69172ad01",
             "breaking": false,
             "notes": []
           }
