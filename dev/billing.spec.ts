@@ -636,15 +636,21 @@ describe('fifth review of PR #93: every write on order-linked payments and refun
   }
 
   describe('payments', () => {
-    test('REST POST with an order: the payment is stored without the order', async () => {
-      const { order } = await linkedPayment()
-      const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', order: order.id, provider: 'test', status: 'pending' }, await customerToken())
-      expect(created.body?.doc?.order ?? null).toBeNull()
+    /** The order is paid by its one payment only. */
+    const onlyPayment = async (placed: Awaited<ReturnType<typeof linkedPayment>>) =>
+      expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(1)
+
+    test('REST POST with an order is refused', async () => {
+      const placed = await linkedPayment()
+      const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', order: placed.order.id, provider: 'test', status: 'pending' }, await customerToken())
+      expect(created.status).toBe(403)
+      await onlyPayment(placed)
     })
-    test('REST POST /:id/duplicate: the copy has no order', async () => {
+    test('REST POST /:id/duplicate creates no second payment for the order', async () => {
       const placed = await linkedPayment()
       const copy = await rest('POST', `/payments/${placed.payment.id}/duplicate`, {}, await customerToken())
       expect(copy.body?.doc?.order ?? null).toBeNull()
+      await onlyPayment(placed)
       await unchanged(placed)
     })
     test('REST PATCH /:id is refused', async () => {
@@ -673,8 +679,10 @@ describe('fifth review of PR #93: every write on order-linked payments and refun
       const id = gqlId(placed.payment.id)
       expect((await graphql(`mutation { updatePayment(id: ${id}, data: { status: failed }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
       expect((await graphql(`mutation { deletePayment(id: ${id}) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { createPayment(data: { amount: 1, currency: "EUR", provider: "test", order: ${gqlId(placed.order.id)} }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
       const copy = await graphql(`mutation { duplicatePayment(id: ${id}, data: {}) { id order { id } } }`, token)
       expect(copy?.data?.duplicatePayment?.order ?? null).toBeNull()
+      expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(1)
       await unchanged(placed)
     })
   })

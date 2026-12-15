@@ -75,7 +75,7 @@ Your checkout code creates payments with the Local API, which runs with full acc
 
 The entry also protects orders when these rules are missing. It narrows the access rules of billing's payments and refunds collections, yours or billing's defaults, for every user who is not a shop admin (`isAdmin` of `payloadEcommerce`):
 
-- **Payments.** Such a user may update or delete only payments without an `order`, and cannot set or change the `order` field. A payment they create or duplicate therefore never pays an order.
+- **Payments.** Such a user may update or delete only payments without an `order`, and cannot create one with an `order`. A payment they duplicate never pays an order: the copy has no `order`, or the duplicate is refused.
 - **Refunds.** Such a user may update or delete only refunds of payments without an `order`, and cannot create or duplicate a refund of a payment that has one.
 - **Invoices.** The `order` field is the only link the entry follows. An invoice linked to a payment, or metadata on the payment, does not change which order the payment pays.
 
@@ -83,8 +83,8 @@ Because these are access rules, they hold for every way Payload offers to write.
 
 | Operation | REST | GraphQL | Admin panel |
 | --- | --- | --- | --- |
-| Create a payment with an `order` | `POST /api/payments`: stored without the `order` | `createPayment`: the same | through REST |
-| Duplicate an order-linked payment | `POST /api/payments/:id/duplicate`: the copy has no `order` | `duplicatePayment`: the same | through REST |
+| Create a payment with an `order` | `POST /api/payments`: `403` | `createPayment`: error | through REST |
+| Duplicate an order-linked payment | `POST /api/payments/:id/duplicate`: the copy has no `order`, or `403` | `duplicatePayment`: the same | through REST |
 | Update an order-linked payment | `PATCH /api/payments/:id`: `403` | `updatePayment`: error | through REST |
 | Update order-linked payments by query | `PATCH /api/payments?where=…`: left out | none | through REST |
 | Delete an order-linked payment | `DELETE /api/payments/:id`: `403` | `deletePayment`: error | through REST |

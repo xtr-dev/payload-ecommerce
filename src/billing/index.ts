@@ -277,6 +277,21 @@ const createRefundCreateAccess =
   }
 
 /**
+ * Create access for payments, for users who are not shop admins: whatever the original allows, not
+ * with an `order`. The field's own access already drops the value on a create, but Payload 3.37
+ * copies it on a duplicate, so the create itself is refused.
+ */
+const createPaymentCreateAccess =
+  (isAdmin: IsAdmin, original: Access | undefined): Access =>
+  async (args) => {
+    const result = original ? await original(args) : Boolean(args.req.user)
+    if (!result || (await isAdmin({ req: args.req }))) {
+      return result
+    }
+    return getRelationshipId((args.data as { order?: unknown } | undefined)?.order) === undefined ? result : false
+  }
+
+/**
  * Applies a payment's status change to the order in its `order` field, inside the request that
  * changed the payment (provider webhook, test provider callback, refund), so the order update
  * shares its transaction. Stock and coupon use follow the order's `status`, through the orders
@@ -584,11 +599,10 @@ export const ecommerceBilling =
         if (collection.slug === paymentsSlug) {
           return {
             ...collection,
-            // Creating needs no narrowing: the `order` field is admin-only, so a payment someone
-            // else creates (or duplicates) never pays an order.
             access: enabled
               ? {
                   ...collection.access,
+                  create: createPaymentCreateAccess(isAdmin, collection.access?.create),
                   delete: restrictToUnlinked(isAdmin, collection.access?.delete, PAYMENT_WITHOUT_ORDER),
                   update: restrictToUnlinked(isAdmin, collection.access?.update, PAYMENT_WITHOUT_ORDER),
                 }
