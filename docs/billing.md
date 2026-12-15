@@ -56,20 +56,22 @@ The entry adds:
 > [!WARNING]
 > Billing lets every user of your admin users collection create and update payments, invoices and refunds by default. When your customers sign in through that same collection, a customer could mark a payment `succeeded`, or record a refund that no provider paid. Give billing's three collections access rules of your own.
 
-Restrict writes to billing's collections to admins:
+Billing also lets every signed-in user read every payment, invoice and refund by default, so a customer can see other customers' payments. Restrict reads and writes to admins:
 
 ```typescript
 const adminOnly = ({ req }) => req.user?.role === 'admin'
-const adminWrites = { create: adminOnly, update: adminOnly, delete: adminOnly }
+const adminOnlyAccess = { read: adminOnly, create: adminOnly, update: adminOnly, delete: adminOnly }
 
 billingPlugin({
   collections: {
-    payments: { access: adminWrites },
-    invoices: { access: adminWrites },
-    refunds: { access: adminWrites },
+    payments: { access: adminOnlyAccess },
+    invoices: { access: adminOnlyAccess },
+    refunds: { access: adminOnlyAccess },
   },
 })
 ```
+
+To let customers see their own payments, give `read` a rule that returns a query instead, for example on the customer relation you set in `customerRelationSlug`.
 
 Your checkout code creates payments with the Local API, which runs with full access. Provider webhooks, billing's own endpoints and the refund endpoint of this entry do too, so they keep working.
 
@@ -95,6 +97,16 @@ Because these are access rules, they hold for every way Payload offers to write.
 Billing's collections have no drafts, versions or trash, so there are no other write operations. Two hooks stay in place behind the access rules: a payment status change and a refund write by such a user, on anything linked to an order, are refused with a message that says why, and a payment change made by such a user never changes an order.
 
 Payments, invoices and refunds that have nothing to do with an order are left to billing's own access rules.
+
+### Billing staff who are not shop admins
+
+The narrowing applies to everyone the `isAdmin` option of `payloadEcommerce` does not accept, also to staff your billing access rules let in. Such staff:
+
+- keep reading every payment, invoice and refund that your `read` rules allow;
+- can still create, change and delete payments and refunds that have no `order`;
+- can only read payments that pay an order, and the refunds of those payments.
+
+To let such staff manage order payments, accept them in `isAdmin` of `payloadEcommerce`, which makes them shop admins everywhere in the plugin. To let them refund orders without other admin rights, accept them in the `access` option of `ecommerceBilling` instead; the refund endpoint and the **Refund order** button then work for them.
 
 ## Pay for an order
 
