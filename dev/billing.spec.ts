@@ -386,7 +386,7 @@ describe('review of PR #93', () => {
     expect(await stockOf(victim.product.id)).toBe(8)
   })
 
-  // Blocking 3: with billing's default access a customer marked their own payment succeeded.
+  // Blocking 3: with billing 0.16's default access a customer marked their own payment succeeded.
   test('a customer who marks their own payment succeeded does not make the order paid', async () => {
     const placed = await placeOrder()
     await payload.update({ collection: 'orders', data: { user: customer.id }, id: placed.order.id })
@@ -697,9 +697,13 @@ describe('fifth review of PR #93: every write on order-linked payments and refun
       await unchanged(placed)
     })
     refundTest('REST POST /:id/duplicate is refused', async () => {
-      const { read, before, refund } = await linkedRefund()
-      expect((await rest('POST', `/refunds/${refund.id}/duplicate`, {}, await customerToken())).status).toBe(403)
+      const { payment, read, before, refund } = await linkedRefund()
+      // The copy carries the refund's `succeeded` status, which billing 0.17 refuses from an API
+      // caller with a 400 while it validates the data. That comes before the entry's own check
+      // (403), which `REST POST for an order-linked payment is refused` covers.
+      expect((await rest('POST', `/refunds/${refund.id}/duplicate`, {}, await customerToken())).status).toBe(400)
       expect(await read()).toEqual(before)
+      expect((await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })).totalDocs).toBe(1)
     })
     refundTest('REST PATCH /:id is refused', async () => {
       const { read, before, refund } = await linkedRefund()

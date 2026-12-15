@@ -171,9 +171,11 @@ const createMarkUntrustedWrites =
 /**
  * Refuses a change of `status` on a payment that pays an order, by a request that
  * `createMarkUntrustedWrites` marked. Without this, a customer who may update their own payments
- * (billing's default access lets every user of the admin users collection) could store `succeeded`
- * on a payment that was never paid. The order sync would ignore it, but the payment would still
- * look paid, and a later cancel of the order would refund money that never arrived.
+ * could store `succeeded` on a payment that was never paid. The order sync would ignore it, but
+ * the payment would still look paid, and a later cancel of the order would refund money that
+ * never arrived. Billing 0.17 refuses API writes until the host sets `access`, so a customer gets
+ * here on billing 0.16, whose default let every user of the admin users collection write, or on a
+ * host that gives them write access, for example with billing's `isAdminCollectionUser`.
  */
 const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operation, originalDoc, req }) => {
   if (!req.context[UNTRUSTED_PAYMENT_WRITE]) {
@@ -201,10 +203,11 @@ const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operati
 /**
  * Refuses a create or update of a refund, by a request that `createMarkUntrustedWrites` marked,
  * when the refunded payment pays an order. Billing applies a refund to its payment with full
- * access, so a refund a customer records (billing's default access lets every user of the admin
- * users collection create one) would make the payment `refunded`, the order `refunded` and its
- * stock go back on sale, while no money moves. A `pending` refund would be paid out by billing's
- * sweep. Shop admins and code with full access, such as the refund endpoint, are not affected.
+ * access, so a refund a customer records would make the payment `refunded`, the order `refunded`
+ * and its stock go back on sale, while no money moves. A `pending` refund would be paid out by
+ * billing's sweep. A customer gets here on billing 0.16, whose default let every user of the admin
+ * users collection create refunds, or on a billing 0.17 host whose `access` lets them. Shop admins
+ * and code with full access, such as the refund endpoint, are not affected.
  */
 const createRefuseUntrustedRefund =
   (paymentsSlug: string): CollectionBeforeChangeHook =>
