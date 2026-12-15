@@ -155,6 +155,17 @@ The refund starts after the payment's new status is committed, never inside the 
 
 The refund uses the idempotency key `late-payment-<payment id>`, so a webhook that arrives twice refunds once. A refund that fails is logged as an error. Retry it from the payment in the admin panel.
 
+## Cancel a paid order
+
+Cancelling an order that is paid does not refund it by itself. The order gives back its stock and coupon use, but its `paymentStatus` stays `paid` and the money stays with the provider.
+
+To return the money, refund the order after you cancel it:
+
+- In the admin panel, open the order and select **Refund order** in the sidebar.
+- From code or another system, call `POST /api/orders/:id/refund`, described below.
+
+When the refund succeeds, the payment becomes `refunded`, and the order's status and `paymentStatus` both become `refunded`.
+
 ## Refund an order
 
 `POST /api/orders/:id/refund` refunds every paid payment of the order, each for what is left of it, through billing's `refundPayment`. An order usually has one. When the refunds succeed the payments become `refunded`, and the order becomes `refunded` and gives back its stock and coupon use.
@@ -183,7 +194,7 @@ A refund that failed does not block a new one. When the refund under a key had f
 
 ### The Refund order button
 
-On a paid order that is not cancelled or refunded, the sidebar shows **Refund order** to users who may refund it. The button asks the endpoint first: `GET /api/orders/:id/refund` answers `{ "allowed": true }` or `{ "allowed": false }`, decided by the same `access` rule. The button asks for confirmation, calls the endpoint and reloads the page.
+On an order whose `paymentStatus` is `paid`, also a cancelled one, the sidebar shows **Refund order** to users who may refund it. The button asks the endpoint first: `GET /api/orders/:id/refund` answers `{ "allowed": true }` or `{ "allowed": false }`, decided by the same `access` rule. The button asks for confirmation, calls the endpoint and reloads the page.
 
 ### Who may refund
 

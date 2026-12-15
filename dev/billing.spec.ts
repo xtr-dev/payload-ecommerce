@@ -741,3 +741,21 @@ describe('fifth review of PR #93: every write on order-linked payments and refun
     expect((await rest('DELETE', `/payments/${created.body!.doc.id}`, undefined, token)).status).toBe(200)
   })
 })
+
+describe('a paid order that an admin cancels', () => {
+  refundTest('keeps its money until the order is refunded, and then can be refunded', async () => {
+    const { order, payment } = await paidOrder()
+    await payload.update({ collection: 'orders', data: { status: 'cancelled' }, id: order.id, overrideAccess: false, user: admin })
+    // Cancelling alone refunds nothing.
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'paid', status: 'cancelled' })
+    expect((await payload.count({ collection: 'refunds', where: { payment: { equals: payment.id } } })).totalDocs).toBe(0)
+
+    const refunded = await callRefund(order.id, admin)
+    expect(refunded.status).toBe(200)
+    expect(refunded.body.refunds).toHaveLength(1)
+    const after = await payload.findByID({ collection: 'payments', depth: 0, id: payment.id })
+    expect(after.status).toBe('refunded')
+    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'refunded', status: 'refunded' })
+  })
+})
