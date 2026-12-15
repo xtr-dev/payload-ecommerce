@@ -75,7 +75,7 @@ Your checkout code creates payments with the Local API, which runs with full acc
 
 The entry also protects orders when these rules are missing. It narrows the access rules of billing's payments and refunds collections, yours or billing's defaults, for every user who is not a shop admin (`isAdmin` of `payloadEcommerce`):
 
-- **Payments.** Such a user may update or delete only payments without an `order`, and cannot create one with an `order`. A payment they duplicate never pays an order: the copy has no `order`, or the duplicate is refused.
+- **Payments.** Such a user may update or delete only payments without an `order`, and cannot create one with an `order`. A payment they duplicate never pays an order: depending on the Payload version, the copy has no `order` or the duplicate is refused with `403`.
 - **Refunds.** Such a user may update or delete only refunds of payments without an `order`, and cannot create or duplicate a refund of a payment that has one.
 - **Invoices.** The `order` field is the only link the entry follows. An invoice linked to a payment, or metadata on the payment, does not change which order the payment pays.
 

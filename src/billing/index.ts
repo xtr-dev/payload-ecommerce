@@ -176,7 +176,18 @@ const createMarkUntrustedWrites =
  * look paid, and a later cancel of the order would refund money that never arrived.
  */
 const refuseUntrustedStatusChange: CollectionBeforeChangeHook = ({ data, operation, originalDoc, req }) => {
-  if (!req.context[UNTRUSTED_PAYMENT_WRITE] || operation !== 'update') {
+  if (!req.context[UNTRUSTED_PAYMENT_WRITE]) {
+    return data
+  }
+  if (operation === 'create') {
+    // Payload 3.37 runs a duplicate's create access before it loads the source document and then
+    // copies the admin-only `order` field into the copy, so the create access cannot see it.
+    if (getRelationshipId((data as { order?: unknown }).order) !== undefined) {
+      throw new APIError('This payment belongs to an order; only shop admins can create or copy it.', 403)
+    }
+    return data
+  }
+  if (operation !== 'update') {
     return data
   }
   const before = originalDoc as (Payment & { order?: unknown }) | undefined
@@ -278,8 +289,9 @@ const createRefundCreateAccess =
 
 /**
  * Create access for payments, for users who are not shop admins: whatever the original allows, not
- * with an `order`. The field's own access already drops the value on a create, but Payload 3.37
- * copies it on a duplicate, so the create itself is refused.
+ * with an `order`. The field's own access already drops the value on a create, and the create
+ * itself is refused. On a duplicate in Payload 3.37 this sees no data; `refuseUntrustedStatusChange`
+ * refuses that copy.
  */
 const createPaymentCreateAccess =
   (isAdmin: IsAdmin, original: Access | undefined): Access =>
