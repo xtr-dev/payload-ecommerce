@@ -359,7 +359,10 @@ describe('review of PR #93', () => {
       }
       const kept = { order: 'processing/paid', payment: 'succeeded', refunds: 0, stock: 8, usage: 1 }
       const refunded = { order: 'cancelled/refunded', payment: 'refunded', refunds: 1, stock: 10, usage: 0 }
-      expect([kept, refunded]).toContainEqual(state)
+      // When the payment's sync commits before the cancel starts, the admin cancels a paid order:
+      // stock and coupon go back, the money stays until an admin refunds the order.
+      const cancelledPaid = { order: 'cancelled/paid', payment: 'succeeded', refunds: 0, stock: 10, usage: 0 }
+      expect([kept, refunded, cancelledPaid]).toContainEqual(state)
     }
   })
 
