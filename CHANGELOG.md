@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.1](https://github.com/xtr-dev/payload-ecommerce/compare/v0.11.0...v0.11.1) - 2026-12-16
+
+### Fixes
+- allow @xtr-dev/payload-billing 0.18 ([#108](https://github.com/xtr-dev/payload-ecommerce/issues/108)) ([e3f5f37](https://github.com/xtr-dev/payload-ecommerce/commit/e3f5f37e04253d648315d965cf8fe8e9ad0d77cd))
+
+### Other
+- pin the upgrade test to the v1 tag of the shared workflows ([#107](https://github.com/xtr-dev/payload-ecommerce/issues/107)) ([73b410e](https://github.com/xtr-dev/payload-ecommerce/commit/73b410e7d925bd238394198d5d728a3ef08de9ce))
+- run the shared upgrade test ([#106](https://github.com/xtr-dev/payload-ecommerce/issues/106)) ([2ee122d](https://github.com/xtr-dev/payload-ecommerce/commit/2ee122d889499b4cd1bbe47e0453e9e83cf8f068))
+- **deps-dev:** force mongodb 7.10.0 and bson 7.3.4 in the dev tree ([#105](https://github.com/xtr-dev/payload-ecommerce/issues/105)) ([11794a7](https://github.com/xtr-dev/payload-ecommerce/commit/11794a75dafa284bc12c3f61e15e6d76c556ed0a))
+- **billing:** test against billing 0.17 and describe its access default ([#104](https://github.com/xtr-dev/payload-ecommerce/issues/104)) ([85a5e18](https://github.com/xtr-dev/payload-ecommerce/commit/85a5e1848667e6d3e791092c0f8646064d7ede0c))
+- **billing:** say when a refund leaves a cancelled order cancelled ([#103](https://github.com/xtr-dev/payload-ecommerce/issues/103)) ([885f327](https://github.com/xtr-dev/payload-ecommerce/commit/885f327868c8b4e0d7c9817b537da9fd583e28e2))
+
 ## [0.11.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.10.0...v0.11.0) - 2026-12-15
 
 ### Features

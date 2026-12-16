@@ -3,6 +3,72 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.11.1",
+      "date": "2026-12-16",
+      "commit": "e3f5f37",
+      "breaking": false,
+      "groups": {
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "allow @xtr-dev/payload-billing 0.18 (#108)",
+            "commit": "e3f5f37",
+            "hash": "e3f5f37e04253d648315d965cf8fe8e9ad0d77cd",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "ci",
+            "scope": null,
+            "description": "pin the upgrade test to the v1 tag of the shared workflows (#107)",
+            "commit": "73b410e",
+            "hash": "73b410e7d925bd238394198d5d728a3ef08de9ce",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "test",
+            "scope": null,
+            "description": "run the shared upgrade test (#106)",
+            "commit": "2ee122d",
+            "hash": "2ee122d889499b4cd1bbe47e0453e9e83cf8f068",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "build",
+            "scope": "deps-dev",
+            "description": "force mongodb 7.10.0 and bson 7.3.4 in the dev tree (#105)",
+            "commit": "11794a7",
+            "hash": "11794a75dafa284bc12c3f61e15e6d76c556ed0a",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "chore",
+            "scope": "billing",
+            "description": "test against billing 0.17 and describe its access default (#104)",
+            "commit": "85a5e18",
+            "hash": "85a5e1848667e6d3e791092c0f8646064d7ede0c",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": "billing",
+            "description": "say when a refund leaves a cancelled order cancelled (#103)",
+            "commit": "885f327",
+            "hash": "885f327868c8b4e0d7c9817b537da9fd583e28e2",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.11.0",
       "date": "2026-12-15",
       "commit": "3e9185f",
@@ -763,25 +829,6 @@
             "description": "rewrite the README around a working quick start, with reference tables, payments and security sections (#36)",
             "commit": "0f42930",
             "hash": "0f4293033080935212f2b3b3561c8de9dba82606",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.3.2",
-      "date": "2026-12-11",
-      "commit": "4e70302",
-      "breaking": false,
-      "groups": {
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": "atomic",
-            "description": "keep variant names and text ids inside their SQL literals, and a refused statement from ending its transaction (#34)",
-            "commit": "4e70302",
-            "hash": "4e70302ac57b2bedad739f8f50145273f45d761d",
             "breaking": false,
             "notes": []
           }
