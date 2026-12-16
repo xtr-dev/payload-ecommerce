@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.11.0
 
 - **New, optional: the `@xtr-dev/payload-ecommerce/billing` entry** connects the shop to `@xtr-dev/payload-billing`. Nothing changes for a host that does not import it. See [Payments and refunds with payload-billing](docs/billing.md).
   - The package now lists `@xtr-dev/payload-billing` (`>=0.16.0 <0.18.0`), `@payloadcms/ui` and `react` as optional peer dependencies. They are not installed for you. If your project has an older `@xtr-dev/payload-billing`, npm reports a peer dependency conflict (`ERESOLVE`) on install. Upgrade billing to 0.16 or later, or install with `--legacy-peer-deps` while you stay on the older billing.
