@@ -58,6 +58,7 @@
     "test:pack": "pnpm build && sh scripts/verify-packed-exports.sh",
     "test:types": "pnpm build:types && tsc -p dev/type-tests/default-slugs && tsc -p dev/type-tests/renamed-slugs",
     "typecheck": "tsc --noEmit && pnpm test:types && pnpm typecheck:dev && pnpm typecheck:specs",
+    "test:upgrade": "pnpm build && node upgrade-test/run.mjs",
     "typecheck:dev": "pnpm build:types && tsc -p dev/tsconfig.typecheck.json",
     "typecheck:specs": "tsc -p dev/tsconfig.specs.json"
   },
