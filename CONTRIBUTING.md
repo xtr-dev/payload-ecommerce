@@ -22,6 +22,7 @@ pnpm test           # integration tests (vitest) on a temporary SQLite database
 pnpm test:mongo     # the same tests on a MongoDB replica set, in memory unless DATABASE_URI names one
 pnpm test:postgres  # the same tests on a Postgres server, see below
 pnpm test:pack      # build, pack and import every published export
+pnpm test:upgrade   # build, then upgrade a database that a published version filled, see below
 ```
 
 `pnpm test:coverage` runs the integration tests with a coverage report for `src/`.
@@ -41,6 +42,25 @@ docker run --rm -d --name ecommerce-test-postgres -e POSTGRES_PASSWORD=postgres 
 DATABASE_URI=postgres://postgres:postgres@127.0.0.1:5432/postgres pnpm test:postgres
 docker stop ecommerce-test-postgres
 ```
+
+### Upgrade test
+
+`pnpm test:upgrade` installs a host application with a published version of the plugin (the latest, and 0.6.1), creates the schema and stores data with it, installs this build in its place and upgrades the database. Then it does the upgrade a second time, which must find nothing left to do. The other tests start on empty databases and cannot show a migration that fails on what an earlier version stored.
+
+The runner is shared by the xtr-dev plugins. [Its README](https://github.com/xtr-dev/.github/blob/main/upgrade-test/README.md) describes the phases of a run and the files a plugin supplies. `upgrade-test/run.mjs` downloads it, so the test needs the network: for the runner, and for the npm registry.
+
+```bash
+pnpm test:upgrade                              # SQLite, with migrations and with schema push
+pnpm test:upgrade --mode migrations            # one mode: migrations or push
+pnpm test:upgrade --from 0.6.1                 # one version of upgrade-test/config.json
+DATABASE_ADAPTER=mongodb pnpm test:upgrade     # starts an in-memory replica set
+DATABASE_ADAPTER=postgres pnpm test:upgrade    # starts a Postgres container with Docker
+DATABASE_ADAPTER=postgres DATABASE_URI=postgres://postgres:postgres@127.0.0.1:5432/postgres pnpm test:upgrade
+```
+
+With `DATABASE_URI` the test creates databases of its own on that server, named `upgrade_test_…`, and drops them when it is done. A failure names the phase it happened in, for example `seed`, `upgrade-schema` or `assert`.
+
+What this plugin supplies is in `upgrade-test/`: `config.json` lists the databases and the versions to upgrade from, `seed.mjs` runs with the old version and stores a small shop (categories, products, coupons, carts and orders in several states), and `assert.mjs` runs with this build, reads every seeded document back, places an order and writes to each collection. `steps.mjs` hands the runner `backfillProductDescriptionText`: 0.6.1 is in the list because it is the last version that stored products without `descriptionText`, so that the step has work to do. The test fails when a product with a description has no copy after the step, or when a second run of the step writes a product. When a change alters what the plugin stores, add a document of the old shape to the seed and a check to the assertions.
 
 ## Pull requests
 
