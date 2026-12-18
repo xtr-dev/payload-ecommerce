@@ -221,10 +221,9 @@ describe('a host with a localized description', () => {
   })
 })
 
-// Not on Postgres: Payload names the enum of the drafts' `_status` column like the enum
-// of the plugin's `status` field (`enum_products_status`), so no product can be saved
-// there when drafts are on, with or without the plain-text copy.
-describe.skipIf(process.env.DATABASE_ADAPTER === 'postgres')('a host with drafts on products', () => {
+// Also on Postgres: the drafts' `_status` column gets Payload's enum `enum_products_status`,
+// so the plugin's `status` field names its own enum (`enum_products_product_status`).
+describe('a host with drafts on products', () => {
   const getPayload = usePayload('drafts')
 
   beforeAll(async () => {

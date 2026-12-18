@@ -49,7 +49,7 @@ The checkout claim on a cart and the release of a cancelled order are statements
 - The error is thrown while the config is built, and again when Payload initializes, before your own `onInit`, for drafts that a plugin listed later turned on.
 - It is thrown for the carts collection, and for the orders collection unless the plugin is `disabled`.
 - Remove `versions.drafts` from that collection. `versions: true` and `versions: { maxPerDoc }` keep a history without drafts and are accepted.
-- Products, categories and coupons are not claimed on, so drafts on them are not refused. The plugin's tests do not run with drafts on those collections.
+- Products, categories and coupons are not claimed on, so drafts on them are not refused. The plugin's tests run with drafts on products, on every database. They do not run with drafts on categories or coupons.
 
 ## Startup warning on databases without transactions
 
