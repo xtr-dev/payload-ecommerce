@@ -5025,6 +5025,9 @@ describe('Ecommerce Plugin integration tests', () => {
         ['Boxed', 1, 0],
         ['Signed', 1, 4],
       ])
+      // Both shared lines ask for more than they can have next to the other one, so neither
+      // is available, although each fits in the 5 on its own.
+      expect(cart.items.map((line) => line.availability)).toEqual(['insufficient_stock', 'insufficient_stock', 'available'])
       expect((await checkout(cart.id)).rejection).toMatchObject({ type: 'stock', available: 5, requested: 6 })
 
       // At the maximum of each line the order is accepted.
@@ -5035,6 +5038,7 @@ describe('Ecommerce Plugin integration tests', () => {
         ['Boxed', 1, 1],
         ['Signed', 4, 4],
       ])
+      expect(cart.items.map((line) => line.availability)).toEqual(['available', 'available', 'available'])
       const { order } = await checkout(cart.id)
       expect(order?.items.map((line: any) => line.quantity)).toEqual([4, 1, 4])
     })

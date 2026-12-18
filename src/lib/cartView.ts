@@ -18,9 +18,11 @@ import { getRelationshipId } from './relationships.js'
 /**
  * Whether a cart line can be ordered as it stands:
  *
- * - `available`: the product is for sale and there is stock for the line's quantity (or
- *   the line draws from no stock number).
- * - `insufficient_stock`: there is stock, but less than the line's quantity.
+ * - `available`: the product is for sale and there is stock for the line's quantity next
+ *   to what the other lines of the cart take from the same stock number (or the line
+ *   draws from no stock number).
+ * - `insufficient_stock`: there is stock, but less than the line's quantity once the
+ *   other lines that draw from the same stock number have their share.
  * - `out_of_stock`: there is no stock at all.
  * - `unavailable`: the product no longer exists, is not for sale (its status is not
  *   `active`, or the caller may not read it), or no longer has the line's variant.
@@ -327,11 +329,16 @@ const toCartViewLine = (
   }
 
   const target = resolveStockTarget(product, variantName)
+  // An order adds up every line that draws from the same stock number, so a line can only
+  // have what the other lines of the cart leave of it. Comparing the line's quantity with
+  // the whole stock would call a line available that the order then refuses, and that
+  // `maxQuantity` (which does subtract the other lines) already reports as too large.
+  const leftForThisLine = roundQuantity(target.available - claimedByOtherLines)
   const availability: CartLineAvailability = !target.tracked
     ? 'available'
     : target.available <= 0
       ? 'out_of_stock'
-      : target.available < quantity
+      : leftForThisLine < quantity
         ? 'insufficient_stock'
         : 'available'
   const unitPrice = resolveUnitPrice(product, variantName)
