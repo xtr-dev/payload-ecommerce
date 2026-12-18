@@ -4425,7 +4425,7 @@ describe('Ecommerce Plugin integration tests', () => {
         const ecommerce = getEcommerce(payload)
 
         for (const status of ['draft', 'archived']) {
-          const hidden = await createVariantProduct({ price: 777, status, variants: [] })
+          const hidden = await createVariantProduct({ price: 777.25, status, variants: [] })
 
           const created = await rest('POST', 'carts', {
             body: { items: [{ product: hidden.id, quantity: 1 }], user: carol.id },
@@ -4437,8 +4437,10 @@ describe('Ecommerce Plugin integration tests', () => {
             reason: 'product_unavailable',
             product: hidden.id,
           })
-          // Neither the price nor the title of a product the customer cannot read leaks.
-          expect(JSON.stringify(created.json)).not.toContain('777')
+          // Neither the price nor the title of a product the customer cannot read leaks. The
+          // price has a fraction so that it cannot occur by chance in a generated id, which
+          // the body does contain (a MongoDB ObjectId is hexadecimal and has no dot).
+          expect(JSON.stringify(created.json)).not.toContain('777.25')
           expect(JSON.stringify(created.json)).not.toContain(hidden.title)
 
           const patched = await rest('PATCH', `carts/${aliceCart.id}`, {
@@ -4446,7 +4448,7 @@ describe('Ecommerce Plugin integration tests', () => {
             user: alice,
           })
           expect(patched.status, status).toBe(400)
-          expect(JSON.stringify(patched.json)).not.toContain('777')
+          expect(JSON.stringify(patched.json)).not.toContain('777.25')
 
           const rejection = await ecommerce.cart
             .addToCart({ productId: hidden.id, quantity: 1, sessionId: sessionOf(`hidden-${status}`) })
