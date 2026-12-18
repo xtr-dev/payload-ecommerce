@@ -63,7 +63,7 @@
     "typecheck:specs": "tsc -p dev/tsconfig.specs.json"
   },
   "dependencies": {
-    "@xtr-dev/payload-tx": "^0.2.0"
+    "@xtr-dev/payload-tx": "^0.3.0"
   },
   "devDependencies": {
     "@payloadcms/db-mongodb": "3.96.0",
