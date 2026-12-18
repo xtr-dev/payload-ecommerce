@@ -62,6 +62,15 @@ export interface GetProductsParams extends ProductStatusOptions {
   search?: string
   limit?: number
   page?: number
+  /**
+   * The field to sort by, passed on to Payload's `sort` (for example `'price'`, or
+   * `'-createdAt'` for newest first). Payload's default order when left out. The sort
+   * applies before paging, so a host can page through a sorted catalogue. Check a value
+   * that comes from a request against the fields you mean to offer before passing it on.
+   */
+  sort?: string | string[]
+  /** How deep relationships are populated. 2 when left out. */
+  depth?: number
 }
 
 export interface InventoryOptions {
@@ -355,7 +364,18 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
   }
 
   const getProducts = async (params: GetProductsParams = {}) => {
-    const { allowAnyStatus, category, status, minPrice, maxPrice, search, limit = 10, page = 1 } = params
+    const {
+      allowAnyStatus,
+      category,
+      depth = 2,
+      status,
+      minPrice,
+      maxPrice,
+      search,
+      limit = 10,
+      page = 1,
+      sort,
+    } = params
 
     // Compared with the boolean itself, never by truthiness: the parameters of a listing
     // route often come from a query string, where every value is text.
@@ -396,7 +416,8 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
       where: searched,
       limit,
       page,
-      depth: 2,
+      depth,
+      sort,
     })
   }
 

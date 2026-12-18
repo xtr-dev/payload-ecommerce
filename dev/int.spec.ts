@@ -5395,6 +5395,25 @@ describe('Ecommerce Plugin integration tests', () => {
       ])
     })
 
+    test('getProducts sorts by the given field and reads at the given depth', async () => {
+      const { products } = getEcommerce(payload)
+
+      const byPrice = await products.getProducts({ search: run, sort: 'price' })
+      expect(byPrice.docs.map((doc: any) => doc.title)).toEqual([mug.title, shirt.title])
+      const byPriceDescending = await products.getProducts({ search: run, sort: '-price' })
+      expect(byPriceDescending.docs.map((doc: any) => doc.title)).toEqual([shirt.title, mug.title])
+
+      // The sort applies before paging, so page 2 of one holds the second product.
+      const second = await products.getProducts({ limit: 1, page: 2, search: run, sort: 'price' })
+      expect(second.docs.map((doc: any) => doc.title)).toEqual([shirt.title])
+
+      // depth 0 leaves relationships as ids; the default (2) populates them.
+      const flat = await products.getProducts({ depth: 0, search: run, sort: '-price' })
+      expect(flat.docs[0].categories).toEqual([category.id])
+      const populated = await products.getProducts({ search: run, sort: '-price' })
+      expect((populated.docs[0].categories as any[])[0]).toMatchObject({ id: category.id })
+    })
+
     // What a listing route does that passes its query string on: `?status=draft`, and
     // `?status=draft&allowAnyStatus=true`, whose values are all text.
     test('getProducts refuses a status other than active that comes without the flag set to true', async () => {
