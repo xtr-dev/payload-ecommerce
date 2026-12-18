@@ -123,8 +123,8 @@ interface CartViewVariant {
 
 | `availability` | Meaning |
 | --- | --- |
-| `available` | The product is for sale and there is stock for the line's quantity, or the line draws from no stock number |
-| `insufficient_stock` | There is stock, but less than the line's quantity |
+| `available` | The product is for sale and there is stock for the line's quantity, or the line draws from no stock number. Other lines of the cart that draw from the same stock number take their share first |
+| `insufficient_stock` | There is stock, but less than the line's quantity once the other lines that draw from the same stock number have their share |
 | `out_of_stock` | There is no stock |
 | `unavailable` | The product was deleted, is not `active`, cannot be read by the user the helpers run as, or no longer has the line's variant |
 | `variant_required` | The product is for sale and has variants, and the line names none. Not given with the option `allowLinesWithoutVariant: true` |
