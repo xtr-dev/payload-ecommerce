@@ -62,6 +62,10 @@ With `DATABASE_URI` the test creates databases of its own on that server, named 
 
 What this plugin supplies is in `upgrade-test/`: `config.json` lists the databases and the versions to upgrade from, `seed.mjs` runs with the old version and stores a small shop (categories, products, coupons, carts and orders in several states), and `assert.mjs` runs with this build, reads every seeded document back, places an order and writes to each collection. `steps.mjs` hands the runner `backfillProductDescriptionText`: 0.6.1 is in the list because it is the last version that stored products without `descriptionText`, so that the step has work to do. The test fails when a product with a description has no copy after the step, or when a second run of the step writes a product. When a change alters what the plugin stores, add a document of the old shape to the seed and a check to the assertions.
 
+## Documentation style
+
+Write the README, the pages in `docs/` and code comments by [DOCS-STYLE.md](https://github.com/xtr-dev/.github/blob/main/DOCS-STYLE.md), the writing rule for all xtr-dev plugins. Run its checklist before you merge a documentation change and before every release.
+
 ## Pull requests
 
 - Give the pull request a [conventional commit](https://www.conventionalcommits.org) title (`fix: ...`, `feat: ...`, `docs: ...`). The changelog is generated from these titles.
