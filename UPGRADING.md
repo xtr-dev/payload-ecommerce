@@ -6,6 +6,12 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 
 ## Unreleased
 
+- **Four fields are no longer required: the order `total`, `status` and `paymentStatus`, and the coupon `status`.** The plugin computes the total on every save and gives the three status fields a default value. A direct `payload.create` can now leave them out.
+  - Generated types: run `payload generate:types`. The four fields become optional and can be `null`, for example `total?: number | null`. Code that reads them, also from the results of `getEcommerce` helpers, may now need a fallback such as `order.total ?? 0`. TypeScript shows where.
+  - Postgres and SQLite: the columns lose `NOT NULL`. Create and run a migration (`payload migrate:create`, `payload migrate`). With `push` this happens at startup. MongoDB needs nothing.
+  - Stored documents do not change.
+  - With `disabled: true` the plugin computes no total. An order created there without a `total` now has none, where Payload refused it before.
+
 - **A percentage coupon with a `value` above 100 is refused.** Creating one, or saving an existing one, now fails with a validation error on `value`. Such a coupon took off the whole subtotal.
   - What to do: look for stored coupons with `type` `percentage` and `value` above 100, and correct them. Until then, any update of such a coupon is refused, also one from your own code.
 

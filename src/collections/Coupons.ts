@@ -151,7 +151,6 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
         },
       ],
       defaultValue: 'active',
-      required: true,
       admin: {
         position: 'sidebar',
       },

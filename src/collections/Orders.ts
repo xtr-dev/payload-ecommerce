@@ -320,7 +320,6 @@ export const createOrders = (
     {
       name: 'total',
       type: 'number',
-      required: true,
       min: 0,
       admin: {
         description: 'Calculated on save: subtotal − discount + tax + shipping',
@@ -357,7 +356,6 @@ export const createOrders = (
         },
       ],
       defaultValue: 'pending',
-      required: true,
       admin: {
         position: 'sidebar',
       },
@@ -384,7 +382,6 @@ export const createOrders = (
         },
       ],
       defaultValue: 'pending',
-      required: true,
       admin: {
         position: 'sidebar',
       },

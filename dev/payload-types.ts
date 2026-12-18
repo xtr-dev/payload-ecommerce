@@ -322,9 +322,9 @@ export interface Order {
   /**
    * Calculated on save: subtotal − discount + tax + shipping
    */
-  total: number;
-  status: 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
-  paymentStatus: 'pending' | 'paid' | 'failed' | 'refunded';
+  total?: number | null;
+  status?: ('pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'refunded') | null;
+  paymentStatus?: ('pending' | 'paid' | 'failed' | 'refunded') | null;
   paymentMethod?: string | null;
   /**
    * Payment gateway transaction ID
@@ -420,7 +420,7 @@ export interface Coupon {
    * End date
    */
   validUntil?: string | null;
-  status: 'active' | 'inactive' | 'expired';
+  status?: ('active' | 'inactive' | 'expired') | null;
   /**
    * Specific products this coupon applies to (empty = all products)
    */
