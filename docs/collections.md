@@ -131,7 +131,7 @@ The rows of `items` have an `id`, as the rows of every Payload array field do. W
 | `code` | text, required, unique | Stored trimmed and in upper case. Customers can enter it in any case |
 | `description` | textarea | Internal |
 | `type` | `percentage` \| `fixed` \| `freeShipping`, default `percentage` | |
-| `value` | number, min 0 | The percentage (10 for 10%) or the fixed amount. Not used for free shipping |
+| `value` | number, min 0 | The percentage (10 for 10%) or the fixed amount. A percentage above 100 is refused. Not used for free shipping |
 | `maxDiscount` | number, min 0 | Cap on a percentage discount |
 | `minPurchase` | number, min 0 | Minimum order subtotal |
 | `usageLimit` | number, min 0 | Total uses. 0 or empty means no limit |

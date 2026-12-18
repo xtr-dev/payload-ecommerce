@@ -196,6 +196,20 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
           }
         }
 
+        // A percentage above 100 would take more than the whole subtotal. The discount is
+        // capped at the subtotal, so such a coupon silently makes the order free; it is
+        // almost always a typo (150 for 15). On an update `data` holds the stored type and
+        // value, so switching a fixed coupon of more than 100 to a percentage is refused too.
+        if (data.type === 'percentage' && typeof data.value === 'number' && data.value > 100) {
+          const message = 'A percentage coupon takes at most 100'
+          const error = new ValidationError(
+            { collection: collection.slug, errors: [{ message, path: 'value' }] },
+            req.t,
+          )
+          error.message = message
+          throw error
+        }
+
         if (data.validFrom && data.validUntil) {
           const validFrom = new Date(data.validFrom)
           const validUntil = new Date(data.validUntil)

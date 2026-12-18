@@ -4,6 +4,11 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **A percentage coupon with a `value` above 100 is refused.** Creating one, or saving an existing one, now fails with a validation error on `value`. Such a coupon took off the whole subtotal.
+  - What to do: look for stored coupons with `type` `percentage` and `value` above 100, and correct them. Until then, any update of such a coupon is refused, also one from your own code.
+
 ## 0.11.0
 
 - **New, optional: the `@xtr-dev/payload-ecommerce/billing` entry** connects the shop to `@xtr-dev/payload-billing`. Nothing changes for a host that does not import it. See [Payments and refunds with payload-billing](docs/billing.md).

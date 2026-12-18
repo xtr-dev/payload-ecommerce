@@ -3018,6 +3018,47 @@ describe('Ecommerce Plugin integration tests', () => {
       })
     })
 
+    describe('percentage coupon values', () => {
+      const couponCode = (name: string) => `PERCENT${name}${run.replace(/\D/g, '')}`
+      const fieldErrorsOf = (json: any): Array<{ message: string; path: string }> => json.errors[0].data.errors
+
+      test('a percentage above 100 is refused with a validation error on value', async () => {
+        const created = await rest('POST', 'coupons', {
+          body: { code: couponCode('CREATE'), type: 'percentage', value: 150 },
+          user: admin,
+        })
+
+        expect(created.status).toBe(400)
+        expect(fieldErrorsOf(created.json)).toEqual([
+          { message: expect.stringMatching(/percentage.*at most 100/i), path: 'value' },
+        ])
+        expect(
+          (await payload.find({ collection: 'coupons', where: { code: { equals: couponCode('CREATE') } } })).totalDocs,
+        ).toBe(0)
+      })
+
+      test('switching a fixed coupon above 100 to percentage is refused, and 100 is accepted', async () => {
+        const coupon = await payload.create({
+          collection: 'coupons',
+          data: { code: couponCode('SWITCH'), type: 'fixed', value: 150 },
+        })
+
+        await expect(
+          payload.update({ id: coupon.id, collection: 'coupons', data: { type: 'percentage' } }),
+        ).rejects.toMatchObject({
+          name: 'ValidationError',
+          message: expect.stringMatching(/percentage.*at most 100/i),
+          status: 400,
+        })
+
+        const full = await rest('POST', 'coupons', {
+          body: { code: couponCode('FULL'), type: 'percentage', value: 100 },
+          user: admin,
+        })
+        expect(full.status).toBe(201)
+      })
+    })
+
     // The fields below are kept by the plugin. An admin, who may write every other field of
     // these collections, must not be able to set them through the API either: the values
     // decide whether stock and coupon uses are given back and what a customer is charged.
