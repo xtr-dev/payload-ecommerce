@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.12.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.11.1...v0.12.0) - 2026-12-18
+
+### Features
+- add sort and depth options to getProducts ([#112](https://github.com/xtr-dev/payload-ecommerce/issues/112)) ([67189f8](https://github.com/xtr-dev/payload-ecommerce/commit/67189f8ab84058409b4cfec716e0f8dffefe902a))
+
+### Fixes
+- count other cart lines on the same stock in a line's availability ([#113](https://github.com/xtr-dev/payload-ecommerce/issues/113)) ([c9b6d84](https://github.com/xtr-dev/payload-ecommerce/commit/c9b6d842cafe7c318bb1ea08bc14cc112ed6a5be))
+- refuse a percentage coupon above 100 ([#110](https://github.com/xtr-dev/payload-ecommerce/issues/110)) ([ea96bcd](https://github.com/xtr-dev/payload-ecommerce/commit/ea96bcd23da5065e25799730134c4872b7953fec))
+
+### Other
+- **deps:** move @xtr-dev/payload-tx to ^0.3.0 ([#114](https://github.com/xtr-dev/payload-ecommerce/issues/114)) ([ed9a1c5](https://github.com/xtr-dev/payload-ecommerce/commit/ed9a1c59f60d65192014d16fe53851217713a182))
+- stop the hidden-price check from matching a generated id ([#111](https://github.com/xtr-dev/payload-ecommerce/issues/111)) ([749f934](https://github.com/xtr-dev/payload-ecommerce/commit/749f9347c8b4514a31b93394486bfbd760603cd8))
+- name the 0.11.0 section in the upgrade guide ([#109](https://github.com/xtr-dev/payload-ecommerce/issues/109)) ([97bdf75](https://github.com/xtr-dev/payload-ecommerce/commit/97bdf75cc61793177fd87179e8aa27dcf8ee9545))
+
 ## [0.11.1](https://github.com/xtr-dev/payload-ecommerce/compare/v0.11.0...v0.11.1) - 2026-12-16
 
 ### Fixes

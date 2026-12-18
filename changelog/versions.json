@@ -3,6 +3,74 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.12.0",
+      "date": "2026-12-18",
+      "commit": "ed9a1c5",
+      "breaking": false,
+      "groups": {
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "add sort and depth options to getProducts (#112)",
+            "commit": "67189f8",
+            "hash": "67189f8ab84058409b4cfec716e0f8dffefe902a",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "count other cart lines on the same stock in a line's availability (#113)",
+            "commit": "c9b6d84",
+            "hash": "c9b6d842cafe7c318bb1ea08bc14cc112ed6a5be",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "refuse a percentage coupon above 100 (#110)",
+            "commit": "ea96bcd",
+            "hash": "ea96bcd23da5065e25799730134c4872b7953fec",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "chore",
+            "scope": "deps",
+            "description": "move @xtr-dev/payload-tx to ^0.3.0 (#114)",
+            "commit": "ed9a1c5",
+            "hash": "ed9a1c59f60d65192014d16fe53851217713a182",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "test",
+            "scope": null,
+            "description": "stop the hidden-price check from matching a generated id (#111)",
+            "commit": "749f934",
+            "hash": "749f9347c8b4514a31b93394486bfbd760603cd8",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "name the 0.11.0 section in the upgrade guide (#109)",
+            "commit": "97bdf75",
+            "hash": "97bdf75cc61793177fd87179e8aa27dcf8ee9545",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.11.1",
       "date": "2026-12-16",
       "commit": "e3f5f37",
@@ -705,130 +773,6 @@
             "description": "README touch-ups from the confirming review (#44)",
             "commit": "4208725",
             "hash": "4208725d37d7af88c443e11a7e156baaa5d6dc1c",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.4.0",
-      "date": "2026-12-11",
-      "commit": "b706b39",
-      "breaking": true,
-      "groups": {
-        "breaking": [
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "createOrderFromCart claims the cart, so a second call for the same cart creates no second order (#42)",
-            "commit": "8890ccb",
-            "hash": "8890ccb3b66e3e47f1623e5af04cd36500c7c8e7",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "order helpers return customer-facing fields only, and cart helpers can check the cart's owner (#40)",
-            "commit": "da3fd47",
-            "hash": "da3fd47d0f0463389c6bf5c1da73a6cd5570b74d",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal (#38)",
-            "commit": "7b6bdca",
-            "hash": "7b6bdca146423842853519cc6c3c28376a498c15",
-            "breaking": true,
-            "notes": []
-          }
-        ],
-        "features": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "use @xtr-dev/payload-tx for transaction handling and warn at startup when the database has no transactions (#35)",
-            "commit": "b9f847e",
-            "hash": "b9f847e1f72f167c7f391b22077d961256ac3883",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "createOrderFromCart claims the cart, so a second call for the same cart creates no second order (#42)",
-            "commit": "8890ccb",
-            "hash": "8890ccb3b66e3e47f1623e5af04cd36500c7c8e7",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "order helpers return customer-facing fields only, and cart helpers can check the cart's owner (#40)",
-            "commit": "da3fd47",
-            "hash": "da3fd47d0f0463389c6bf5c1da73a6cd5570b74d",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "createOrderFromCart rejects a subtotal that differs from the cart lines, and a discount is capped at the subtotal (#38)",
-            "commit": "7b6bdca",
-            "hash": "7b6bdca146423842853519cc6c3c28376a498c15",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "refuse cart and order lines for a variant the product does not have, and inactive products in carts and at checkout (#37)",
-            "commit": "c7bf552",
-            "hash": "c7bf552a7bd710f61fde66a3b300d5b64abb33e5",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "other": [
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "name the upgrade notes for 0.4.0 (#43)",
-            "commit": "b706b39",
-            "hash": "b706b3919e7c32afadb9449b9ddbb1697ef0e59e",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "make the README quick start safe for customer accounts, add concepts and a helper list (#41)",
-            "commit": "82ff019",
-            "hash": "82ff019c8376f28fe0ac527c67f6483b61c95ec5",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "shorten the README, add a secure checkout example and move the reference tables to docs/ (#39)",
-            "commit": "e06b23a",
-            "hash": "e06b23ad3512f92f4ff5abac1f30aae0fe075956",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "rewrite the README around a working quick start, with reference tables, payments and security sections (#36)",
-            "commit": "0f42930",
-            "hash": "0f4293033080935212f2b3b3561c8de9dba82606",
             "breaking": false,
             "notes": []
           }
