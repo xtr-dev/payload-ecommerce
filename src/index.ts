@@ -124,7 +124,7 @@ export type {
 } from './lib/orders.js'
 export type { OrderLineImage, OrderLineProduct, OrderResult } from './lib/orderResult.js'
 export { matchesOrderAccessToken } from './lib/orderAccessToken.js'
-export type { GetProductsParams, InventoryOptions, ProductHelpers, ProductStatusOptions } from './lib/products.js'
+export type { CheckLineOptions, GetProductsParams, InventoryOptions, ProductHelpers, ProductStatusOptions } from './lib/products.js'
 export { isSameCartLine } from './lib/cart.js'
 export { getRelationshipId, isSameDocument } from './lib/relationships.js'
 export type { DocumentId } from './lib/relationships.js'

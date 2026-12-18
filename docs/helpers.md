@@ -402,8 +402,20 @@ The result types are exported as `CouponPreview` and `ApplyCouponResult`, and th
 | `getProduct` | `(id: Id, { allowAnyStatus? }?)`. An id, not a slug | The product, depth 2. Only an `active` product, unless `allowAnyStatus` is `true` | `NotFound` when no product has the id, and, without `allowAnyStatus: true`, when the product is a draft or archived. The two cannot be told apart |
 | `getProducts` | `({ category?: Id, status?, allowAnyStatus?, minPrice?, maxPrice?, search?, limit = 10, page = 1, sort?, depth = 2 })` | A page of products (`docs`, `totalDocs`, ...). Only `active` ones. With `allowAnyStatus: true`, `status` selects `draft`, `active` or `archived`. `sort` is passed to Payload (`'price'`, `'-createdAt'`) and applies before paging. `depth` sets how deep relationships are populated | `getProducts: products with status "draft" are only returned with allowAnyStatus: true. ...` for a `status` other than `active` without `allowAnyStatus: true` |
 | `checkInventory` | `(productId: Id, quantity: number, variant?: string, { req }?)` | `{ available: boolean, quantity: number }`. `quantity` is the units in stock: the variant's own number when it has one, else the product's `inventory.quantity`, and `Infinity` when the line draws from no stock number. The quantity asked for is compared as given, also when it is a fraction | `Product not found: <id>` |
+| `checkLine` | `(productId: Id, variant?: string, { quantity?, req }?)` | The rejection `addToCart` would give a new line, or `null` when it would take the line. Reasons: `product_unavailable`, `variant_required` (with `variantChoices`), `unknown_variant`, and `invalid_quantity` when `quantity` is given. Writes nothing and does not check stock | Nothing for a missing product: that is `product_unavailable` |
 | `reduceInventory` | `(productId, quantity, variant?, { req }?)` | The product. Takes units out of stock in one atomic step. Does nothing when the line draws from no stock number | `Not enough stock for "<title>": <n> requested, <m> available`, `Product not found: <id>`, `reduceInventory: quantity <n> is not valid, …` for a quantity a line could not have |
 | `restoreInventory` | `(productId, quantity, variant?, { req }?)` | The product. Puts units back. Does nothing when the line draws from no stock number | `Product not found: <id>`, `restoreInventory: quantity <n> is not valid, …` |
+
+`checkInventory` does not check the line itself. For a product with variants, a line without a variant or with an unknown one reads the product's own stock, which is often 0. Call `checkLine` first, and ask for the stock only when it returns `null`:
+
+```ts
+const { products } = getEcommerce(payload)
+const rejection = await products.checkLine(productId, variant, { quantity })
+if (rejection) {
+  return rejection // for example, ask the customer to choose a variant
+}
+const stock = await products.checkInventory(productId, quantity, variant)
+```
 
 To find a product by slug, use `payload.find({ collection: 'products', where: { slug: { equals: slug } } })`.
 

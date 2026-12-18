@@ -17,6 +17,7 @@ import { buildProductSearchWhere } from './productSearch.js'
 import type { MaxQuantityRule } from './quantity.js'
 import {
   describeQuantityRule,
+  findQuantityProblem,
   getAllowFractionalQuantities,
   getMaxQuantityRule,
   isValidQuantity,
@@ -76,6 +77,16 @@ export interface GetProductsParams extends ProductStatusOptions {
 export interface InventoryOptions {
   /** Request whose transaction the stock read and write should run in. */
   req?: PayloadRequest
+}
+
+/** The last argument of `checkLine`. */
+export interface CheckLineOptions extends InventoryOptions {
+  /**
+   * The quantity of the line. When given, a quantity the shop does not sell in is refused
+   * with `invalid_quantity`. The stock is never compared with it: `checkInventory` does
+   * that.
+   */
+  quantity?: number
 }
 
 export interface StockTarget {
@@ -296,6 +307,22 @@ export interface ProductHelpers<TProduct = UntypedDocument> {
     options?: InventoryOptions,
   ) => Promise<{ available: boolean; quantity: number }>
   /**
+   * Tells whether `addToCart` would refuse a new line for `productId` in `variant`, without
+   * writing anything. Returns the rejection it would give, or `null` when it would take
+   * the line:
+   *
+   * - `product_unavailable`: no product has this id, or its status is not `active`.
+   * - `variant_required`: the product has variants and `variant` is empty, unless the shop
+   *   runs with `allowLinesWithoutVariant`. The rejection lists the variants to choose from.
+   * - `unknown_variant`: the product has no variant with exactly this name.
+   * - `invalid_quantity`: only when `options.quantity` is given and is not a quantity the
+   *   shop sells in.
+   *
+   * The stock is not checked. Call this before `checkInventory`, which reports the
+   * product's own stock for a line that names no variant or an unknown one.
+   */
+  checkLine: (productId: DocumentId, variant?: string, options?: CheckLineOptions) => Promise<LineOrderRejection | null>
+  /**
    * Returns the product with its relationships populated (depth 2). Throws Payload's
    * `NotFound` when it does not exist, and also when its status is not `active`, unless
    * `allowAnyStatus: true` is passed (see `ProductStatusOptions`).
@@ -469,6 +496,30 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
   }
 
   /**
+   * The refusal `addToCart` would give a new line, through the same checks as the carts
+   * hook (`findLineProblem`, `findQuantityProblem`). A product that cannot be read, also
+   * for an id that is not valid for the database, is unavailable, as it is for a cart.
+   */
+  const checkLine = async (
+    productId: DocumentId,
+    variant?: string,
+    options: CheckLineOptions = {},
+  ): Promise<LineOrderRejection | null> => {
+    const id = productIdOf(productId)
+    const product = await payload
+      .findByID({ ...trusted, id, collection: productsSlug, depth: 0, disableErrors: true, req: options.req ?? trusted.req })
+      .catch(() => null)
+
+    const problem =
+      findLineProblem(product, id, variant, { requireActive: true, variantRule: getVariantRule(payload) }) ??
+      (options.quantity === undefined
+        ? undefined
+        : findQuantityProblem(id, variant, options.quantity, getAllowFractionalQuantities(payload)))
+
+    return problem?.rejection ?? null
+  }
+
+  /**
    * Takes `quantity` units out of stock in one atomic step (see `adjustStock`) and returns
    * the product. Throws when fewer units are left, leaving the stock untouched. Does
    * nothing for a line that draws from no stock number.
@@ -535,6 +586,7 @@ export const createProductHelpers = <TProduct = UntypedDocument>(
     getProduct,
     getProducts,
     checkInventory,
+    checkLine,
     reduceInventory,
     restoreInventory,
   }

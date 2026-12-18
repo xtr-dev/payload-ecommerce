@@ -8,6 +8,7 @@ import type {
   CartView,
   CartViewProduct,
   CartViewVariant,
+  CheckLineOptions,
   CouponPreview,
   CouponRefusalReason,
   CouponType,
@@ -15,6 +16,7 @@ import type {
   DocumentId,
   EcommerceHelpers,
   InventoryOptions,
+  LineOrderRejection,
   OrderLineImage,
   OrderLineProduct,
   OrderResult,
@@ -71,6 +73,8 @@ expectTrue<Equal<Argument<typeof ecommerce.cart.removeFromCart>, RemoveFromCartP
 expectTrue<Equal<Argument<typeof ecommerce.orders.createOrderFromCart>, CreateOrderFromCartParams>>()
 expectTrue<Equal<Argument<typeof ecommerce.orders.updateOrderStatus>, UpdateOrderStatusParams>>()
 expectTrue<Equal<Argument<typeof ecommerce.products.checkInventory, 3>, InventoryOptions | undefined>>()
+expectTrue<Equal<Result<typeof ecommerce.products.checkLine>, LineOrderRejection | null>>()
+expectTrue<Equal<Argument<typeof ecommerce.products.checkLine, 2>, CheckLineOptions | undefined>>()
 expectTrue<Equal<Argument<typeof ecommerce.products.reduceInventory, 3>, InventoryOptions | undefined>>()
 expectTrue<Equal<Argument<typeof ecommerce.products.restoreInventory, 3>, InventoryOptions | undefined>>()
 
