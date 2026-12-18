@@ -5738,6 +5738,72 @@ describe('Ecommerce Plugin integration tests', () => {
       await expect(products.reduceInventory(gone.id, 1)).rejects.toThrow('Product not found')
       await expect(products.restoreInventory(gone.id, 1)).rejects.toThrow('Product not found')
     })
+
+    describe('checkLine', () => {
+      // What addToCart refuses a new line with, as the rejection of its error.
+      const addToCartRejection = async (productId: number | string, variant?: string, quantity = 1) =>
+        getOrderRejection(
+          await getEcommerce(payload)
+            .cart.addToCart({ productId, quantity, sessionId: `check-line-${Date.now()}-${randomInt(1e6)}`, variant })
+            .then(() => undefined, (caught: unknown) => caught),
+        ) ?? null
+
+      const productWithVariants = () =>
+        payload.create({
+          collection: 'products',
+          data: {
+            inventory: { quantity: 0, trackQuantity: true },
+            price: 10,
+            status: 'active',
+            title: `Check Line ${run}-${randomInt(1e6)}`,
+            variants: [{ name: 'Small', inventory: 3 }],
+          },
+        })
+
+      test('gives the rejection addToCart gives for a line it refuses, and null for one it takes', async () => {
+        const { products } = getEcommerce(payload)
+        const product = await productWithVariants()
+
+        const missing = await products.checkLine(product.id)
+        expect(missing).toMatchObject({ type: 'line', reason: 'variant_required', product: product.id })
+        expect(missing).toEqual(await addToCartRejection(product.id))
+
+        const unknown = await products.checkLine(product.id, 'Large')
+        expect(unknown).toEqual({ type: 'line', reason: 'unknown_variant', product: product.id, variant: 'Large' })
+        expect(unknown).toEqual(await addToCartRejection(product.id, 'Large'))
+
+        expect(await products.checkLine(product.id, 'Small')).toBeNull()
+        expect(await addToCartRejection(product.id, 'Small')).toBeNull()
+      })
+
+      test('refuses a product that is not for sale or does not exist', async () => {
+        const { products } = getEcommerce(payload)
+        const draft = await payload.create({ collection: 'products', data: { price: 1, status: 'draft', title: `Check Line Draft ${run}` } })
+        expect(await products.checkLine(draft.id)).toEqual({ type: 'line', reason: 'product_unavailable', product: draft.id })
+        expect(await products.checkLine(draft.id)).toEqual(await addToCartRejection(draft.id))
+
+        await payload.delete({ id: draft.id, collection: 'products' })
+        expect(await products.checkLine(draft.id)).toEqual({ type: 'line', reason: 'product_unavailable', product: draft.id })
+      })
+
+      test('checks a quantity when one is given, and never the stock', async () => {
+        const { products } = getEcommerce(payload)
+        const product = await productWithVariants()
+
+        expect(await products.checkLine(product.id, 'Small', { quantity: 1.5 })).toEqual(
+          await addToCartRejection(product.id, 'Small', 1.5),
+        )
+        expect(await products.checkLine(product.id, 'Small', { quantity: 1.5 })).toMatchObject({ reason: 'invalid_quantity' })
+        expect(await products.checkLine(product.id, 'Small', { quantity: 100 })).toBeNull()
+      })
+
+      test('accepts a line without a variant in a shop with allowLinesWithoutVariant', async () => {
+        allowLinesWithoutVariant(payload)
+        const product = await productWithVariants()
+
+        expect(await getEcommerce(payload).products.checkLine(product.id)).toBeNull()
+      })
+    })
   })
 
   describe('coupon and order helpers', () => {
