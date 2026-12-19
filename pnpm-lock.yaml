@@ -61,8 +61,8 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(vitest@5.1.2)
       '@xtr-dev/payload-billing':
-        specifier: ^0.19.0
-        version: 0.19.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(@payloadcms/next@3.96.0(@types/react@19.3.3)(graphql@16.15.0)(monaco-editor@0.54.0)(next@16.5.1(@playwright/test@1.56.1)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.77.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react@19.3.1)(stripe@18.5.0(@types/node@22.20.8))
+        specifier: ^0.20.0
+        version: 0.20.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(@payloadcms/next@3.96.0(@types/react@19.3.3)(graphql@16.15.0)(monaco-editor@0.54.0)(next@16.5.1(@playwright/test@1.56.1)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.77.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react@19.3.1)(stripe@18.5.0(@types/node@22.20.8))
       autoprefixer:
         specifier: ^10.4.20
         version: 10.7.1(postcss@8.5.35)
@@ -2284,8 +2284,8 @@ packages:
     resolution: {integrity: sha512-y5ArHvQ7BVule/+L9yE2nYMhceiJhgsqo58lOfnisQ7bg+Kjfmkgr7JBuVFiTkl+ErdShpp829QstZQyLugl8g==}
     engines: {node: '>=20'}
 
-  '@xtr-dev/payload-billing@0.19.0':
-    resolution: {integrity: sha512-XRoyId67zjxjyUkYHE4SFWKmgWac/0hPFA1GeScCOKqCi4COUlT7xcv7jZIt7pFhhJy6MINnc4wqAshCzU6EoQ==}
+  '@xtr-dev/payload-billing@0.20.0':
+    resolution: {integrity: sha512-7UJM14/7YVlAO4ZtlP4h8mvxsrOUpBiJ8c4IBuumN3HcwieCXxcU3Mi+efOwD8U0ycZ63SC6KEfHQ5c5fWJJVQ==}
     engines: {node: ^22.23.5 || ^24.22.3 || >=26.13.1, pnpm: ^9 || ^10}
     peerDependencies:
       '@mollie/api-client': ^4.0.0
@@ -7746,7 +7746,7 @@ snapshots:
     dependencies:
       system-architecture: 1.0.0
 
-  '@xtr-dev/payload-billing@0.19.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(@payloadcms/next@3.96.0(@types/react@19.3.3)(graphql@16.15.0)(monaco-editor@0.54.0)(next@16.5.1(@playwright/test@1.56.1)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.77.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react@19.3.1)(stripe@18.5.0(@types/node@22.20.8))':
+  '@xtr-dev/payload-billing@0.20.0(@mollie/api-client@4.3.3)(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(@payloadcms/next@3.96.0(@types/react@19.3.3)(graphql@16.15.0)(monaco-editor@0.54.0)(next@16.5.1(@playwright/test@1.56.1)(@types/node@22.20.8)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(sass@1.77.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(react@19.3.1)(stripe@18.5.0(@types/node@22.20.8))':
     dependencies:
       '@xtr-dev/payload-tx': 0.3.0(@payloadcms/db-mongodb@3.96.0(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-postgres@3.96.0(@libsql/client@0.14.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3)))(@payloadcms/db-sqlite@3.96.0(@types/pg@8.20.0)(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))(pg@8.20.0))(mongodb-memory-server@12.0.0(bare-buffer@3.7.4))(payload@3.96.0(graphql@16.15.0)(typescript@5.9.3))
       payload: 3.96.0(graphql@16.15.0)(typescript@5.9.3)

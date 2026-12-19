@@ -12,7 +12,7 @@ The entry adds:
 
 ## Requirements
 
-- `@xtr-dev/payload-billing` 0.16, 0.17, 0.18 or 0.19. It is an optional peer dependency: install it yourself.
+- `@xtr-dev/payload-billing` 0.16, 0.17, 0.18, 0.19 or 0.20. It is an optional peer dependency: install it yourself.
 - `payloadEcommerce()` and `billingPlugin()` in the same Payload config.
 - On Postgres, Payload 3.47 or later for refunds. With an older Payload, billing 0.16's `refundPayment` fails with `null value in column "provider" of relation "payments"`. The endpoint then answers `400`, and the refund of a late payment is logged as an error. Payments and the order sync work on every Payload version the shop supports.
 
@@ -44,6 +44,8 @@ The entry adds:
 3. Run `payload generate:importmap`. The admin panel finds the refund button through the import map, at `@xtr-dev/payload-ecommerce/billing/client#RefundOrderButton`.
 
 4. On Postgres and SQLite, create and run a migration (`payload migrate:create`, `payload migrate`). The payments table gets an `order_id` column. With billing 0.18 and later the same migration also creates billing's `billing_upgrade_steps` table. When you move an existing site from billing 0.16 or 0.17 to 0.18 or later, follow billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md); the entry needs nothing more.
+
+   Billing 0.20 adds three columns to the payments table, for saved payment methods: `recurring_mode`, `recurring_customer_id` and `recurring_mandate_id`. On Postgres and SQLite, a site that moves to 0.20 from an earlier billing version needs a migration for them. Follow the section of billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md) for the version after 0.19.0. The entry does not use the columns and needs nothing more.
 
 5. Run `payload generate:types`. Your `Payment` type then has `order`.
 
