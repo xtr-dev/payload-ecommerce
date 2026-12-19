@@ -2,7 +2,9 @@
 
 The plugin stores `paymentStatus`, `paymentMethod` (free text) and `paymentId` (free text, for your payment provider's transaction id) on an order and never sets them itself. Update the order with the Local API.
 
-If you take payments with [@xtr-dev/payload-billing](https://plugins.xtr.dev/billing/), use the [`@xtr-dev/payload-ecommerce/billing` entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md) instead of steps 3 to 5. It claims the order in the same way inside the request that changed the payment, refunds a late payment through billing and adds a refund button to orders.
+If you take payments with [@xtr-dev/payload-billing](https://plugins.xtr.dev/billing/), use the [`@xtr-dev/payload-ecommerce/billing` entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md) instead of steps 3 to 5. It is the supported and tested way to connect payments. It claims the order inside the request that changed the payment, refunds a late payment through billing and adds a refund button to orders.
+
+Steps 3 to 5 are an outline for another provider, and are not part of the plugin's tests. Every write of `status` and `paymentStatus` in the outline is conditional on the state that the code expects at that moment. That handles the races listed under [Which races the outline handles](#which-races-the-outline-handles), but not every race. Test it with your provider before you rely on it.
 
 The code in steps 3 to 5 uses `claimUpdate` from [@xtr-dev/payload-tx](https://github.com/xtr-dev/payload-tx). The shop depends on that package, but your code can only import it once it is a dependency of your own project:
 
@@ -14,53 +16,83 @@ A typical flow:
 
 1. **Checkout.** Call `createOrderFromCart`. The order's `status` and `paymentStatus` are both `pending`, and the order holds its stock and coupon use from this moment.
 2. **Start the payment** for `order.total` with your payment provider. Take the amount from the order, not from the browser. Put the order's id in the payment's metadata and store the provider's id on the order as `paymentId`.
-3. **Webhook.** In the route your payment provider calls, verify the provider's signature and read the order id from the metadata. Then move the order out of `pending` in two writes:
+3. **Webhook.** In the route your payment provider calls, verify the provider's signature and read the order id from the metadata. Then move the order out of `pending` in two steps:
 
    - A claim: one conditional database statement that changes `status` only if the order is still `pending`, and returns whether it did. A read followed by an update lets a repeated event, or a cancel that runs at the same moment, overwrite an order that has moved on.
-   - An update through the Local API. `claimUpdate` writes to the database directly and runs no hooks, so this update does the rest: it sets `paymentStatus`, and for a cancel its hooks give back the stock and the coupon use.
+   - A completion: a second conditional statement that sets `paymentStatus` only if the order still has the claimed `status` and `paymentStatus: 'pending'`. A refund, a cancel or a shipment that happened between the two steps then wins, and the completion changes nothing.
 
-   A claimed order whose update did not run, because the process stopped between the two writes, still has `paymentStatus: 'pending'`. The code finishes such an order when the event is delivered again, and step 5 finishes it when no event comes.
+   `claimUpdate` writes to the database directly and runs no hooks. The order's hooks give back the stock and the coupon use of a cancelled order on any Local API update of it, so after a cancel the code runs an empty update for that.
+
+   A claimed order whose completion did not run, because the process stopped between the two steps, still has `paymentStatus: 'pending'`. The code finishes such an order when the event is delivered again, and step 5 finishes it when no event comes.
 
    ```typescript
    import { claimUpdate } from '@xtr-dev/payload-tx'
 
-   // What the update after a claim writes
-   const finish = {
-     cancelled: { paymentStatus: 'failed', status: 'cancelled' },
-     processing: { paymentStatus: 'paid', status: 'processing' },
-   } as const
+   type Outcome = 'cancelled' | 'processing'
 
-   type Outcome = keyof typeof finish
+   // What `paymentStatus` becomes for each outcome
+   const PAYMENT_STATUS = { cancelled: 'failed', processing: 'paid' } as const
 
    // Moves a pending order to `status`, and returns whether it did
    const claim = (orderId: number | string, status: Outcome) =>
      claimUpdate(payload, { collection: 'orders', id: orderId, onlyIf: { status: 'pending' }, set: { status } })
 
-   // The update after the claim, with the order's hooks
-   const complete = (orderId: number | string, status: Outcome) =>
-     payload.update({ collection: 'orders', id: orderId, data: finish[status] })
+   // Gives back the stock and coupon use of a cancelled order. The order's hooks do that on any
+   // update of a cancelled order, once, and the update is skipped when the order holds nothing.
+   const releaseHeld = async (orderId: number | string) => {
+     const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 0 })
+     if (order.status === 'cancelled' && (order.inventoryReduced || order.couponUsageCounted)) {
+       await payload.update({ collection: 'orders', id: orderId, data: {} })
+     }
+   }
+
+   // Sets `paymentStatus` after a claim, only while the order still has the claimed `status` and
+   // `paymentStatus: 'pending'`. Returns whether it did.
+   const complete = async (orderId: number | string, status: Outcome) => {
+     const done = await claimUpdate(payload, {
+       collection: 'orders',
+       id: orderId,
+       onlyIf: { paymentStatus: 'pending', status },
+       set: { paymentStatus: PAYMENT_STATUS[status] },
+     })
+     if (status === 'cancelled') {
+       await releaseHeld(orderId)
+     }
+     return done
+   }
+
+   // Refunds a payment that arrived for a cancelled order. `refundPayment` is your own function
+   // that refunds through your provider.
+   const refundLatePayment = async (order: { id: number | string; paymentId?: null | string }) => {
+     await refundPayment(order.paymentId)
+     await claimUpdate(payload, {
+       collection: 'orders',
+       id: order.id,
+       onlyIf: { status: 'cancelled' },
+       set: { paymentStatus: 'refunded' },
+     })
+     await releaseHeld(order.id)
+   }
 
    // `orderId` and `paid` come from the webhook's verified payload. `paid` is false for a
-   // failed or expired payment. `refundPayment` is your own function that refunds through your
-   // provider.
+   // failed or expired payment.
    const status: Outcome = paid ? 'processing' : 'cancelled'
    if (await claim(orderId, status)) {
      await complete(orderId, status)
    } else {
      const order = await payload.findByID({ collection: 'orders', id: orderId, depth: 0 })
      if (order.status === status && order.paymentStatus === 'pending') {
-       // An earlier delivery of this event claimed the order and stopped before the update
+       // An earlier delivery of this event claimed the order and stopped before the completion
        await complete(orderId, status)
      } else if (paid && order.status === 'cancelled' && order.paymentStatus !== 'refunded') {
        // Paid after the order was cancelled, and its stock is released. Refund the payment.
-       await refundPayment(order.paymentId)
-       await payload.update({ collection: 'orders', id: orderId, data: { paymentStatus: 'refunded' } })
+       await refundLatePayment(order)
      }
      // Any other case is a repeated event for an order that is finished. Nothing changes.
    }
    ```
 
-   Send the confirmation email after `complete(orderId, 'processing')`, or queue a job there that sends it. Any update of a cancelled order gives back what the order still holds, once, so the refund branch also releases the stock of an order whose cancel stopped after the claim.
+   Send the confirmation email when `complete(orderId, 'processing')` returns `true`, or queue a job there that sends it.
 
    Give the refund the payment's id as an idempotency key, if your provider takes one. Two copies of a late event that arrive together then refund once, and so does an event that is delivered again after the process stopped between the refund and the update.
 
@@ -79,7 +111,7 @@ A typical flow:
 
    An order that was paid after the `find` is `processing` by the time of its claim, so the job leaves it alone. A payment that arrives after the claim finds the order cancelled, and the webhook in step 3 refunds it.
 
-5. **Recover claimed orders.** In the same scheduled job, finish the orders that a claim moved and whose update did not run. They are the orders that are `cancelled` or `processing` with `paymentStatus: 'pending'`. A cancel is finished as it is. A payment is finished only after your provider confirms it, because an order can also be `processing` without a payment, for example when someone sets it in the admin panel. `isPaidAtProvider` is your own function that asks your provider for the payment's status:
+5. **Recover claimed orders.** In the same scheduled job, finish the orders that a claim moved and whose completion did not run. They are the orders that are `cancelled` or `processing` with `paymentStatus: 'pending'`. `isPaidAtProvider` is your own function that asks your provider for the payment's status:
 
    ```typescript
    const unfinished = (status: Outcome) =>
@@ -91,7 +123,11 @@ A typical flow:
      })
 
    for (const order of (await unfinished('cancelled')).docs) {
-     await complete(order.id, 'cancelled')
+     if (order.paymentId && (await isPaidAtProvider(order.paymentId))) {
+       await refundLatePayment(order)
+     } else {
+       await complete(order.id, 'cancelled')
+     }
    }
    for (const order of (await unfinished('processing')).docs) {
      if (order.paymentId && (await isPaidAtProvider(order.paymentId))) {
@@ -100,29 +136,26 @@ A typical flow:
    }
    ```
 
-   The job can run while a webhook is between its two writes. Both then make the same update, and the stock and coupon use are given back once. An order that someone cancelled in the admin panel before it was paid also matches, and gets `paymentStatus: 'failed'`.
+   A payment is finished only after your provider confirms it, because an order can also be `processing` without a payment, for example when someone sets it in the admin panel. A cancelled order whose payment went through, such as an order cancelled in the admin panel while the customer paid, is refunded. Any other cancelled order gets `paymentStatus: 'failed'`.
 
+   The `find` and the completion are separate steps. When the order changes in between, for example because someone cancels or ships it, the completion's condition no longer holds and it changes nothing.
 
-> **Stock and coupon use follow `status`, never `paymentStatus`.** Setting `status` to `cancelled` or `refunded` releases them, once. Setting only `paymentStatus` to `failed` or `refunded` releases nothing.
+> **Stock and coupon use follow `status`, never `paymentStatus`.** Setting `status` to `cancelled` or `refunded` through the Local API, the REST API or the admin panel releases them, once. Setting only `paymentStatus` to `failed` or `refunded` releases nothing. `claimUpdate` runs no hooks, so a claim to `cancelled` releases nothing until the update in `releaseHeld` runs.
 
-**A payment for an order that is already cancelled.** The plugin does not stop you from setting a cancelled order back to `processing`, but it does not take the stock or count the coupon use again, so that order would hold nothing. That is why the webhook code in step 3 claims the order while it is `pending`. Refund the payment, or create a new order for the same lines, which checks and takes the stock again and is rejected when the stock is gone:
+### Which races the outline handles
 
-```typescript
-const old = await payload.findByID({ collection: 'orders', id: orderId, depth: 0 })
-// A line is { product, variant?, quantity, price, total }, with `price` the unit price. Row ids that are
-// copied along are replaced: the new order gets row ids of its own.
-const items = old.items.map(({ product, variant, quantity, price, total }) => ({ product, variant, quantity, price, total }))
-const { subtotal, shipping, tax, total, shippingAddress, customerEmail, user } = old
-await payload.create({
-  collection: 'orders',
-  // Your generated types require `total` and `status` on a create. The plugin computes the
-  // total again and replaces the one passed here.
-  data: { items, subtotal, shipping, tax, total, shippingAddress, customerEmail, user, paymentStatus: 'paid', status: 'processing' },
-})
-```
+These cases were run against the plugin with the code above, each paused before a completion, on SQLite without transactions and on MongoDB with transactions:
 
-A direct create trusts the caller with `items[].price`, `items[].total`, `subtotal`, `shipping`, a manual `discount` and, without the `calculateTax` option, `tax`. Each line needs `product`, `quantity`, `price` and `total`, and the order needs `subtotal`.
+- A cancel claims the order and stops. A payment then arrives and is refunded. The cancel resumes, and the order stays `refunded`.
+- The step 5 sweep reads a `processing` order and waits for the provider. Meanwhile someone cancels or ships the order. The sweep's completion changes nothing, and the cancelled order's stock stays released.
+- Two copies of the same event, and a cancel that is redelivered, change the stock once.
 
-The plugin checks the variant names, refuses a line without a variant for a product that has variants, checks the stock, applies a `coupon`, takes the stock, and sets `total`, `orderNumber` and `accessToken` itself.
+Races that remain:
+
+- The empty update in `releaseHeld` is a Payload update: it reads the order and writes all of its fields back. A change made by someone else between that read and that write is lost. The update runs only while the order still holds stock or a coupon use.
+- An order that someone sets back from `cancelled` to `processing` holds no stock, whatever the code does. The plugin does not take the stock or count the coupon use again.
+- A refund that your provider refuses leaves the order `cancelled` with its `paymentStatus` unchanged. Retry it, or refund in your provider's dashboard and set `paymentStatus: 'refunded'` yourself.
+
+A payment for an order that is already cancelled is always refunded. The customer can then order again with a new cart. Do not set such an order back to `processing`, and do not create a paid copy of it: the copy would be priced again, without the old discount or coupon, and could ask for a different total than the customer paid.
 
 The demo in this repository wires this up with [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing): a Payload collection hook on the payments collection in [`dev/payload.config.ts`](https://github.com/xtr-dev/payload-ecommerce/blob/main/dev/payload.config.ts) copies the payment status to the order.

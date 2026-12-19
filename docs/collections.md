@@ -101,6 +101,10 @@ A cart holds one line per product and variant combination, so two variants of on
 | `inventoryReduced`, `couponUsageCounted` | checkbox | Set by the plugin: what the order still holds |
 | `trackingNumber`, `trackingUrl` | text | |
 
+A direct create of an order (`payload.create`, REST, GraphQL, the admin panel) trusts the caller with `items[].price`, `items[].total`, `subtotal`, `shipping`, a manual `discount` and, without the `calculateTax` option, `tax`. Each line needs `product`, `quantity`, `price` and `total`, and the order needs `subtotal`.
+
+The plugin checks the variant names, refuses a line without a variant for a product that has variants, checks the stock, applies a `coupon`, takes the stock, and sets `total`, `orderNumber` and `accessToken` itself.
+
 ### Order numbers
 
 An order created without an `orderNumber` gets `ORD-`, the time in milliseconds and six random digits, for example `ORD-1797001548698-790412`. The field has a unique index, and three things keep two orders from being given the same number:

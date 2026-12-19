@@ -14,7 +14,18 @@ The entry adds:
 
 - `@xtr-dev/payload-billing` 0.16, 0.17, 0.18, 0.19 or 0.20. It is an optional peer dependency: install it yourself.
 - `payloadEcommerce()` and `billingPlugin()` in the same Payload config.
+- For the automatic refund of a late payment and for the refund endpoint and button, a provider that billing's `refundPayment` can refund through: Mollie, the test provider, or a custom provider that implements refunds. See the table below.
 - On Postgres, Payload 3.47 or later for refunds. With an older Payload, billing 0.16's `refundPayment` fails with `null value in column "provider" of relation "payments"`. The endpoint then answers `400`, and the refund of a late payment is logged as an error. Payments and the order sync work on every Payload version the shop supports.
+
+What the entry does with each of billing's providers:
+
+| | Test provider | Mollie | Stripe |
+| --- | --- | --- | --- |
+| Copies the payment's status to the order | Yes | Yes | Yes |
+| Refunds a payment that arrives for a cancelled order | Yes, simulated | Yes | No. The refund fails and is logged as an error. Refund in Stripe's dashboard |
+| Refund endpoint and **Refund order** button | Yes, simulated | Yes | No. The endpoint answers `400`. Refund in Stripe's dashboard |
+
+Billing cannot issue Stripe refunds. Its `refundPayment` throws for a Stripe payment, and no retry changes that. See [Refund a Stripe order](#refund-a-stripe-order).
 
 ## Set it up
 
@@ -182,7 +193,17 @@ An order that becomes `cancelled` while it has a `succeeded` payment, and while 
 
 The refund starts after the payment's new status is committed, never inside the request's transaction. `refundPayment` of billing needs this: it stores its refund before it asks the provider for the money. On a database without transactions the status is stored already, and the refund starts at once.
 
-The refund uses the idempotency key `late-payment-<payment id>`, so a webhook that arrives twice refunds once. A refund that fails is logged as an error. Retry it from the payment in the admin panel.
+The refund uses the idempotency key `late-payment-<payment id>`, so a webhook that arrives twice refunds once. A refund that fails is logged as an error. With Mollie or the test provider, the cause can be temporary, such as the provider being unreachable: retry it from the payment in the admin panel. With Stripe it always fails, because billing cannot refund through Stripe. Refund the payment in Stripe's dashboard instead, as described in the next section.
+
+## Refund a Stripe order
+
+Billing cannot refund through Stripe, so the entry cannot either. For a late Stripe payment, and for any Stripe order that you want to refund:
+
+1. In the Stripe dashboard, open the payment (its id is the payment's `providerId`, `pi_...`) and refund it in full.
+2. Stripe sends the `charge.refunded` event to billing's webhook. Billing sets the payment to `refunded`. This needs the Stripe provider's `webhookSecret`.
+3. The entry then updates the order as for any refunded payment: a paid order becomes `status: refunded` and `paymentStatus: refunded`, and gives back its stock and coupon use. A cancelled order that was not paid gets `paymentStatus: refunded` and stays `cancelled`.
+
+A refund made in Stripe's dashboard creates no document in billing's refunds collection. To keep one, record it from your own code as described in billing's [Record a refund made elsewhere](https://github.com/xtr-dev/payload-billing/blob/main/docs/refunds.md#record-a-refund-made-elsewhere).
 
 ## Cancel a paid order
 
