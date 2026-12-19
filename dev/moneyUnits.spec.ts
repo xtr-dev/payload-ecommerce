@@ -89,10 +89,19 @@ describe('a shop that stored major units', () => {
   })
 
   test('an unchanged stored decimal does not block a save, such as the status update of a payment', async () => {
+    // An order of its own, so the one the conversion test reads stays pending.
+    const order = await storeOld('orders', {
+      items: [row({ price: 19.99, product: ids.product, quantity: 1, total: 19.99 })],
+      orderNumber: 'OLD-PAID',
+      paymentStatus: 'pending',
+      shippingAddress: address,
+      status: 'pending',
+      subtotal: 19.99,
+      total: 19.99,
+    })
     await expect(
-      payload.update({ collection: 'orders', data: { notes: 'x', paymentStatus: 'paid', status: 'processing' }, id: ids.order }),
-    ).resolves.toMatchObject({ paymentStatus: 'paid', status: 'processing', total: 46.18 })
-    await payload.db.updateOne({ collection: 'orders', data: { paymentStatus: 'pending', status: 'pending' }, id: ids.order })
+      payload.update({ collection: 'orders', data: { notes: 'x', paymentStatus: 'paid', status: 'processing' }, id: order.id }),
+    ).resolves.toMatchObject({ paymentStatus: 'paid', status: 'processing', total: 19.99 })
     await expect(payload.update({ collection: 'products', data: { title: 'Old mug, renamed' }, id: ids.product })).resolves.toMatchObject({
       price: 19.99,
       variants: [{ price: 22.5 }, {}],
@@ -122,7 +131,7 @@ describe('a shop that stored major units', () => {
 
   test('convertMoneyToCents multiplies every amount by 100 and leaves percentages and quantities', async () => {
     const result = await convertMoneyToCents(payload)
-    expect(result).toEqual({ checked: 7, converted: true, updated: 7, updatedVersions: 0 })
+    expect(result).toEqual({ checked: 8, converted: true, updated: 8, updatedVersions: 0 })
 
     expect(await read('products', ids.halves)).toMatchObject({
       price: 101,
