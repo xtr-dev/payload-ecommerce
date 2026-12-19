@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.13.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.12.0...v0.13.0) - 2026-12-19
+
+### Features
+- add products.checkLine, the refusal addToCart would give a line ([#117](https://github.com/xtr-dev/payload-ecommerce/issues/117)) ([0092a0e](https://github.com/xtr-dev/payload-ecommerce/commit/0092a0e1bafe348976655838e7f56726c0b00d6f))
+
+### Fixes
+- allow @xtr-dev/payload-billing 0.20 ([#120](https://github.com/xtr-dev/payload-ecommerce/issues/120)) ([c54815e](https://github.com/xtr-dev/payload-ecommerce/commit/c54815e1a66b39e2297543c8ae963b38319a7463))
+- allow @xtr-dev/payload-billing 0.19 ([#119](https://github.com/xtr-dev/payload-ecommerce/issues/119)) ([492fa41](https://github.com/xtr-dev/payload-ecommerce/commit/492fa410a901fb2c75cd080c0d9f2e4447066718))
+
+### Other
+- link the shared documentation style rule ([#118](https://github.com/xtr-dev/payload-ecommerce/issues/118)) ([1de64a4](https://github.com/xtr-dev/payload-ecommerce/commit/1de64a42c1fcbb5300035189dda71c4799673bcb))
+
 ## [0.12.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.11.1...v0.12.0) - 2026-12-18
 
 ### Features

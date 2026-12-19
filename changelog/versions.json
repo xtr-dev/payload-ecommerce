@@ -3,6 +3,56 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.13.0",
+      "date": "2026-12-19",
+      "commit": "c54815e",
+      "breaking": false,
+      "groups": {
+        "features": [
+          {
+            "type": "feat",
+            "scope": null,
+            "description": "add products.checkLine, the refusal addToCart would give a line (#117)",
+            "commit": "0092a0e",
+            "hash": "0092a0e1bafe348976655838e7f56726c0b00d6f",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "allow @xtr-dev/payload-billing 0.20 (#120)",
+            "commit": "c54815e",
+            "hash": "c54815e1a66b39e2297543c8ae963b38319a7463",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "allow @xtr-dev/payload-billing 0.19 (#119)",
+            "commit": "492fa41",
+            "hash": "492fa410a901fb2c75cd080c0d9f2e4447066718",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "link the shared documentation style rule (#118)",
+            "commit": "1de64a4",
+            "hash": "1de64a42c1fcbb5300035189dda71c4799673bcb",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.12.0",
       "date": "2026-12-18",
       "commit": "ed9a1c5",
@@ -676,103 +726,6 @@
             "description": "add the MIT LICENSE file, copyright xtr.dev (#50)",
             "commit": "58a7f3d",
             "hash": "58a7f3d440c8c75fcbdd37c3db00ea76ab2230a8",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.5.0",
-      "date": "2026-12-11",
-      "commit": "27c0ecc",
-      "breaking": true,
-      "groups": {
-        "breaking": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents (#49)",
-            "commit": "27c0ecc",
-            "hash": "27c0eccc41dd68ae0d62c7e92adbd5488a8abc28",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts (#47)",
-            "commit": "eebe849",
-            "hash": "eebe849aadc459392e1784b09a08ccb62571fa4d",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "getProducts and getProduct return active products only unless allowAnyStatus is true (#46)",
-            "commit": "7381745",
-            "hash": "7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a",
-            "breaking": true,
-            "notes": []
-          }
-        ],
-        "features": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "cart helpers and validateCoupon return customer-safe results, with fullDocument for the documents (#49)",
-            "commit": "27c0ecc",
-            "hash": "27c0eccc41dd68ae0d62c7e92adbd5488a8abc28",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "whole-number quantities with an allowFractionalQuantities option, and a variant's stock number always counts (#47)",
-            "commit": "eebe849",
-            "hash": "eebe849aadc459392e1784b09a08ccb62571fa4d",
-            "breaking": true,
-            "notes": []
-          }
-        ],
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "getProducts and getProduct return active products only unless allowAnyStatus is true (#46)",
-            "commit": "7381745",
-            "hash": "7381745a5cec7d57b6a0d6d06fc3ff5a9ec9214a",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "fix",
-            "scope": null,
-            "description": "retry an order number collision, renew copied row ids, and keep cart documents out of the demo's responses (#45)",
-            "commit": "e3f6360",
-            "hash": "e3f6360aa6be9dc7e78a7d90ed31fdb8734276dd",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "other": [
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "README logo, badges and screenshots (#48)",
-            "commit": "a5e1491",
-            "hash": "a5e1491bf2b9401b2663232e222a6b8fd2096a50",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "README touch-ups from the confirming review (#44)",
-            "commit": "4208725",
-            "hash": "4208725d37d7af88c443e11a7e156baaa5d6dc1c",
             "breaking": false,
             "notes": []
           }
