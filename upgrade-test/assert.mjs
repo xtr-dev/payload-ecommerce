@@ -29,8 +29,14 @@ export const beforeSteps = async ({ from, payload, run, state }) => {
   }
 }
 
-export default async ({ from, payload, run, state, steps }) => {
+export default async ({ adapter, from, migration, mode, payload, run, state, steps }) => {
   const shop = getEcommerce(payload)
+  if (run === 1 && adapter === 'postgres' && mode === 'migrations') {
+    // The enum of the product status is renamed, as UPGRADING.md tells hosts to answer
+    // Drizzle's question (promptAnswers in config.json), and not dropped and created.
+    assert.match(migration.up, /ALTER TYPE "public"\."enum_products_status" RENAME TO "enum_products_product_status"/)
+    assert.match(migration.down, /ALTER TYPE "public"\."enum_products_product_status" RENAME TO "enum_products_status"/)
+  }
   // After the step every product with a description is found by it.
   assert.deepEqual((await shop.products.getProducts({ search: 'speckled glaze' })).docs.map((product) => product.slug), ['stoneware-mug'])
   assert.deepEqual((await shop.products.getProducts({ search: 'two sizes' })).docs.map((product) => product.slug), ['deep-bowl'])

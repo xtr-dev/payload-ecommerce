@@ -1,5 +1,6 @@
 {
   "adapters": ["sqlite", "postgres", "mongodb"],
   "from": ["latest", { "version": "0.6.1", "scenario": "before-description-text" }],
-  "hostDependencies": { "@payloadcms/richtext-lexical": "$payload" }
+  "hostDependencies": { "@payloadcms/richtext-lexical": "$payload" },
+  "promptAnswers": [{ "name": "enum_products_product_status", "renamedFrom": "enum_products_status" }]
 }

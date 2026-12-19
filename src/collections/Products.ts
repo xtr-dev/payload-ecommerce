@@ -161,6 +161,11 @@ export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
       ],
       defaultValue: 'draft',
       required: true,
+      // Postgres: without a name of its own the enum of this field would be
+      // `enum_<table>_status`, the name Payload gives the enum of the `_status` column
+      // when the host turns on drafts for products. Both fields would then share one
+      // enum type with the wrong values, and every product save would fail.
+      enumName: ({ tableName }) => `enum_${tableName}_product_status`,
       admin: {
         position: 'sidebar',
       },

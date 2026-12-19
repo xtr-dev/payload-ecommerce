@@ -4,6 +4,25 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **Postgres: the enum of the product `status` field has a new name.** It was `enum_products_status`. It is now `enum_products_product_status`. With versions on products, the enum of the versions table changes from `enum__products_v_version_status` to `enum__products_v_version_product_status`. A renamed products collection uses its own table name in place of `products`.
+
+  The old name is the one Payload gives the enum of the `_status` column when drafts are on. With drafts on products, both fields shared one enum on Postgres, and every product save failed with `invalid input value for enum enum_products_status`. Products with drafts now work on Postgres.
+  - Who has to act: hosts on Postgres. SQLite and MongoDB need nothing.
+  - What to do: rename the enum in a migration. Run `payload migrate:create` in a terminal. Drizzle asks whether `enum_products_product_status` is created or renamed. Choose the rename from `enum_products_status`, and the same for the versions enum. For the `down` function of the migration, Drizzle then asks the reverse question, whether `enum_products_status` is created or renamed from `enum_products_product_status`: choose the rename there too. Then run `payload migrate`.
+
+    Do not choose "create enum". That drops the old enum, and the column with it.
+  - The prompt needs a terminal. A migration that is written without one, for example in CI, stops at the question. Create the migration on a developer machine and commit it.
+  - With `push` (the default in development), Payload asks the same question at startup.
+  - On a database without migrations and without `push`, rename the types yourself:
+
+    ```sql
+    ALTER TYPE "public"."enum_products_status" RENAME TO "enum_products_product_status";
+    -- Only with versions on products:
+    ALTER TYPE "public"."enum__products_v_version_status" RENAME TO "enum__products_v_version_product_status";
+    ```
+
 ## 0.12.0
 
 - **A percentage coupon with a `value` above 100 is refused.** Creating one, or saving an existing one, now fails with a validation error on `value`. Such a coupon took off the whole subtotal.
