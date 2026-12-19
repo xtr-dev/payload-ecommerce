@@ -69,7 +69,9 @@ In that mode cart, order and product reads, cart changes and `updateOrderStatus`
 | `clearCart` | `(cartId: Id, owner?: CartOwner, { fullDocument }?)` | The cart, with no lines | `Cart not found` |
 | `deleteExpiredCarts` | `({ now?: Date, req? })` | `{ deleted: number }`. The same function as the exported `deleteExpiredCarts(payload, options?)`, bound to this `payload` | An error listing the carts that could not be deleted |
 
-`variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product". The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use. `item` is a line of a cart document or a line of the `CartView` described below, so `cart.items.find((line) => isSameCartLine(line, productId, 'Large'))` works on what the helpers return. `variant` is always the variant's name.
+`variant` says which line is meant. Leaving it out means the line without a variant, never "any line of this product".
+
+The exported `isSameCartLine(item, productId, variant)` is the comparison the helpers use. `item` is a line of a cart document or a line of the `CartView` described below, so `cart.items.find((line) => isSameCartLine(line, productId, 'Large'))` works on what the helpers return. `variant` is always the variant's name.
 
 `addToCart` does not check stock. That happens when the order is created. The `availability` of each line in the returned cart tells you beforehand, and its `maxQuantity` tells how many can be ordered.
 

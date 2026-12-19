@@ -51,7 +51,7 @@ The entry adds:
 
 6. Restrict billing's payments, invoices and refunds, see the next section.
 
-7. If you copied a payment sync from the demo in this repository or from Kiln into your config, remove it. Otherwise the order is updated twice. Payments find their order through the `order` field now, not through `metadata.orderId`.
+7. If you copied a payment sync from the demo in this repository or from Kiln into your config, remove it. Otherwise the order is updated twice. Payments find their order through the `order` field, not through `metadata.orderId`.
 
 ## Keep customers away from payments, invoices and refunds
 
@@ -176,7 +176,9 @@ await payload.update({ collection: 'payments', id, data: { status: 'failed' }, c
 
 An order can be cancelled while its customer is still paying. For example, a job of yours cancels orders that stayed unpaid for an hour. The order's stock is then for sale again, so the order cannot be delivered. When its payment succeeds after that, the entry refunds the payment in full.
 
-The payment and the cancel can also happen at the same moment. The entry marks an order paid only if the order is still `pending` at that moment, checked and written as one database statement. Otherwise the payment is refunded. An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment; that payment is refunded as well. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
+The payment and the cancel can also happen at the same moment. The entry marks an order paid only if the order is still `pending` at that moment, checked and written as one database statement. Otherwise the payment is refunded.
+
+An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment, so that payment is refunded as well. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
 
 The refund starts after the payment's new status is committed, never inside the request's transaction. `refundPayment` of billing needs this: it stores its refund before it asks the provider for the money. On a database without transactions the status is stored already, and the refund starts at once.
 
