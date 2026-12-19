@@ -153,7 +153,7 @@ export default async function OrderConfirmationPage({ params, searchParams }: Pa
             <div className="pt-2 border-t border-gray-200">
               <div className="flex justify-between text-lg font-bold text-gray-900">
                 <span>Total</span>
-                <span>{formatPrice(order.total)}</span>
+                <span>{formatPrice(order.total ?? 0)}</span>
               </div>
             </div>
           </div>

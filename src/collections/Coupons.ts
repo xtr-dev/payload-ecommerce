@@ -4,6 +4,8 @@ import { ValidationError } from 'payload'
 
 import type { EcommerceSlugs } from '../lib/slugs.js'
 
+import { optionalInGeneratedTypes } from './optionalInTypes.js'
+
 export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
   slug: slugs.coupons,
   admin: {
@@ -152,6 +154,8 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
       ],
       defaultValue: 'active',
       required: true,
+      // Set by the plugin on save; see optionalInGeneratedTypes.
+      typescriptSchema: optionalInGeneratedTypes,
       admin: {
         position: 'sidebar',
       },

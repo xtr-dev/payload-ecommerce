@@ -101,6 +101,10 @@ A cart holds one line per product and variant combination, so two variants of on
 | `inventoryReduced`, `couponUsageCounted` | checkbox | Set by the plugin: what the order still holds |
 | `trackingNumber`, `trackingUrl` | text | |
 
+`total`, `status` and `paymentStatus` are required in the database, and every stored order has them. The plugin fills them in on save, so a `payload.create` may leave them out. The coupon `status` is the same.
+
+The generated types mark these four fields optional (`total?: number`), also on a document you read. Code that reads one needs a fallback, such as `order.total ?? 0`.
+
 ### Order numbers
 
 An order created without an `orderNumber` gets `ORD-`, the time in milliseconds and six random digits, for example `ORD-1797001548698-790412`. The field has a unique index, and three things keep two orders from being given the same number:

@@ -91,7 +91,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
               </div>
             </div>
 
-            {['processing', 'shipped', 'delivered'].includes(order.status) && (
+            {['processing', 'shipped', 'delivered'].includes(order.status ?? '') && (
               <div className="relative flex gap-4">
                 <div className="flex-shrink-0 w-8 h-8 bg-green-500 rounded-full flex items-center justify-center z-10">
                   <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
@@ -105,7 +105,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
               </div>
             )}
 
-            {['shipped', 'delivered'].includes(order.status) && (
+            {['shipped', 'delivered'].includes(order.status ?? '') && (
               <div className="relative flex gap-4">
                 <div className="flex-shrink-0 w-8 h-8 bg-green-500 rounded-full flex items-center justify-center z-10">
                   <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
@@ -209,7 +209,7 @@ export default async function OrderDetailPage({ params }: PageProps) {
             <div className="pt-2 border-t border-gray-200">
               <div className="flex justify-between text-lg font-bold text-gray-900">
                 <span>Total</span>
-                <span>{formatPrice(order.total)}</span>
+                <span>{formatPrice(order.total ?? 0)}</span>
               </div>
             </div>
           </div>

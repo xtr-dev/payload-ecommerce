@@ -16,6 +16,7 @@ import { generateOrderNumber, isOrderNumberTaken, ORDER_NUMBER_ATTEMPTS } from '
 import { dropForeignRowIds } from '../lib/rowIds.js'
 import { isSameCartLine } from '../lib/cart.js'
 import { findQuantityProblem, getAllowFractionalQuantities, roundQuantity } from '../lib/quantity.js'
+import { optionalInGeneratedTypes } from './optionalInTypes.js'
 import { quantityField } from './quantityField.js'
 
 /**
@@ -321,6 +322,8 @@ export const createOrders = (
       name: 'total',
       type: 'number',
       required: true,
+      // Set by the plugin on save; see optionalInGeneratedTypes.
+      typescriptSchema: optionalInGeneratedTypes,
       min: 0,
       admin: {
         description: 'Calculated on save: subtotal − discount + tax + shipping',
@@ -358,6 +361,8 @@ export const createOrders = (
       ],
       defaultValue: 'pending',
       required: true,
+      // Set by the plugin on save; see optionalInGeneratedTypes.
+      typescriptSchema: optionalInGeneratedTypes,
       admin: {
         position: 'sidebar',
       },
@@ -385,6 +390,8 @@ export const createOrders = (
       ],
       defaultValue: 'pending',
       required: true,
+      // Set by the plugin on save; see optionalInGeneratedTypes.
+      typescriptSchema: optionalInGeneratedTypes,
       admin: {
         position: 'sidebar',
       },

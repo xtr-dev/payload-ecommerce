@@ -79,7 +79,7 @@ export async function POST(request: Request) {
 
     // Create a payment using the billing plugin (test provider)
     // Amount should be in cents (use order total which includes calculated tax)
-    const amountInCents = Math.round(order.total * 100);
+    const amountInCents = Math.round((order.total ?? 0) * 100);
     const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3000';
     // The confirmation page only shows an order to the holder of its access token, which
     // is how a guest gets back to their order after paying.

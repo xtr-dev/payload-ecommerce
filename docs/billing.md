@@ -133,7 +133,7 @@ const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
 const payment = await payload.create({
   collection: 'payments',
   data: {
-    amount: Math.round(order.total * 100), // billing counts in cents; skip the * 100 if your prices are cents
+    amount: Math.round((order.total ?? 0) * 100), // billing counts in cents; skip the * 100 if your prices are cents
     currency: 'EUR',
     order: order.id,
     provider: 'mollie',

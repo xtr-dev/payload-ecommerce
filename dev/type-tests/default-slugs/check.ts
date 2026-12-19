@@ -218,7 +218,7 @@ export const orderResult = async (): Promise<void> => {
   expectTrue<Equal<(typeof order.items)[number]['product'], OrderLineProduct<number>>>()
   expectTrue<Equal<(typeof order.items)[number]['product']['images'], OrderLineImage[] | undefined>>()
   // The order's own fields and the rest of a line keep their generated types.
-  expectTrue<Equal<typeof order.total, number>>()
+  expectTrue<Equal<typeof order.total, Order['total']>>()
   expectTrue<Equal<typeof order.status, Order['status']>>()
   expectTrue<Equal<typeof order.shippingAddress, Order['shippingAddress']>>()
   expectTrue<Equal<(typeof order.items)[number]['variant'], null | string | undefined>>()
@@ -288,4 +288,20 @@ export const orderParams = async (): Promise<void> => {
   await ecommerce.orders.createOrderFromCart({ cartId: 1 })
   // @ts-expect-error -- there are no order fields next to cartId.
   await ecommerce.orders.createOrderFromCart({ cartId: 1, orderData: { shippingAddress }, shippingAddress })
+}
+
+// A direct create through the Local API may leave out what the plugin sets on save: the
+// order total (computed by a hook) and the order status, payment status and coupon status
+// (default values). The database columns stay NOT NULL; only the generated types mark the
+// four fields optional.
+export const directCreate = async (): Promise<void> => {
+  await payload.create({
+    collection: 'orders',
+    data: {
+      items: [{ price: 10, product: 1, quantity: 1, total: 10 }],
+      shippingAddress: { address1: 'Main Street 1', city: 'Utrecht', country: 'NL', firstName: 'Ada', lastName: 'Lovelace' },
+      subtotal: 10,
+    },
+  })
+  await payload.create({ collection: 'coupons', data: { code: 'TEN', type: 'fixed', value: 10 } })
 }

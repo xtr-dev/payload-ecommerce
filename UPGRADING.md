@@ -23,6 +23,10 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
     ALTER TYPE "public"."enum__products_v_version_status" RENAME TO "enum__products_v_version_product_status";
     ```
 
+- **Generated types: the order `total`, `status` and `paymentStatus` and the coupon `status` are optional.** The plugin fills them in on save, so a direct `payload.create` without them now compiles. After `payload generate:types` they read `total?: number`, `status?: ...`, also on the orders and coupons you read and on the results of the order helpers.
+  - What to do: run `payload generate:types`. Where your code reads one of the four fields, TypeScript may ask for a fallback, such as `order.total ?? 0`.
+  - The database does not change. The columns stay `NOT NULL` on Postgres and SQLite, and no migration is needed. Payload still refuses a document that ends up without a value, for example an order without a `total` when the plugin runs with `disabled: true`.
+
 ## 0.12.0
 
 - **A percentage coupon with a `value` above 100 is refused.** Creating one, or saving an existing one, now fails with a validation error on `value`. Such a coupon took off the whole subtotal.

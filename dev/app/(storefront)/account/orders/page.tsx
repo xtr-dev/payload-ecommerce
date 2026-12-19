@@ -79,7 +79,7 @@ export default async function OrdersPage() {
                   <div className="mt-4 md:mt-0 text-right">
                     <p className="text-sm text-gray-600">Total</p>
                     <p className="text-xl font-bold text-gray-900">
-                      {formatPrice(order.total)}
+                      {formatPrice(order.total ?? 0)}
                     </p>
                   </div>
                 </div>
