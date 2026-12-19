@@ -11,6 +11,16 @@ import { assertSnapshotUnchanged } from './shared.mjs'
 /** Whether the old version is one from before products had `descriptionText` (0.7.0). */
 const beforeDescriptionText = (from) => from.scenario === 'before-description-text'
 
+/**
+ * Whether the old version is one from before the product status enum was renamed from
+ * `enum_products_status` to `enum_products_product_status` (0.14.0). `from.version` is the
+ * version the runner installed, also when config.json names it by a dist-tag such as `latest`.
+ */
+const beforeStatusEnumRename = (from) => {
+  const [major, minor] = from.version.split('.').map(Number)
+  return major === 0 && minor < 14
+}
+
 export const beforeSteps = async ({ from, payload, run, state }) => {
   if (run !== 1) {
     return
@@ -32,10 +42,18 @@ export const beforeSteps = async ({ from, payload, run, state }) => {
 export default async ({ adapter, from, migration, mode, payload, run, state, steps }) => {
   const shop = getEcommerce(payload)
   if (run === 1 && adapter === 'postgres' && mode === 'migrations') {
-    // The enum of the product status is renamed, as UPGRADING.md tells hosts to answer
-    // Drizzle's question (promptAnswers in config.json), and not dropped and created.
-    assert.match(migration.up, /ALTER TYPE "public"\."enum_products_status" RENAME TO "enum_products_product_status"/)
-    assert.match(migration.down, /ALTER TYPE "public"\."enum_products_product_status" RENAME TO "enum_products_status"/)
+    if (beforeStatusEnumRename(from)) {
+      // The enum of the product status is renamed, as UPGRADING.md tells hosts to answer
+      // Drizzle's question (promptAnswers in config.json), and not dropped and created.
+      assert.match(migration?.up, /ALTER TYPE "public"\."enum_products_status" RENAME TO "enum_products_product_status"/)
+      assert.match(migration?.down, /ALTER TYPE "public"\."enum_products_product_status" RENAME TO "enum_products_status"/)
+    } else {
+      // The old version already has the renamed enum, so the migration, if there is one for
+      // other changes, leaves the product status enum alone.
+      const statusEnum = /enum_products_(product_)?status/
+      assert.doesNotMatch(migration?.up ?? '', statusEnum, `Unexpected change to the product status enum when upgrading from ${from.version}`)
+      assert.doesNotMatch(migration?.down ?? '', statusEnum, `Unexpected change to the product status enum when upgrading from ${from.version}`)
+    }
   }
   // After the step every product with a description is found by it.
   assert.deepEqual((await shop.products.getProducts({ search: 'speckled glaze' })).docs.map((product) => product.slug), ['stoneware-mug'])
