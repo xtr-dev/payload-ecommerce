@@ -59,7 +59,7 @@ export async function POST(request: Request) {
     }
 
     // Calculate shipping cost (demo value)
-    const shipping = subtotal >= 100 ? 0 : 10; // Free shipping over $100
+    const shipping = subtotal >= 10000 ? 0 : 1000; // In cents: $10, free from $100
 
     // Note: Tax is automatically calculated by the plugin's calculateTax hook (if configured)
     // Total is also automatically calculated in the beforeChange hook
@@ -78,8 +78,8 @@ export async function POST(request: Request) {
     });
 
     // Create a payment using the billing plugin (test provider)
-    // Amount should be in cents (use order total which includes calculated tax)
-    const amountInCents = Math.round(order.total * 100);
+    // Billing and the shop both count in cents, so the order total is the amount as it is.
+    const amountInCents = order.total;
     const baseUrl = process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3000';
     // The confirmation page only shows an order to the holder of its access token, which
     // is how a guest gets back to their order after paying.

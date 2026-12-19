@@ -39,7 +39,7 @@ describe('the plugin with disabled: true', () => {
       collection: 'products',
       data: {
         inventory: { quantity: 5, trackQuantity: true },
-        price: 12.5,
+        price: 1250,
         // No hook generates the slug here.
         slug: 'disabled-product',
         status: 'active',
@@ -51,11 +51,11 @@ describe('the plugin with disabled: true', () => {
 
     const order = await ecommerce.orders.createOrderFromCart({
       cartId: cart.id,
-      orderData: { discount: 5, shipping: 4, shippingAddress: address, tax: 2 },
+      orderData: { discount: 500, shipping: 400, shippingAddress: address, tax: 200 },
     })
 
-    // 2 × 12.5 − 5 + 2 + 4
-    expect(order).toMatchObject({ discount: 5, shipping: 4, subtotal: 25, tax: 2, total: 26 })
+    // 2 × 1250 − 500 + 200 + 400
+    expect(order).toMatchObject({ discount: 500, shipping: 400, subtotal: 2500, tax: 200, total: 2600 })
     expect(order.items).toHaveLength(1)
     // What the hooks would have done did not happen.
     expect(order.orderNumber ?? null).toBeNull()

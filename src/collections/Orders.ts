@@ -17,6 +17,7 @@ import { dropForeignRowIds } from '../lib/rowIds.js'
 import { isSameCartLine } from '../lib/cart.js'
 import { findQuantityProblem, getAllowFractionalQuantities, roundQuantity } from '../lib/quantity.js'
 import { quantityField } from './quantityField.js'
+import { validateMoney } from './moneyField.js'
 
 /**
  * Order fields that are passed to the `calculateTax` hook. A change to any of them can
@@ -281,6 +282,7 @@ export const createOrders = (
           type: 'number',
           required: true,
           min: 0,
+          validate: validateMoney('Price'),
           admin: {
             description: 'Price at time of purchase',
           },
@@ -290,6 +292,7 @@ export const createOrders = (
           type: 'number',
           required: true,
           min: 0,
+          validate: validateMoney('Total'),
         },
       ],
     },
@@ -298,30 +301,35 @@ export const createOrders = (
       type: 'number',
       required: true,
       min: 0,
+      validate: validateMoney('Subtotal'),
     },
     {
       name: 'tax',
       type: 'number',
       defaultValue: 0,
       min: 0,
+      validate: validateMoney('Tax'),
     },
     {
       name: 'shipping',
       type: 'number',
       defaultValue: 0,
       min: 0,
+      validate: validateMoney('Shipping'),
     },
     {
       name: 'discount',
       type: 'number',
       defaultValue: 0,
       min: 0,
+      validate: validateMoney('Discount'),
     },
     {
       name: 'total',
       type: 'number',
       required: true,
       min: 0,
+      validate: validateMoney('Total'),
       admin: {
         description: 'Calculated on save: subtotal − discount + tax + shipping',
         readOnly: true,

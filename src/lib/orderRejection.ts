@@ -14,7 +14,7 @@ export interface CouponOrderRejection {
   type: 'coupon'
   reason: CouponRefusalReason
   /**
-   * The coupon's minimum subtotal, as stored (in the shop's money unit). Only set when
+   * The coupon's minimum subtotal, as stored (in cents). Only set when
    * `reason` is `min_purchase`.
    */
   minPurchase?: number

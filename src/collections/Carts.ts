@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { validateMoney } from './moneyField.js'
 
 import type { EcommerceAccess } from '../lib/access.js'
 import type { EcommerceSlugs } from '../lib/slugs.js'
@@ -91,6 +92,7 @@ export const createCarts = (
       type: 'number',
       defaultValue: 0,
       min: 0,
+      validate: validateMoney('Subtotal'),
       admin: {
         description: 'Auto-calculated',
         readOnly: true,
@@ -190,8 +192,8 @@ export const createCarts = (
         if (data.items && Array.isArray(data.items)) {
           // Each line is rounded and then the sum, the same way createOrderFromCart
           // computes an order's line totals and subtotal, so the cart a customer saw and
-          // the order made from it agree to the last unit. Without rounding, prices in
-          // major units leave floating point noise: 0.1 × 3 is 0.30000000000000004.
+          // the order made from it agree to the last cent. A fractional quantity gives a
+          // line total with a fraction of a cent, which the rounding removes.
           const roundMoney = getRoundMoney(req.payload)
 
           // Every product is read from the database, once per save, also when the caller

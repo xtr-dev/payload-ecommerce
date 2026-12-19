@@ -178,8 +178,8 @@ export default function CartPage() {
 
   const subtotal = cart.subtotal || 0;
   const discount = appliedCoupon?.discount || 0;
-  const tax = Math.round((subtotal - discount) * 0.1 * 100) / 100;
-  const shipping = appliedCoupon?.freeShipping || subtotal >= 100 ? 0 : 10;
+  const tax = Math.round((subtotal - discount) * 0.1);
+  const shipping = appliedCoupon?.freeShipping || subtotal >= 10000 ? 0 : 1000;
   const total = subtotal - discount + tax + shipping;
 
   return (
@@ -351,9 +351,9 @@ export default function CartPage() {
                 <span>Shipping</span>
                 <span>{shipping === 0 ? 'FREE' : formatPrice(shipping)}</span>
               </div>
-              {subtotal < 100 && shipping > 0 && (
+              {subtotal < 10000 && shipping > 0 && (
                 <p className="text-xs text-gray-500">
-                  Add {formatPrice(100 - subtotal)} more for free shipping!
+                  Add {formatPrice(10000 - subtotal)} more for free shipping!
                 </p>
               )}
               <div className="pt-3 border-t border-gray-200">

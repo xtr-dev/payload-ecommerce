@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
 import { getRelationshipId } from '../src/lib/relationships.js'
+import { SKIP_ORDER_SYNC } from '../src/billing/index.js'
 import config, { buildBillingTestConfig } from './payload.billing.config.js'
 
 /**
@@ -48,7 +49,7 @@ const placeOrder = async () => {
     collection: 'products',
     data: {
       inventory: { quantity: 10, trackQuantity: true },
-      price: 20,
+      price: 2000,
       slug: `billing-product-${sequence}`,
       status: 'active',
       title: `Billing Product ${sequence}`,
@@ -56,19 +57,19 @@ const placeOrder = async () => {
   })
   const coupon = await payload.create({
     collection: 'coupons',
-    data: { code: `BILLING${sequence}`, status: 'active', type: 'fixed', value: 5 },
+    data: { code: `BILLING${sequence}`, status: 'active', type: 'fixed', value: 500 },
   })
   const order = await payload.create({
     collection: 'orders',
     data: {
       coupon: coupon.id,
       customerEmail: 'customer@example.com',
-      items: [{ price: 20, product: product.id, quantity: 2, total: 40 }],
+      items: [{ price: 2000, product: product.id, quantity: 2, total: 4000 }],
       paymentStatus: 'pending',
       shippingAddress: address,
       status: 'pending',
-      subtotal: 40,
-      total: 35,
+      subtotal: 4000,
+      total: 3500,
     },
   })
   return { coupon, order, product }
@@ -175,6 +176,36 @@ describe('payment status drives the order', () => {
       data: { amount: 100, currency: 'EUR', provider: 'test', status: 'pending' },
     })
     await expect(setPaymentStatus(payment.id, 'succeeded')).resolves.toMatchObject({ status: 'succeeded' })
+  })
+})
+
+describe('the payment amount', () => {
+  test('a payment for an order must be for the order total in cents', async () => {
+    const placed = await placeOrder()
+    // The checkout of a shop in major units multiplied the total by 100.
+    await expect(createPayment(placed.order.id, 350000)).rejects.toThrow(/payment amount \(350000\) is not the total of order .* \(3500\)/)
+    await expect(createPayment(placed.order.id, 35)).rejects.toThrow(/is not the total/)
+    expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(0)
+    await expect(createPayment(placed.order.id)).resolves.toMatchObject({ amount: 3500 })
+  })
+
+  test('an update that changes the amount or links another order is checked; a status change is not', async () => {
+    const placed = await placeOrder()
+    const payment = await createPayment(placed.order.id)
+    await expect(payload.update({ collection: 'payments', data: { amount: 3499 }, id: payment.id })).rejects.toThrow(/is not the total/)
+    const unlinked = await payload.create({ collection: 'payments', data: { amount: 100, currency: 'EUR', provider: 'test', status: 'pending' } })
+    await expect(payload.update({ collection: 'payments', data: { order: placed.order.id }, id: unlinked.id })).rejects.toThrow(/is not the total/)
+    await expect(setPaymentStatus(payment.id, 'succeeded')).resolves.toMatchObject({ status: 'succeeded' })
+  })
+
+  test('a write with SKIP_ORDER_SYNC is not checked', async () => {
+    const placed = await placeOrder()
+    const payment = await payload.create({
+      collection: 'payments',
+      context: { [SKIP_ORDER_SYNC]: true },
+      data: { amount: 1000, currency: 'EUR', order: placed.order.id, provider: 'test', status: 'pending' },
+    })
+    expect(payment.amount).toBe(1000)
   })
 })
 
@@ -374,7 +405,7 @@ describe('review of PR #93', () => {
     const created = await payload
       .create({
         collection: 'payments',
-        data: { amount: 1, currency: 'EUR', order: victim.order.id, provider: 'test', status: 'failed' },
+        data: { amount: 3500, currency: 'EUR', order: victim.order.id, provider: 'test', status: 'failed' },
         overrideAccess: false,
         user: { ...intruder, collection: 'users' },
       })
@@ -416,7 +447,7 @@ describe('review of PR #93', () => {
     const placed = await placeOrder()
     const first = await createPayment(placed.order.id)
     await setPaymentStatus(first.id, 'succeeded')
-    const second = await createPayment(placed.order.id, 500)
+    const second = await createPayment(placed.order.id)
     await setPaymentStatus(second.id, 'succeeded')
 
     const one = await callRefund(placed.order.id, admin)
@@ -516,7 +547,7 @@ describe('second review of PR #93: writes over REST and GraphQL', () => {
     const payment = await createPayment(victim.order.id)
     const intruder = await payload.create({ collection: 'users', data: { email: 'intruder-rest@example.com', password: 'test', role: 'customer' } })
     const token = await loginToken(intruder.email)
-    const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', order: victim.order.id, provider: 'test', status: 'failed' }, token)
+    const created = await rest('POST', '/payments', { amount: 3500, currency: 'EUR', order: victim.order.id, provider: 'test', status: 'failed' }, token)
     expect(created.body?.doc?.order ?? null).toBeNull()
     const patched = await rest('PATCH', `/payments/${payment.id}`, { status: 'failed' }, token)
     expect(patched.status).toBeGreaterThanOrEqual(400)
@@ -645,7 +676,7 @@ describe('fifth review of PR #93: every write on order-linked payments and refun
 
     test('REST POST with an order is refused', async () => {
       const placed = await linkedPayment()
-      const created = await rest('POST', '/payments', { amount: 1, currency: 'EUR', order: placed.order.id, provider: 'test', status: 'pending' }, await customerToken())
+      const created = await rest('POST', '/payments', { amount: 3500, currency: 'EUR', order: placed.order.id, provider: 'test', status: 'pending' }, await customerToken())
       expect(created.status).toBe(403)
       await onlyPayment(placed)
     })
@@ -682,7 +713,7 @@ describe('fifth review of PR #93: every write on order-linked payments and refun
       const id = gqlId(placed.payment.id)
       expect((await graphql(`mutation { updatePayment(id: ${id}, data: { status: failed }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
       expect((await graphql(`mutation { deletePayment(id: ${id}) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
-      expect((await graphql(`mutation { createPayment(data: { amount: 1, currency: "EUR", provider: "test", order: ${gqlId(placed.order.id)} }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
+      expect((await graphql(`mutation { createPayment(data: { amount: 3500, currency: "EUR", provider: "test", order: ${gqlId(placed.order.id)} }) { id } }`, token))?.errors?.length).toBeGreaterThan(0)
       const copy = await graphql(`mutation { duplicatePayment(id: ${id}, data: {}) { id order { id } } }`, token)
       expect(copy?.data?.duplicatePayment?.order ?? null).toBeNull()
       expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(1)

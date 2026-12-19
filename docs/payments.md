@@ -15,7 +15,7 @@ pnpm add @xtr-dev/payload-tx
 A typical flow:
 
 1. **Checkout.** Call `createOrderFromCart`. The order's `status` and `paymentStatus` are both `pending`, and the order holds its stock and coupon use from this moment.
-2. **Start the payment** for `order.total` with your payment provider. Take the amount from the order, not from the browser. Put the order's id in the payment's metadata and store the provider's id on the order as `paymentId`.
+2. **Start the payment** for `order.total` with your payment provider. The total is in cents, the unit most providers take. Take the amount from the order, not from the browser. Put the order's id in the payment's metadata and store the provider's id on the order as `paymentId`.
 3. **Webhook.** In the route your payment provider calls, verify the provider's signature and read the order id from the metadata. Then move the order out of `pending` in two steps:
 
    - A claim: one conditional database statement that changes `status` only if the order is still `pending`, and returns whether it did. A read followed by an update lets a repeated event, or a cancel that runs at the same moment, overwrite an order that has moved on.

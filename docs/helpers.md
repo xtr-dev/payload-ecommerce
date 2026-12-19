@@ -342,12 +342,12 @@ Every order gets an `accessToken` when it is created: 32 random bytes written as
 ```typescript
 const result = await ecommerce.coupons.validateCoupon({
   code: 'save10', // matched ignoring case
-  cartTotal: 100, // subtotal before discount, tax and shipping
+  cartTotal: 10000, // subtotal before discount, tax and shipping, in cents
   userId, // the signed-in customer; a coupon with a customerLimit is refused without it
   productIds, // needed for product-restricted coupons
   categoryIds, // needed for category-restricted coupons
 })
-// { valid: true, code: 'SAVE10', type: 'percentage', value: 10, discount: 10, freeShipping: false }
+// { valid: true, code: 'SAVE10', type: 'percentage', value: 10, discount: 1000, freeShipping: false }
 // { valid: true, code: 'SHIPFREE', type: 'freeShipping', discount: 0, freeShipping: true }
 // { valid: false, code: 'SAVE10', reason: 'expired', error: 'Coupon has expired', discount: 0, freeShipping: false }
 ```
@@ -524,7 +524,9 @@ The return type of a cart helper and of `validateCoupon` follows the option: the
 | `resolveUnitPrice(product, variant?)` | The unit price of a cart or order line. See [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/prices-and-tax.md) |
 | `calculateOrderTotal(parts, roundMoney?)` | The function behind `orders.calculateTotal`. Without the second argument it only removes floating point noise |
 | `DEFAULT_MAX_QUANTITY_CAP` | `10`, the `maxQuantityCap` a shop has when it does not set the option |
-| `getRoundMoney(payload)`, `roundToTwoDecimals` | The configured rounding function, and the default |
+| `getRoundMoney(payload)` | The configured rounding function, `Math.round` by default |
+| `roundToTwoDecimals` | Deprecated. Rounds to two decimals, which is not a valid `roundMoney`, because amounts are whole cents |
+| `convertMoneyToCents(payload, options?)` | Converts a shop that stored major units to cents, once. See [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md) |
 | `deleteExpiredCarts(payload, options?)`, `isCartExpired(cart)`, `CART_LIFETIME_DAYS` | See [Cart expiry and cleanup](#cart-expiry-and-cleanup) |
 | `backfillProductDescriptionText(payload, options?)`, `PRODUCT_DESCRIPTION_TEXT_FIELD` | Fills the plain-text copy of the description for products saved before it existed, and the name of that field (`'descriptionText'`). See [Filling `descriptionText` for existing products](#filling-descriptiontext-for-existing-products) |
 | `getOrderRejection(error)`, `OrderRejectedError` | See [When an order is rejected](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/order-rejections.md) |
@@ -543,7 +545,7 @@ When `beforeCreateOrder` throws, the create fails with that error before anythin
 
 ## Tax calculation
 
-Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order, and for an update that changes the order's items, subtotal, discount, shipping or an address, and stores what it returns, rounded with `roundMoney`:
+Tax is an amount added on top of the subtotal. Without the `hooks.calculateTax` option the tax of an order is the `tax` passed by the caller, or 0. With the option, the plugin calls the function for every new order, and for an update that changes the order's items, subtotal, discount, shipping or an address, and stores what it returns, rounded to whole cents with `roundMoney`. Amounts are in cents, so the function receives and returns cents:
 
 ```typescript
 const rates: Record<string, number> = { CA: 0.0725, NY: 0.08875, TX: 0.0625 }

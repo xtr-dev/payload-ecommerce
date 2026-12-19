@@ -307,6 +307,49 @@ const createPaymentCreateAccess =
   }
 
 /**
+ * Refuses a payment for an order whose `amount` is not the order's `total`. Both are integer
+ * cents, so they are compared as they are stored. Checked when a payment is created with an
+ * `order`, and when an update changes its `order` or its `amount`. It runs before billing's
+ * own hooks, so no payment is opened at the provider for an amount the order does not ask
+ * for. A write with `SKIP_ORDER_SYNC` in its context is not checked, for a correction by hand.
+ * One payment pays one order in full: an order cannot be paid in parts.
+ */
+const createRefuseAmountMismatch =
+  (ordersSlug: string): CollectionBeforeChangeHook =>
+  async ({ context, data, operation, originalDoc, req }) => {
+    if (context?.[SKIP_ORDER_SYNC]) {
+      return data
+    }
+    const incoming = (data ?? {}) as { amount?: unknown; order?: unknown }
+    const original = (operation === 'update' ? originalDoc : undefined) as { amount?: unknown; order?: unknown } | undefined
+    const orderValue = 'order' in incoming ? incoming.order : original?.order
+    const amount = 'amount' in incoming ? incoming.amount : original?.amount
+    const orderId = getRelationshipId(orderValue)
+    if (orderId === undefined) {
+      return data
+    }
+    if (original && getRelationshipId(original.order) === orderId && original.amount === amount) {
+      return data
+    }
+    const order = (await req.payload.findByID({
+      collection: ordersSlug,
+      depth: 0,
+      disableErrors: true,
+      id: orderId,
+      overrideAccess: true,
+      req,
+    })) as null | (OrderDoc & { total?: unknown })
+    if (order && amount !== order.total) {
+      throw new APIError(
+        `The payment amount (${String(amount)}) is not the total of order ${orderName(order)} (${String(order.total)}). ` +
+          'Both are in cents: pass the order total as it is, without multiplying it.',
+        400,
+      )
+    }
+    return data
+  }
+
+/**
  * Applies a payment's status change to the order in its `order` field, inside the request that
  * changed the payment (provider webhook, test provider callback, refund), so the order update
  * shares its transaction. Stock and coupon use follow the order's `status`, through the orders
@@ -559,6 +602,7 @@ const findCollection = (config: Config, slug: string): CollectionConfig | undefi
  * `payloadEcommerce` and `billingPlugin`:
  *
  * - billing's payments get an `order` relationship to the shop's orders;
+ * - a payment for an order must be for the order's total;
  * - a payment's status changes drive its order (paid, failed and cancelled, refunded);
  * - a payment that succeeds for an order that was cancelled first is refunded;
  * - orders get `POST /api/<orders>/:id/refund` and a "Refund order" button in the admin sidebar.
@@ -637,7 +681,11 @@ export const ecommerceBilling =
               ? {
                   ...collection.hooks,
                   afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug)],
-                  beforeChange: [...(collection.hooks?.beforeChange || []), refuseUntrustedStatusChange],
+                  beforeChange: [
+                    createRefuseAmountMismatch(ordersSlug),
+                    ...(collection.hooks?.beforeChange || []),
+                    refuseUntrustedStatusChange,
+                  ],
                   beforeOperation: [...(collection.hooks?.beforeOperation || []), createMarkUntrustedWrites(isAdmin)],
                 }
               : collection.hooks,

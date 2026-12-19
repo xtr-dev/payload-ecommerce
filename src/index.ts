@@ -11,7 +11,8 @@ import { createCarts, createCategories, createCoupons, createOrders, createProdu
 import { createEcommerceAccess, defaultIsAdmin } from './lib/access.js'
 import { createDeleteExpiredCartsTask, DELETE_EXPIRED_CARTS_TASK_SLUG } from './lib/cartExpiry.js'
 import { alignDescriptionTextField } from './lib/descriptionText.js'
-import { roundToTwoDecimals } from './lib/money.js'
+import { toIntegerRounding } from './lib/money.js'
+import { warnIfMoneyNotInCents } from './lib/moneyUnits.js'
 import { assertProductSearchFields, resolveProductSearchFields } from './lib/productSearch.js'
 import { resolveMaxQuantityCap } from './lib/quantity.js'
 import { DEFAULT_ECOMMERCE_SLUGS, ECOMMERCE_CUSTOM_KEY } from './lib/slugs.js'
@@ -75,6 +76,8 @@ export { toDocumentId } from './lib/ids.js'
 export { calculateLineTotal, getRoundMoney, roundToTwoDecimals } from './lib/money.js'
 export { DEFAULT_MAX_QUANTITY_CAP, isValidQuantity, QUANTITY_DECIMALS } from './lib/quantity.js'
 export type { RoundMoney } from './lib/money.js'
+export { convertMoneyToCents } from './lib/moneyUnits.js'
+export type { ConvertMoneyToCentsOptions, ConvertMoneyToCentsResult } from './lib/moneyUnits.js'
 export type { OrderAddress } from './lib/orders.js'
 export type {
   AcceptedCouponPreview,
@@ -187,9 +190,10 @@ export type PayloadEcommerceConfig = {
   /**
    * Rounds the amounts the plugin calculates (a cart's subtotal, the line totals and
    * subtotal of an order made from a cart, a coupon's discount, the result of the
-   * `calculateTax` hook and an order's total) to the smallest unit you charge in.
-   * Default: two decimals, for prices in major units (19.99). When your prices are integer
-   * minor units (1999 cents), pass `Math.round` so 10% of 1995 becomes 200, not 199.5.
+   * `calculateTax` hook and an order's total) to whole cents. Default: `Math.round`, so
+   * 10% of 1995 is 200. Pass another function for another rounding mode, such as
+   * rounding half to even. It must return an integer: money is stored in integer cents,
+   * and the plugin throws when it gets a fraction back.
    */
   roundMoney?: RoundMoney
 
@@ -322,7 +326,7 @@ export const payloadEcommerce =
       disabled = false,
       isAdmin = defaultIsAdmin,
       mediaCollection = DEFAULT_ECOMMERCE_SLUGS.media,
-      roundMoney = roundToTwoDecimals,
+      roundMoney: roundMoneyOption = Math.round,
       userCollection = DEFAULT_ECOMMERCE_SLUGS.users,
     } = pluginOptions
 
@@ -414,7 +418,7 @@ export const payloadEcommerce =
       isAdmin,
       maxQuantityCap,
       productSearchFields,
-      roundMoney,
+      roundMoney: toIntegerRounding(roundMoneyOption),
       slugs,
     }
     config.custom = { ...config.custom, [ECOMMERCE_CUSTOM_KEY]: customConfig }
@@ -466,6 +470,7 @@ export const payloadEcommerce =
       assertNoDraftsAtStartup(payload)
       assertSearchFieldsAtStartup(payload)
       await hostOnInit?.(payload)
+      await warnIfMoneyNotInCents(payload)
       try {
         await warnIfNoTransactions(payload, { plugin: PLUGIN_PACKAGE_NAME })
       } catch (error) {

@@ -68,8 +68,8 @@ export type ApplyCouponResult<TCoupon = EcommerceDocument<EcommerceDocumentTypes
 export interface AcceptedCouponResult<TCoupon = UntypedDocument> {
   valid: true
   /**
-   * Amount to take off the subtotal, rounded with the plugin's `roundMoney` option (two
-   * decimals by default). Never more than `cartTotal`, and 0 for a free
+   * Amount to take off the subtotal, in cents, rounded with the plugin's `roundMoney` option
+   * (`Math.round` by default). Never more than `cartTotal`, and 0 for a free
    * shipping coupon, whose effect is reported by `freeShipping` instead.
    */
   discount: number
@@ -97,7 +97,7 @@ export interface RefusedCouponResult<TCoupon = UntypedDocument> {
   error: string
   reason: CouponRefusalReason
   /**
-   * The coupon's minimum subtotal, as stored (in the shop's money unit). Only set when
+   * The coupon's minimum subtotal, as stored (in cents). Only set when
    * `reason` is `min_purchase`, so a message can name the amount in the shop's own format.
    */
   minPurchase?: number
@@ -376,7 +376,7 @@ export const evaluateCoupon = async (
 
   // A fixed coupon worth more than the cart, or a percentage above 100, takes the
   // subtotal down to 0 at most; it never turns into credit against tax or shipping.
-  // The amount is rounded to the shop's money unit before it is capped, so that rounding
+  // The amount is rounded to whole cents before it is capped, so that rounding
   // up can never make the discount larger than the cart.
   discount = Math.min(Math.max(0, getRoundMoney(payload)(discount)), Math.max(0, cartTotal))
 
