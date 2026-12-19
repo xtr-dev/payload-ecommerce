@@ -3,6 +3,45 @@
   "schemaVersion": 2,
   "versions": [
     {
+      "version": "0.14.0",
+      "date": "2026-12-19",
+      "commit": "d7ada5b",
+      "breaking": false,
+      "groups": {
+        "fixes": [
+          {
+            "type": "fix",
+            "scope": null,
+            "description": "give the product status select its own enum name on Postgres (#115)",
+            "commit": "44357ae",
+            "hash": "44357aed2c5cc53ca6353c8e2ab8753d9ec9712f",
+            "breaking": false,
+            "notes": []
+          }
+        ],
+        "other": [
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "fix examples found in the docs review (#123)",
+            "commit": "d7ada5b",
+            "hash": "d7ada5bed21e415a9250439c3bcc040ab2fa4ab7",
+            "breaking": false,
+            "notes": []
+          },
+          {
+            "type": "docs",
+            "scope": null,
+            "description": "apply the documentation style (#121)",
+            "commit": "a60cdb2",
+            "hash": "a60cdb21f9bbee1a22e01ea9a85890d4d713cfcc",
+            "breaking": false,
+            "notes": []
+          }
+        ]
+      }
+    },
+    {
       "version": "0.13.0",
       "date": "2026-12-19",
       "commit": "c54815e",
@@ -638,94 +677,6 @@
             "description": "name the 0.6.1 section in the upgrade guide (#60)",
             "commit": "6422d37",
             "hash": "6422d373178a90fb8a912e22ae577097d2ce5e92",
-            "breaking": false,
-            "notes": []
-          }
-        ]
-      }
-    },
-    {
-      "version": "0.6.0",
-      "date": "2026-12-11",
-      "commit": "1c02dc8",
-      "breaking": true,
-      "groups": {
-        "breaking": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "cart lines store the product's title, shown when the product is no longer for sale (#55)",
-            "commit": "33c6830",
-            "hash": "33c683084e69074610edf131e3acdca41f824407",
-            "breaking": true,
-            "notes": []
-          }
-        ],
-        "features": [
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "cart lines store the product's title, shown when the product is no longer for sale (#55)",
-            "commit": "33c6830",
-            "hash": "33c683084e69074610edf131e3acdca41f824407",
-            "breaking": true,
-            "notes": []
-          },
-          {
-            "type": "feat",
-            "scope": null,
-            "description": "tell how many of a cart line can be ordered (maxQuantity) (#54)",
-            "commit": "1472169",
-            "hash": "14721694b5410c02b5372ea4c0a8228a9323f833",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "fixes": [
-          {
-            "type": "fix",
-            "scope": "dev",
-            "description": "keep Tailwind out of the admin, seed Lexical descriptions and repair the demo storefront (#52)",
-            "commit": "5dce653",
-            "hash": "5dce65352da2ae21ff776cff999ee24a9d376b8f",
-            "breaking": false,
-            "notes": []
-          }
-        ],
-        "other": [
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "name the 0.6.0 section in the upgrade guide (#56)",
-            "commit": "1c02dc8",
-            "hash": "1c02dc88d37abaddf6fa9a86c35e09fe70d102e4",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "docs",
-            "scope": null,
-            "description": "link the docs badge to plugins.xtr.dev (#53)",
-            "commit": "01d0b8a",
-            "hash": "01d0b8ae607010cf665371adcd76cf8af11bf0c0",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "chore",
-            "scope": null,
-            "description": "name the package author xtr.dev (#51)",
-            "commit": "bc71481",
-            "hash": "bc71481d288abf2786c14400c376c8e33caa84de",
-            "breaking": false,
-            "notes": []
-          },
-          {
-            "type": "chore",
-            "scope": null,
-            "description": "add the MIT LICENSE file, copyright xtr.dev (#50)",
-            "commit": "58a7f3d",
-            "hash": "58a7f3d440c8c75fcbdd37c3db00ea76ab2230a8",
             "breaking": false,
             "notes": []
           }

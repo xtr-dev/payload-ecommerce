@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.14.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.13.0...v0.14.0) - 2026-12-19
+
+### Fixes
+- give the product status select its own enum name on Postgres ([#115](https://github.com/xtr-dev/payload-ecommerce/issues/115)) ([44357ae](https://github.com/xtr-dev/payload-ecommerce/commit/44357aed2c5cc53ca6353c8e2ab8753d9ec9712f))
+
+### Other
+- fix examples found in the docs review ([#123](https://github.com/xtr-dev/payload-ecommerce/issues/123)) ([d7ada5b](https://github.com/xtr-dev/payload-ecommerce/commit/d7ada5bed21e415a9250439c3bcc040ab2fa4ab7))
+- apply the documentation style ([#121](https://github.com/xtr-dev/payload-ecommerce/issues/121)) ([a60cdb2](https://github.com/xtr-dev/payload-ecommerce/commit/a60cdb21f9bbee1a22e01ea9a85890d4d713cfcc))
+
 ## [0.13.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.12.0...v0.13.0) - 2026-12-19
 
 ### Features

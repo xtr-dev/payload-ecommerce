@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.14.0
 
 - **Postgres: the enum of the product `status` field has a new name.** It was `enum_products_status`. It is now `enum_products_product_status`. With versions on products, the enum of the versions table changes from `enum__products_v_version_status` to `enum__products_v_version_product_status`. A renamed products collection uses its own table name in place of `products`.
 
