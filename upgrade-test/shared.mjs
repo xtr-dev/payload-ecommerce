@@ -86,11 +86,21 @@ const eachAmount = (collection, doc, visit) => {
   }
 }
 
-/** The snapshot with every amount × 100 and rounded, as the documents read after `convertMoneyToCents`. */
+/**
+ * An amount × 100, rounded half away from zero on its decimal digits, as `convertMoneyToCents`
+ * does: 1.005 is 101, where `Math.round(1.005 * 100)` is 100.
+ */
+const toCents = (value) => {
+  const [digits, exponent = '0'] = String(Math.abs(value)).split('e')
+  const cents = Math.round(Number(`${digits}e${Number(exponent) + 2}`))
+  return value < 0 ? -cents : cents
+}
+
+/** The snapshot with every amount in cents, as the documents read after `convertMoneyToCents`. */
 export const inCents = (snapshot) => {
   const copy = plain(snapshot)
   for (const [collection, docs] of Object.entries(copy)) {
-    docs.forEach((doc) => eachAmount(collection, doc, (target, key) => (target[key] = Math.round(target[key] * 100))))
+    docs.forEach((doc) => eachAmount(collection, doc, (target, key) => (target[key] = toCents(target[key]))))
   }
   return copy
 }
