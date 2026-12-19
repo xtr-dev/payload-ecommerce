@@ -1,5 +1,5 @@
 import type { CollectionConfig } from 'payload'
-import { validateMoney } from './moneyField.js'
+import { rememberOriginalDoc, validateMoney } from './moneyField.js'
 
 import { ValidationError } from 'payload'
 
@@ -180,6 +180,8 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
     },
   ],
   hooks: {
+    // The original coupon, for the rule of `validateMoney` on `value` when `type` changes.
+    beforeValidate: [rememberOriginalDoc],
     beforeChange: [
       ({ collection, data, operation, originalDoc, req }) => {
         // Payload fills `data` with the stored value of every field an update leaves out
