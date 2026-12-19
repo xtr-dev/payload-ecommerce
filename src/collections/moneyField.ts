@@ -1,4 +1,4 @@
-import type { NumberFieldSingleValidation, PayloadRequest } from 'payload'
+import type { CollectionBeforeValidateHook, NumberFieldSingleValidation, PayloadRequest } from 'payload'
 
 /**
  * The validation of every money field of the plugin. Amounts are stored in integer cents
@@ -20,16 +20,18 @@ import type { NumberFieldSingleValidation, PayloadRequest } from 'payload'
  * `when` limits the integer rule to some documents, for the coupon `value` that is a
  * percentage for percentage coupons and an amount for fixed ones. It receives the sibling
  * data of the field. An unchanged value is let through only when `when` also held for the
- * stored document, so a percentage coupon with the value 12.5 cannot become a fixed one
- * without a value in cents. That lookup reads the stored document's top level, so `when`
- * can only be used on fields at the top level of a collection.
+ * original document of the update, so a percentage coupon with the value 12.5 cannot become
+ * a fixed one without a value in cents. The original document is the one Payload compared
+ * `previousValue` with (the latest draft, with drafts), which `rememberOriginalDoc` keeps for
+ * the validation: a collection with a `when` field needs that hook. `when` reads the
+ * document's top level, so it can only be used on fields at the top level of a collection.
  */
 export const validateMoney =
   (
     label: string,
     when?: (siblingData: Record<string, unknown>) => boolean,
   ): NumberFieldSingleValidation =>
-  async (value, { collectionSlug, id, operation, previousValue, req, required, siblingData }) => {
+  (value, { collectionSlug, id, operation, previousValue, req, required, siblingData }) => {
     if (value === null || value === undefined) {
       return required ? `${label} is required.` : true
     }
@@ -45,22 +47,40 @@ export const validateMoney =
     if (Number.isInteger(value)) {
       return true
     }
-    if (operation === 'update' && previousValue === value && (!when || (await heldBefore(when, req, collectionSlug, id)))) {
+    if (operation === 'update' && previousValue === value && (!when || heldBefore(when, req, collectionSlug, id))) {
       return true
     }
     return `${label} has to be a whole number of cents: amounts are stored in cents, so 19.99 is 1999. ${String(value)} is not a whole number.`
   }
 
-/** Whether `when` held for the stored document of an update: read through the adapter, in the update's transaction. */
-const heldBefore = async (
+/** The key in `req.context` under which `rememberOriginalDoc` keeps original documents. */
+const ORIGINAL_DOCS = 'ecommerceMoneyOriginalDocs'
+
+const originalDocKey = (collection: string, id: number | string) => `${collection}:${String(id)}`
+
+/**
+ * A `beforeValidate` hook that keeps the original document of an update for `validateMoney`.
+ * Payload hands `originalDoc` to hooks but not to field validation. Keyed by collection and
+ * id, so nested updates of other documents in the same request do not mix them up.
+ */
+export const rememberOriginalDoc: CollectionBeforeValidateHook = ({ collection, data, operation, originalDoc, req }) => {
+  if (operation === 'update' && originalDoc?.id !== undefined) {
+    const docs = (req.context[ORIGINAL_DOCS] ??= {}) as Record<string, unknown>
+    docs[originalDocKey(collection.slug, originalDoc.id)] = originalDoc
+  }
+  return data
+}
+
+/** Whether `when` held for the original document of the update, as `rememberOriginalDoc` kept it. */
+const heldBefore = (
   when: (siblingData: Record<string, unknown>) => boolean,
   req: PayloadRequest | undefined,
   collection: string | undefined,
   id: number | string | undefined,
-): Promise<boolean> => {
-  if (!req?.payload || !collection || id === undefined) {
+): boolean => {
+  if (!collection || id === undefined) {
     return false
   }
-  const stored = await req.payload.db.findOne<Record<string, unknown> & { id: number | string }>({ collection, req, where: { id: { equals: id } } })
-  return Boolean(stored && when(stored))
+  const original = (req?.context?.[ORIGINAL_DOCS] as Record<string, Record<string, unknown>> | undefined)?.[originalDocKey(collection, id)]
+  return Boolean(original && when(original))
 }

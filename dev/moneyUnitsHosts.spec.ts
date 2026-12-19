@@ -32,7 +32,9 @@ const usePayload = (host: MoneyUnitsHost): (() => Payload) => {
     payload = await new BasePayload().init({ config: buildMoneyUnitsHostConfig(host) })
     // On MongoDB, Payload 3.37 creates a versions collection and its indexes in the
     // background at first use, which aborts a transaction that writes a version then.
-    await (payload.db as { versions?: Record<string, { ensureIndexes?: () => Promise<void> }> }).versions?.products?.ensureIndexes?.()
+    const versions = (payload.db as { versions?: Record<string, { ensureIndexes?: () => Promise<void> }> }).versions
+    await versions?.products?.ensureIndexes?.()
+    await versions?.coupons?.ensureIndexes?.()
   })
 
   afterAll(async () => {
@@ -105,6 +107,30 @@ describe('a host with drafts on products', () => {
     const result = await convertMoneyToCents(payload)
     expect(result.converted).toBe(true)
     expect((await latestVersion(product.id)).price).toBe(450)
+  })
+
+  test('every batch of versions is read: a fraction in a later batch is found and converted', async () => {
+    const payload = getPayload()
+    const product = await payload.create({ collection: 'products', data: { _status: 'published', price: 500, slug: 'many', status: 'active', title: 'Many' } as any })
+    for (const title of ['Two', 'Three']) {
+      await payload.update({ collection: 'products', data: { _status: 'published', title }, id: product.id })
+    }
+    const { docs } = await payload.db.findVersions({ collection: 'products', limit: 1, sort: '-id', where: { parent: { equals: product.id } } })
+    await payload.db.updateVersion({ collection: 'products', id: docs[0].id, versionData: { ...docs[0], version: { ...docs[0].version, price: 18.5 } } as any })
+
+    const result = await convertMoneyToCents(payload, { batchSize: 1 })
+    expect(result.converted).toBe(true)
+    const { docs: after } = await payload.db.findVersions({ collection: 'products', limit: 1, where: { id: { equals: docs[0].id } } })
+    expect((after[0].version as Record<string, any>).price).toBe(1850)
+  })
+
+  test('the coupon type rule reads the draft that previousValue came from, not the published coupon', async () => {
+    const payload = getPayload()
+    const coupon = await payload.create({ collection: 'coupons', data: { _status: 'published', code: 'DRAFTED', type: 'fixed', value: 1000 } as any })
+    await payload.update({ collection: 'coupons', data: { type: 'percentage', value: 12.5 }, draft: true, id: coupon.id })
+    await expect(
+      payload.update({ collection: 'coupons', data: { _status: 'published', type: 'fixed' } as any, id: coupon.id }),
+    ).rejects.toThrow(/field is invalid: Value$/)
   })
 })
 

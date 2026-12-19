@@ -169,6 +169,7 @@ const eachStored = async (
     const query: FindArgs = {
       collection,
       limit: batchSize,
+      pagination: false,
       req,
       sort: 'id',
       where: lastId === undefined ? {} : { id: { greater_than: lastId } },
@@ -177,7 +178,9 @@ const eachStored = async (
     for (const doc of batch.docs) {
       await each(doc as StoredDocument)
     }
-    if (batch.docs.length === 0 || !batch.hasNextPage) {
+    // A batch shorter than the limit is the last one. `hasNextPage` is not used: the
+    // MongoDB adapter's `findVersions` reports `false` after the first batch.
+    if (batch.docs.length < batchSize) {
       return
     }
     lastId = batch.docs[batch.docs.length - 1].id
