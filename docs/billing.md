@@ -136,7 +136,7 @@ To let such staff manage order payments, accept them in `isAdmin` of `payloadEco
 
 ## Pay for an order
 
-Create the payment with the order in its `order` field and the order's total as the amount. Take the amount from the order, never from the browser.
+Create the payment with the order in its `order` field and the order's total as the amount. Take the amount from the order, never from the browser. Billing and the shop both count in cents, so the total is the amount as it is.
 
 ```typescript
 const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
@@ -144,7 +144,7 @@ const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
 const payment = await payload.create({
   collection: 'payments',
   data: {
-    amount: Math.round(order.total * 100), // billing counts in cents; skip the * 100 if your prices are cents
+    amount: order.total,
     currency: 'EUR',
     order: order.id,
     provider: 'mollie',
@@ -271,7 +271,7 @@ The slug of the orders collection is read from `payloadEcommerce()`, also when y
 
 ## Limits
 
-- The entry does not check that a payment's amount matches the order's total. Your checkout code sets the amount.
+- A payment for an order has to be for the order's whole `total`. The entry refuses to create a payment with another amount, and refuses an update that changes the amount or the order so that they differ, with a 400 error that gives both amounts. An order cannot be paid in parts. A write with `SKIP_ORDER_SYNC` in its `context` is not checked. The entry does not compare the payment's `currency`, because orders have none.
 - A payment that fails for an order that is already `processing` changes nothing. That happens when an order has a second payment. A second payment that succeeds is kept and logged, not refunded.
 - Refunds are for the whole order. To refund part of an order, call billing's `refundPayment` with an `amount`. The order stays paid.
 - The entry does not change invoices. Void an invoice of a failed payment yourself if you use them.

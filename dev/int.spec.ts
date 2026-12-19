@@ -144,13 +144,13 @@ describe('Ecommerce Plugin integration tests', () => {
       collection: 'products',
       data: {
         title: 'Test Product',
-        price: 29.99,
+        price: 2999,
         status: 'active',
       },
     })
 
     expect(product.title).toBe('Test Product')
-    expect(product.price).toBe(29.99)
+    expect(product.price).toBe(2999)
     expect(product.status).toBe('active')
     expect(product.slug).toBeDefined()
   })
@@ -172,7 +172,7 @@ describe('Ecommerce Plugin integration tests', () => {
       collection: 'products',
       data: {
         title: 'Cart Test Product',
-        price: 19.99,
+        price: 1999,
         status: 'active',
       },
     })
@@ -267,14 +267,15 @@ describe('Ecommerce Plugin integration tests', () => {
           billingAddress: address,
           discount: 10,
           items: [{ price: 20, product: product.id, quantity: 3, total: 60 }],
-          shipping: 7.5,
+          shipping: 750,
           shippingAddress: address,
           subtotal: 60,
         },
       })
 
+      // 10% of 60 − 10 = 5 cents; 60 − 10 + 5 + 750.
       expect(order.tax).toBe(5)
-      expect(order.total).toBe(62.5)
+      expect(order.total).toBe(805)
     })
 
     test('a total passed by the caller is replaced by the computed total', async () => {
@@ -528,16 +529,16 @@ describe('Ecommerce Plugin integration tests', () => {
       })
 
       test('a subtotal equal to the priced lines after money rounding is accepted, and the computed one is stored', async () => {
-        const { cart, ecommerce } = await cartWith('Amounts Equal Product', 19.99, 3)
+        const { cart, ecommerce } = await cartWith('Amounts Equal Product', 1999, 3)
 
-        // 3 × 19.99 is 59.97 in the shop's rounding; a caller that summed without rounding
-        // has 59.969999999999995.
+        // 3 × 1999 is 5997; a caller that converted 59.97 to cents without rounding has
+        // 5996.999999999999.
         const order = await ecommerce.orders.createOrderFromCart({
           cartId: cart.id,
-          orderData: { shippingAddress: address, subtotal: 19.99 + 19.99 + 19.99 },
+          orderData: { shippingAddress: address, subtotal: 59.97 * 100 },
         })
 
-        expect(order.subtotal).toBe(59.97)
+        expect(order.subtotal).toBe(5997)
       })
 
       test('a discount above the subtotal is lowered to the subtotal', async () => {
@@ -579,30 +580,30 @@ describe('Ecommerce Plugin integration tests', () => {
     // The same bound applies to an order created directly (Local API, admin panel, REST
     // as an admin) and to an update, because it is the orders collection that enforces it.
     test('an order created or updated directly has its discount lowered to the subtotal', async () => {
-      const product = await createProduct('Totals Capped Discount Product', 10)
+      const product = await createProduct('Totals Capped Discount Product', 1000)
 
       const order = await payload.create({
         collection: 'orders',
         data: {
           billingAddress: address,
-          discount: 50,
-          items: [{ price: 10, product: product.id, quantity: 1, total: 10 }],
-          shipping: 4,
+          discount: 5000,
+          items: [{ price: 1000, product: product.id, quantity: 1, total: 1000 }],
+          shipping: 400,
           shippingAddress: address,
-          subtotal: 10,
+          subtotal: 1000,
         },
       })
-      expect(order).toMatchObject({ discount: 10, tax: 0, total: 4 })
+      expect(order).toMatchObject({ discount: 1000, tax: 0, total: 400 })
 
-      const lowered = await payload.update({ id: order.id, collection: 'orders', data: { discount: 3 } })
-      expect(lowered).toMatchObject({ discount: 3, tax: 0.7, total: 11.7 })
+      const lowered = await payload.update({ id: order.id, collection: 'orders', data: { discount: 300 } })
+      expect(lowered).toMatchObject({ discount: 300, tax: 70, total: 1170 })
 
-      const raised = await payload.update({ id: order.id, collection: 'orders', data: { discount: 99 } })
-      expect(raised).toMatchObject({ discount: 10, tax: 0, total: 4 })
+      const raised = await payload.update({ id: order.id, collection: 'orders', data: { discount: 9900 } })
+      expect(raised).toMatchObject({ discount: 1000, tax: 0, total: 400 })
 
       // A status change leaves the amounts alone.
       const shipped = await payload.update({ id: order.id, collection: 'orders', data: { status: 'shipped' } })
-      expect(shipped).toMatchObject({ discount: 10, total: 4 })
+      expect(shipped).toMatchObject({ discount: 1000, total: 400 })
     })
   })
 
@@ -703,10 +704,11 @@ describe('Ecommerce Plugin integration tests', () => {
 
       const order = await createOrderWith(product, { coupon: coupon.id, discount: 79, shipping: 5 })
 
-      // 25% of 80 is 20, capped at maxDiscount 15; tax is 10% of (80 − 15).
+      // 25% of 80 is 20, capped at maxDiscount 15; tax is 10% of (80 − 15) = 6.5 cents,
+      // rounded to 7.
       expect(order.discount).toBe(15)
-      expect(order.tax).toBe(6.5)
-      expect(order.total).toBe(76.5)
+      expect(order.tax).toBe(7)
+      expect(order.total).toBe(77)
     })
 
     test('an order without a coupon keeps the discount passed by the caller', async () => {
@@ -2348,7 +2350,7 @@ describe('Ecommerce Plugin integration tests', () => {
 
     test('createOrderFromCart copies cart items with their product, price and stock change', async () => {
       const ecommerce = getEcommerce(payload)
-      const product = await createTrackedProduct('Cart Order Product', 8, 12.5)
+      const product = await createTrackedProduct('Cart Order Product', 8, 1250)
       const coupon = await createCouponWithCode('CARTORDER')
 
       const cart = await ecommerce.cart.addToCart({
@@ -2365,12 +2367,12 @@ describe('Ecommerce Plugin integration tests', () => {
       const stored = await payload.findByID({ id: order.id, collection: 'orders', depth: 0 })
       expect(stored.items).toHaveLength(1)
       expect(stored.items[0]).toMatchObject({
-        price: 12.5,
+        price: 1250,
         product: product.id,
         quantity: 2,
-        total: 25,
+        total: 2500,
       })
-      expect(stored.subtotal).toBe(25)
+      expect(stored.subtotal).toBe(2500)
 
       const productAfter = await payload.findByID({ id: product.id, collection: 'products' })
       expect(productAfter.inventory.quantity).toBe(6)
@@ -4466,7 +4468,7 @@ describe('Ecommerce Plugin integration tests', () => {
         const ecommerce = getEcommerce(payload)
 
         for (const status of ['draft', 'archived']) {
-          const hidden = await createVariantProduct({ price: 777.25, status, variants: [] })
+          const hidden = await createVariantProduct({ price: 77725, status, variants: [] })
 
           const created = await rest('POST', 'carts', {
             body: { items: [{ product: hidden.id, quantity: 1 }], user: carol.id },
@@ -4481,7 +4483,7 @@ describe('Ecommerce Plugin integration tests', () => {
           // Neither the price nor the title of a product the customer cannot read leaks. The
           // price has a fraction so that it cannot occur by chance in a generated id, which
           // the body does contain (a MongoDB ObjectId is hexadecimal and has no dot).
-          expect(JSON.stringify(created.json)).not.toContain('777.25')
+          expect(JSON.stringify(created.json)).not.toContain('77725')
           expect(JSON.stringify(created.json)).not.toContain(hidden.title)
 
           const patched = await rest('PATCH', `carts/${aliceCart.id}`, {
@@ -4489,7 +4491,7 @@ describe('Ecommerce Plugin integration tests', () => {
             user: alice,
           })
           expect(patched.status, status).toBe(400)
-          expect(JSON.stringify(patched.json)).not.toContain('777.25')
+          expect(JSON.stringify(patched.json)).not.toContain('77725')
 
           const rejection = await ecommerce.cart
             .addToCart({ productId: hidden.id, quantity: 1, sessionId: sessionOf(`hidden-${status}`) })
@@ -5995,7 +5997,7 @@ describe('Ecommerce Plugin integration tests', () => {
         collection: 'products',
         data: {
           inventory: { quantity: 3, trackQuantity: true },
-          price: 25,
+          price: 2500,
           status: 'active',
           title: `Demo Route Product ${run}`,
         },
@@ -6017,19 +6019,19 @@ describe('Ecommerce Plugin integration tests', () => {
 
       const added = await call(addToCart, { productId: product.id, quantity: 2 })
       expect(added.status).toBe(200)
-      expect(added.json.cart.subtotal).toBe(50)
-      expect((await call(readCart)).json.subtotal).toBe(50)
+      expect(added.json.cart.subtotal).toBe(5000)
+      expect((await call(readCart)).json.subtotal).toBe(5000)
 
-      const preview = await call(validateCoupon, { cartTotal: 50, code, productIds: [product.id] })
+      const preview = await call(validateCoupon, { cartTotal: 5000, code, productIds: [product.id] })
       expect(preview.json).toEqual({
         code: code.toUpperCase(),
-        discount: 5,
+        discount: 500,
         freeShipping: false,
         type: 'percentage',
         valid: true,
         value: 10,
       })
-      expect((await call(validateCoupon, { cartTotal: 50 })).status).toBe(400)
+      expect((await call(validateCoupon, { cartTotal: 5000 })).status).toBe(400)
 
       expect((await call(createOrder, { couponCode: code })).status).toBe(400)
       const checkout = await call(createOrder, {
@@ -6040,9 +6042,9 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(checkout.status).toBe(200)
       expect((await payload.findByID({ id: product.id, collection: 'products' })).inventory.quantity).toBe(1)
 
-      // Shipping is 10 below a subtotal of 100, and the dev config taxes 10% of 50 − 5.
+      // Shipping is 1000 below a subtotal of 10000, and the dev config taxes 10% of 5000 − 500.
       const order = await payload.findByID({ id: checkout.json.orderId, collection: 'orders' })
-      expect(order).toMatchObject({ discount: 5, shipping: 10, subtotal: 50, tax: 4.5, total: 59.5 })
+      expect(order).toMatchObject({ discount: 500, shipping: 1000, subtotal: 5000, tax: 450, total: 5950 })
 
       // The browser gets the few values the checkout page uses, not the order document.
       expect(Object.keys(checkout.json).sort()).toEqual([
@@ -6054,7 +6056,7 @@ describe('Ecommerce Plugin integration tests', () => {
         'success',
         'total',
       ])
-      expect(checkout.json.total).toBe(59.5)
+      expect(checkout.json.total).toBe(5950)
       expect(checkout.json.confirmationUrl).toBe(`/orders/${order.id}/confirmation?token=${order.accessToken}`)
 
       // The link the customer is sent back to carries the order's access token, and that
@@ -6397,17 +6399,17 @@ describe('Ecommerce Plugin integration tests', () => {
 
       const product = await payload.create({
         collection: 'products',
-        data: { price: 25, status: 'active', title: `Demo Route Repriced Product ${run}` },
+        data: { price: 2500, status: 'active', title: `Demo Route Repriced Product ${run}` },
       })
       expect((await call(addToCart, { productId: product.id, quantity: 2 })).status).toBe(200)
-      await payload.update({ id: product.id, collection: 'products', data: { price: 60 } })
+      await payload.update({ id: product.id, collection: 'products', data: { price: 6000 } })
 
       const checkout = await call(createOrder, { billingAddress: address, shippingAddress: address })
 
       expect(checkout.status).toBe(200)
-      // Two units at 60: free shipping from 100, and 10% tax.
+      // Two units at 6000 cents: free shipping from 10000, and 10% tax.
       const order = await payload.findByID({ id: checkout.json.orderId, collection: 'orders' })
-      expect(order).toMatchObject({ shipping: 0, subtotal: 120, tax: 12, total: 132 })
+      expect(order).toMatchObject({ shipping: 0, subtotal: 12000, tax: 1200, total: 13200 })
     })
   })
 
@@ -6479,14 +6481,6 @@ describe('Ecommerce Plugin integration tests', () => {
       lastName: 'Customer',
     }
 
-    test('roundToTwoDecimals rounds halves up, also where floating point stores them just below', () => {
-      expect(roundToTwoDecimals(3.333)).toBe(3.33)
-      expect(roundToTwoDecimals(1.005)).toBe(1.01)
-      expect(roundToTwoDecimals(2.675)).toBe(2.68)
-      expect(roundToTwoDecimals(10)).toBe(10)
-      expect(roundToTwoDecimals(0)).toBe(0)
-    })
-
     test('calculateOrderTotal applies the rounding it is given', () => {
       const parts = { discount: 199.5, shipping: 0, subtotal: 1995, tax: 0.2 }
 
@@ -6495,20 +6489,21 @@ describe('Ecommerce Plugin integration tests', () => {
       expect(calculateOrderTotal({ discount: 50, subtotal: 10 }, Math.round)).toBe(0)
     })
 
-    test('by default a percentage discount, tax and total are rounded to two decimals', async () => {
+    test('a percentage discount, tax and total are whole cents, rounded with Math.round', async () => {
       const ecommerce = getEcommerce(payload)
       const code = `ROUND${Date.now()}`
       const product = await payload.create({
         collection: 'products',
-        data: { price: 33.33, status: 'active', title: `Rounding Product ${code}` },
+        data: { price: 3333, status: 'active', title: `Rounding Product ${code}` },
       })
       await payload.create({
         collection: 'coupons',
-        data: { code, status: 'active', type: 'percentage', value: 10 },
+        // A percentage stays a percentage and may have decimals.
+        data: { code, status: 'active', type: 'percentage', value: 12.5 },
       })
 
-      // 10% of 33.33 is 3.333.
-      expect((await ecommerce.coupons.validateCoupon({ cartTotal: 33.33, code })).discount).toBe(3.33)
+      // 12.5% of 3333 is 416.625 cents.
+      expect((await ecommerce.coupons.validateCoupon({ cartTotal: 3333, code })).discount).toBe(417)
 
       const cart = await ecommerce.cart.addToCart({
         productId: product.id,
@@ -6520,59 +6515,104 @@ describe('Ecommerce Plugin integration tests', () => {
         orderData: { couponCode: code, shippingAddress: address },
       })
 
-      // The dev config taxes 10% of (33.33 − 3.33) = 3.
-      expect(order).toMatchObject({ discount: 3.33, subtotal: 33.33, tax: 3, total: 33 })
-      expect(ecommerce.orders.calculateTotal({ discount: 3.33, subtotal: 33.33, tax: 3.004 })).toBe(33)
+      // The dev config taxes 10% of (3333 − 417) = 291.6 cents.
+      expect(order).toMatchObject({ discount: 417, subtotal: 3333, tax: 292, total: 3208 })
+      expect(ecommerce.orders.calculateTotal({ discount: 417, subtotal: 3333, tax: 291.6 })).toBe(3208)
     })
 
-    test('a cart subtotal and the line totals of its order carry no floating point noise', async () => {
+    test('a cart subtotal and the line totals of its order are whole cents', async () => {
       const ecommerce = getEcommerce(payload)
       const run = `${Date.now()}-${randomInt(1e6)}`
       const createProduct = async (price: number) =>
         await payload.create({
           collection: 'products',
-          data: { price, status: 'active', title: `Float Noise Product ${price} ${run}` },
+          data: { price, status: 'active', title: `Cents Product ${price} ${run}` },
         })
-      // In binary floating point 0.1 × 3 is 0.30000000000000004 and 0.7 + 0.1 + 0.3 is 1.0999999999999999.
-      const dime = await createProduct(0.1)
-      const seventy = await createProduct(0.7)
-      const sessionId = `float-noise-${run}`
+      const dime = await createProduct(10)
+      const seventy = await createProduct(70)
+      const sessionId = `cents-${run}`
 
       await ecommerce.cart.addToCart({ productId: dime.id, quantity: 3, sessionId })
       await ecommerce.cart.addToCart({ productId: seventy.id, quantity: 1, sessionId })
       const cart = await ecommerce.cart.addToCart({ productId: dime.id, quantity: 1, sessionId })
-      expect(cart.subtotal).toBe(1.1)
+      expect(cart.subtotal).toBe(110)
 
       const order = await ecommerce.orders.createOrderFromCart({
         cartId: cart.id,
         orderData: { shippingAddress: address },
       })
-      expect(order.items.map((item: { total: number }) => item.total)).toEqual([0.4, 0.7])
-      expect(order.subtotal).toBe(1.1)
+      expect(order.items.map((item: { total: number }) => item.total)).toEqual([40, 70])
+      expect(order.subtotal).toBe(110)
     })
 
-    test('a line total is rounded with the configured roundMoney before the lines are added up', async () => {
-      const ecommerce = getEcommerce(payload)
+    test('every money field refuses an amount with a fraction, naming the field and the unit', async () => {
+      const refusal = async (write: Promise<unknown>) => {
+        const error: any = await write.then(
+          () => null,
+          (thrown) => thrown,
+        )
+        expect(error?.name).toBe('ValidationError')
+        return error.data.errors.map((entry: { message: string; path: string }) => [entry.path, entry.message])
+      }
+      const cents = expect.stringMatching(/has to be a whole number of cents: amounts are stored in cents, so 19\.99 is 1999/)
       const run = `${Date.now()}-${randomInt(1e6)}`
-      // A price with more decimals than the shop charges in: 3 × 0.335 is 1.005, charged as 1.01.
-      const product = await payload.create({
-        collection: 'products',
-        data: { price: 0.335, status: 'active', title: `Fraction Price Product ${run}` },
-      })
 
-      const cart = await ecommerce.cart.addToCart({
-        productId: product.id,
-        quantity: 3,
-        sessionId: `fraction-price-${run}`,
-      })
-      expect(cart.subtotal).toBe(1.01)
+      expect(
+        await refusal(
+          payload.create({
+            collection: 'products',
+            data: { compareAtPrice: 24.99, price: 19.99, status: 'active', title: `Decimal ${run}`, variants: [{ name: 'A', price: 1.5 }] },
+          }),
+        ),
+      ).toEqual(expect.arrayContaining([['price', cents], ['compareAtPrice', cents], ['variants.0.price', cents]]))
 
-      const order = await ecommerce.orders.createOrderFromCart({
-        cartId: cart.id,
-        orderData: { shippingAddress: address },
-      })
-      expect(order.items[0].total).toBe(1.01)
-      expect(order.subtotal).toBe(1.01)
+      const product = await payload.create({ collection: 'products', data: { price: 1999, status: 'active', title: `Cents ${run}` } })
+      expect(product.price).toBe(1999)
+      expect(await refusal(payload.update({ collection: 'products', data: { price: 19.99 }, id: product.id }))).toEqual([['price', cents]])
+
+      expect(
+        await refusal(payload.create({ collection: 'coupons', data: { code: `FIX${run}`, minPurchase: 10.5, type: 'fixed', value: 5.5 } })),
+      ).toEqual(expect.arrayContaining([['value', cents], ['minPurchase', cents]]))
+      expect(
+        await refusal(payload.create({ collection: 'coupons', data: { code: `CAP${run}`, maxDiscount: 0.5, type: 'percentage', value: 10 } })),
+      ).toEqual([['maxDiscount', cents]])
+      // The value of a percentage coupon is a percentage, not an amount.
+      const percentage = await payload.create({ collection: 'coupons', data: { code: `PCT${run}`, type: 'percentage', value: 7.5 } })
+      expect(percentage.value).toBe(7.5)
+
+      expect(
+        await refusal(
+          payload.create({
+            collection: 'orders',
+            data: {
+              discount: 0.5,
+              items: [{ price: 19.99, product: product.id, quantity: 1, total: 19.99 }],
+              shipping: 4.95,
+              shippingAddress: address,
+              subtotal: 19.99,
+            },
+          }),
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          ['items.0.price', cents],
+          ['items.0.total', cents],
+          ['subtotal', cents],
+          ['shipping', cents],
+          ['discount', cents],
+        ]),
+      )
+    })
+
+    test('a roundMoney option that returns a fraction is refused when it is used', () => {
+      const config = payloadEcommerce({ roundMoney: roundToTwoDecimals })(partialConfig({ collections: [] }))
+      const roundMoney = (config.custom?.[ECOMMERCE_CUSTOM_KEY] as { roundMoney: (amount: number) => number }).roundMoney
+      expect(() => roundMoney(1.234)).toThrow(/roundMoney option returned 1\.23 for 1\.234.*integer cents/)
+      expect(roundMoney(2)).toBe(2)
+
+      const halfEven = (amount: number) => (Math.abs(amount % 1) === 0.5 ? 2 * Math.round(amount / 2) : Math.round(amount))
+      const custom = payloadEcommerce({ roundMoney: halfEven })(partialConfig({ collections: [] }))
+      expect((custom.custom?.[ECOMMERCE_CUSTOM_KEY] as { roundMoney: (amount: number) => number }).roundMoney(2.5)).toBe(2)
     })
   })
 

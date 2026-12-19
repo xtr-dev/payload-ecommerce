@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
 import {
+  calculateLineTotal,
   ECOMMERCE_CUSTOM_KEY,
   getEcommerce,
   getOrderRejection,
@@ -36,7 +37,7 @@ const createProduct = async (extra: Record<string, unknown> = {}) =>
     collection: 'products',
     data: {
       inventory: { quantity: 0.3, trackQuantity: true },
-      price: 19.99,
+      price: 1999,
       status: 'active',
       title: `Fractions ${Date.now()} ${(seq += 1)}`,
       variants: [{ name: 'Wheel', inventory: 0.3 }, { name: 'Slice' }],
@@ -93,26 +94,28 @@ describe('the plugin with allowFractionalQuantities: true', () => {
     // 0.1 + 0.2 is 0.30000000000000004 in floating point; the line holds 0.3.
     let cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: 0.2, sessionId })
     expect(cart.items[0].quantity).toBe(0.3)
-    // 19.99 × 0.3 = 5.997
-    expect(cart.subtotal).toBe(6)
+    // 1999 × 0.3 = 599.7 cents
+    expect(cart.subtotal).toBe(600)
 
     cart = await ecommerce.cart.updateCartItem({ cartId: cart.id, productId: product.id, quantity: 1.255 })
-    // 19.99 × 1.255 = 25.08745
-    expect(cart.subtotal).toBe(25.09)
+    // 1999 × 1.255 = 2508.745 cents
+    expect(cart.subtotal).toBe(2509)
     cart = await ecommerce.cart.addToCart({ productId: product.id, quantity: '0.5' as any, sessionId, variant: 'Slice' })
-    // 19.99 × 0.5 = 9.995, which is 10.00 for this line. Binary floating point holds the
-    // product as 9.994999999999999, which would round down to 9.99.
-    expect(cart.subtotal).toBe(35.09)
+    // 1999 × 0.5 = 999.5 cents, which is 1000 for this line.
+    expect(cart.subtotal).toBe(3509)
+    // 0.7 at 45 cents is 31.5, which binary floating point holds as 31.499999999999996 and
+    // Math.round alone would make 31.
+    expect(calculateLineTotal(45, 0.7, Math.round)).toBe(32)
 
     const order = await ecommerce.orders.createOrderFromCart({
       cartId: cart.id,
       orderData: { shippingAddress: address },
     })
     expect(order.items.map((item: any) => [item.quantity, item.price, item.total])).toEqual([
-      [1.255, 19.99, 25.09],
-      [0.5, 19.99, 10],
+      [1.255, 1999, 2509],
+      [0.5, 1999, 1000],
     ])
-    expect(order).toMatchObject({ subtotal: 35.09, total: 35.09 })
+    expect(order).toMatchObject({ subtotal: 3509, total: 3509 })
     // Both lines draw from the product's 5: 5 − 1.755.
     expect((await stockOf(product)).quantity).toBe(3.245)
   })

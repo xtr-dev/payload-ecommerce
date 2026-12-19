@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { validateMoney } from './moneyField.js'
 
 import type { EcommerceSlugs } from '../lib/slugs.js'
 
@@ -50,11 +51,13 @@ export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
       type: 'number',
       required: true,
       min: 0,
+      validate: validateMoney('Price'),
     },
     {
       name: 'compareAtPrice',
       type: 'number',
       min: 0,
+      validate: validateMoney('Compare-at price'),
       admin: {
         description: 'Original price for showing discounts',
       },
@@ -127,6 +130,7 @@ export const createProducts = (slugs: EcommerceSlugs): CollectionConfig => ({
           name: 'price',
           type: 'number',
           min: 0,
+          validate: validateMoney('Price'),
           admin: {
             description: 'Price override for this variant',
           },

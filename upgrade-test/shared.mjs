@@ -66,3 +66,44 @@ export const assertSnapshotUnchanged = async (payload, snapshot, ignore = {}) =>
   assert.deepEqual(problems, [], 'documents of the old version read differently with the build')
   return Object.values(snapshot).reduce((count, docs) => count + docs.length, 0)
 }
+
+/**
+ * Calls `visit(doc, key)` for every amount of a snapshot document, as `convertMoneyToCents`
+ * finds them. Percentages (the value of a percentage coupon) and quantities are not amounts.
+ */
+const eachAmount = (collection, doc, visit) => {
+  const keys = (target, names) => names.forEach((key) => typeof target?.[key] === 'number' && visit(target, key))
+  if (collection === 'products') {
+    keys(doc, ['price', 'compareAtPrice'])
+    doc.variants?.forEach((variant) => keys(variant, ['price']))
+  } else if (collection === 'carts') {
+    keys(doc, ['subtotal'])
+  } else if (collection === 'coupons') {
+    keys(doc, doc.type === 'fixed' ? ['value', 'minPurchase', 'maxDiscount'] : ['minPurchase', 'maxDiscount'])
+  } else if (collection === 'orders') {
+    keys(doc, ['subtotal', 'tax', 'shipping', 'discount', 'total'])
+    doc.items?.forEach((line) => keys(line, ['price', 'total']))
+  }
+}
+
+/** The snapshot with every amount × 100 and rounded, as the documents read after `convertMoneyToCents`. */
+export const inCents = (snapshot) => {
+  const copy = plain(snapshot)
+  for (const [collection, docs] of Object.entries(copy)) {
+    docs.forEach((doc) => eachAmount(collection, doc, (target, key) => (target[key] = Math.round(target[key] * 100))))
+  }
+  return copy
+}
+
+/** How many documents of the snapshot have an amount: the documents `convertMoneyToCents` writes. */
+export const countWithAmounts = (snapshot) =>
+  Object.entries(snapshot).reduce((count, [collection, docs]) => {
+    return (
+      count +
+      docs.filter((doc) => {
+        let found = false
+        eachAmount(collection, doc, () => (found = true))
+        return found
+      }).length
+    )
+  }, 0)

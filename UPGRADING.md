@@ -4,6 +4,44 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
+## Unreleased
+
+- **Money is stored in integer cents.** Every amount is a whole number of cents (minor units): a price of 19.99 is `1999`. This covers product prices, compare-at prices and variant prices, cart subtotals, the minimum purchase, maximum discount and fixed-amount value of coupons, and the subtotal, tax, shipping, discount and total of orders and the price and total of each order line. Percentages, such as the value of a percentage coupon, stay percentages. Before this version a shop could also store major units (19.99), which was the default.
+  - Every money field refuses a value with a fraction, on create and on update. The error names the field and says that amounts are in cents, for example `Price has to be a whole number of cents: amounts are stored in cents, so 19.99 is 1999.` A document that still holds such a value cannot be saved until it is converted, also not by the plugin's own hooks or by `./billing` when a payment changes its order.
+  - Everything the plugin calculates (cart subtotals, line totals, coupon discounts, the result of `calculateTax` and order totals) is rounded to whole cents with `Math.round`.
+  - Who has to act: hosts that stored major units, which is every host that did not pass `roundMoney: Math.round`. A host that already stored cents changes nothing in its data. It can remove `roundMoney: Math.round`, which is the default.
+  - At startup the plugin reads up to 50 products and 50 orders. When one holds an amount with decimals, it logs a warning that points here. It does not stop the start.
+
+- **Convert a shop in major units with `convertMoneyToCents`.** The function multiplies every amount listed above by 100 and rounds it. It writes through the database adapter, without hooks or validation, and in one transaction on a database that has transactions.
+  1. Back up the database.
+  2. Change the code that writes amounts, so that it writes cents: seed data, imports, the `shipping` and `discount` you pass to `createOrderFromCart`, and your `calculateTax` hook, which receives and returns cents.
+  3. Change the code that shows amounts, so that it divides by 100, for example `new Intl.NumberFormat('en-US', { currency: 'USD', style: 'currency' }).format(order.total / 100)`.
+  4. Remove the `* 100` from the code that creates a payment for an order: `amount: order.total`. See the `./billing` note below.
+  5. Run the conversion once, in a Payload migration (`payload migrate:create money_in_cents`), and deploy it with steps 2 to 4:
+
+     ```typescript
+     import type { MigrateDownArgs, MigrateUpArgs } from '@payloadcms/db-postgres'
+
+     import { convertMoneyToCents } from '@xtr-dev/payload-ecommerce'
+
+     export async function up({ payload, req }: MigrateUpArgs): Promise<void> {
+       const { updated } = await convertMoneyToCents(payload, { force: true, req })
+       payload.logger.info(`Converted ${updated} documents to cents`)
+     }
+
+     export async function down(_args: MigrateDownArgs): Promise<void> {}
+     ```
+
+     Import the types from your adapter (`@payloadcms/db-sqlite`, `@payloadcms/db-mongodb`). Passing `req` runs the conversion in the migration's transaction.
+
+  Running the conversion twice would multiply by 100 twice. Without `force`, the function refuses a database in which every amount is a whole number: it changes nothing, logs a warning and returns `{ converted: false, updated: 0 }`. That protects a second run from a script, and a host that is on cents already. A shop whose major-unit amounts are all whole numbers (18, never 18.50) looks the same as one in cents, so the migration above passes `force: true`. Payload runs a migration once per database, so `force` is safe there. Without migrations, call `await convertMoneyToCents(payload)` once from a script, and pass `force: true` only when every amount is a whole number of major units.
+
+- **`roundMoney` defaults to `Math.round` and has to return an integer.** The plugin throws when the function returns a fraction, at the first amount it rounds. Remove a `roundMoney` that rounds to decimals. A function that rounds to whole cents in another way, such as half to even, still works. `roundToTwoDecimals` is deprecated: it is no valid `roundMoney` any more and will be removed in a later version.
+
+- **`./billing` refuses a payment whose amount is not the order's total.** A payment created with an `order`, or updated so that its `amount` or `order` changes, has to be for the order's `total`. Otherwise the write fails with a 400 error that gives both amounts. Payments and orders are both in cents, so create the payment with `amount: order.total`, without `* 100`. An order cannot be paid in parts. For a correction by hand, write the payment with `context: { ecommerceBillingSkipOrderSync: true }` (the exported `SKIP_ORDER_SYNC`), which also leaves the order alone.
+
+- `convertMoneyToCents` and the types `ConvertMoneyToCentsOptions` and `ConvertMoneyToCentsResult` are new exports.
+
 ## 0.14.0
 
 - **Postgres: the enum of the product `status` field has a new name.** It was `enum_products_status`. It is now `enum_products_product_status`. With versions on products, the enum of the versions table changes from `enum__products_v_version_status` to `enum__products_v_version_product_status`. A renamed products collection uses its own table name in place of `products`.

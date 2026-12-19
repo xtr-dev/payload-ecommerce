@@ -1,11 +1,11 @@
 /**
- * Format a price value as currency
+ * Formats an amount in cents, as the plugin stores money, as currency: 1999 is $19.99.
  */
-export function formatPrice(price: number, currency: string = 'USD'): string {
+export function formatPrice(cents: number, currency: string = 'USD'): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency,
-  }).format(price);
+  }).format(cents / 100);
 }
 
 /**

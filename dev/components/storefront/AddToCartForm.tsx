@@ -114,7 +114,7 @@ export function AddToCartForm({
                   <div className="font-medium text-sm text-gray-900">{variant.name}</div>
                   {variant.price != null && (
                     <div className="text-sm text-gray-600 mt-1">
-                      ${variantPrice.toFixed(2)}
+                      ${(variantPrice / 100).toFixed(2)}
                     </div>
                   )}
                   {variantIsOutOfStock && (

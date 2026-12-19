@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import { getEcommerce } from '@xtr-dev/payload-ecommerce'
 
 import { address, COLLECTIONS } from './seed.mjs'
-import { assertSnapshotUnchanged } from './shared.mjs'
+import { assertSnapshotUnchanged, countWithAmounts, inCents } from './shared.mjs'
 
 /** Whether the old version is one from before products had `descriptionText` (0.7.0). */
 const beforeDescriptionText = (from) => from.scenario === 'before-description-text'
@@ -59,16 +59,38 @@ export default async ({ adapter, from, migration, mode, payload, run, state, ste
   assert.deepEqual((await shop.products.getProducts({ search: 'speckled glaze' })).docs.map((product) => product.slug), ['stoneware-mug'])
   assert.deepEqual((await shop.products.getProducts({ search: 'two sizes' })).docs.map((product) => product.slug), ['deep-bowl'])
   if (run !== 1) {
+    // The second run of the steps found nothing to convert: the amounts stay in cents.
+    assert.equal((await payload.findByID({ id: state.ids.mug, collection: 'products', depth: 0 })).price, 1300)
     assert.equal((await payload.findByID({ id: state.created.order, collection: 'orders', depth: 0 })).status, 'processing')
     // Categories and coupons were not written to since the seed.
     await assertSnapshotUnchanged(payload, { categories: state.snapshot.categories })
     return
   }
-  // The step wrote the two products that have a description and were stored without the
-  // copy. A database of a version that writes the copy itself gives it nothing to do.
-  assert.deepEqual(steps.results, [{ id: 'backfill-product-description-text', count: beforeDescriptionText(from) ? 2 : 0 }])
-  // It changes nothing else: everything still reads as the old version read it.
-  assert.equal(await assertSnapshotUnchanged(payload, state.snapshot), COLLECTIONS.reduce((count, collection) => count + state.snapshot[collection].length, 0))
+  // `results` is null when a migration file ran the steps (migrations mode).
+  if (steps.results !== null) {
+    // The backfill wrote the two products that have a description and were stored without
+    // the copy. A database of a version that writes the copy itself gives it nothing to do.
+    // The seed stored major units (12.5), so the money step wrote every document that has
+    // an amount.
+    assert.deepEqual(steps.results, [
+      { id: 'backfill-product-description-text', count: beforeDescriptionText(from) ? 2 : 0 },
+      { id: 'convert-money-to-cents', count: countWithAmounts(state.snapshot) },
+    ])
+  }
+  // Every amount is the old one × 100, and nothing else changed: everything else still
+  // reads as the old version read it.
+  assert.equal(await assertSnapshotUnchanged(payload, inCents(state.snapshot)), COLLECTIONS.reduce((count, collection) => count + state.snapshot[collection].length, 0))
+  const storedMug = await payload.findByID({ id: state.ids.mug, collection: 'products', depth: 0 })
+  assert.deepEqual([storedMug.price, storedMug.compareAtPrice], [1250, 1500])
+  const tenPercent = (await payload.find({ collection: 'coupons', depth: 0, where: { code: { equals: 'TEN' } } })).docs[0]
+  assert.deepEqual([tenPercent.value, tenPercent.minPurchase, tenPercent.maxDiscount], [10, 1000, 2000])
+  const fiveOff = (await payload.find({ collection: 'coupons', depth: 0, where: { code: { equals: 'FIVEOFF' } } })).docs[0]
+  assert.equal(fiveOff.value, 500)
+  const shipped = state.snapshot.orders.find((candidate) => candidate.status === 'shipped')
+  const shippedNow = await payload.findByID({ id: shipped.id, collection: 'orders', depth: 0 })
+  assert.equal(shippedNow.shipping, 495)
+  assert.equal(shippedNow.total, Math.round(shipped.total * 100))
+  assert.ok(shippedNow.items.every((line) => Number.isInteger(line.price) && Number.isInteger(line.total)))
 
   // The shop works on the old data: the customer's open cart takes another line, becomes
   // an order with a coupon of the old version, and the stock and the coupon use are counted.
@@ -79,16 +101,16 @@ export default async ({ adapter, from, migration, mode, payload, run, state, ste
   const coupon = await shop.coupons.validateCoupon({ code: 'FIVEOFF', cartTotal: cart.subtotal, productIds: [mug, bowl], userId: customer })
   assert.equal(coupon.valid, true, coupon.message)
   const order = await shop.orders.createOrderFromCart({ cartId: cart.id, orderData: { coupon: coupon.coupon?.id ?? coupon.couponId, discount: coupon.discount, shippingAddress: address }, owner: { userId: customer } })
-  assert.equal(order.subtotal, 2 * 12.5 + 2 * 18)
+  assert.equal(order.subtotal, 2 * 1250 + 2 * 1800)
   assert.equal((await payload.findByID({ id: mug, collection: 'products', depth: 0 })).inventory.quantity, stockBefore - 2)
   const updated = await shop.orders.updateOrderStatus({ orderId: order.id, status: 'processing' })
   assert.equal(updated.status, 'processing')
 
   // A write to each of the other collections.
   const category = await payload.create({ collection: 'categories', data: { name: 'After the upgrade', slug: 'after-the-upgrade' } })
-  const product = await payload.create({ collection: 'products', data: { categories: [category.id], price: 5, slug: 'new-spoon', status: 'active', title: 'New spoon' } })
-  await payload.update({ id: mug, collection: 'products', data: { price: 13 } })
-  const newCoupon = await payload.create({ collection: 'coupons', data: { code: 'NEWER', type: 'fixed', value: 1 } })
+  const product = await payload.create({ collection: 'products', data: { categories: [category.id], price: 500, slug: 'new-spoon', status: 'active', title: 'New spoon' } })
+  await payload.update({ id: mug, collection: 'products', data: { price: 1300 } })
+  const newCoupon = await payload.create({ collection: 'coupons', data: { code: 'NEWER', type: 'fixed', value: 100 } })
   await payload.delete({ id: newCoupon.id, collection: 'coupons' })
   await payload.delete({ id: product.id, collection: 'products' })
   // An order of the old version moves on.

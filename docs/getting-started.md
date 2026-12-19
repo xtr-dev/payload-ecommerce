@@ -84,17 +84,17 @@ const product = await payload.create({
   collection: 'products',
   data: {
     title: 'Blue Shirt',
-    price: 25, // 25.00. Amounts are plain numbers in one unit that you choose, see Concepts
+    price: 2500, // 25.00. Amounts are integer cents, see Concepts
     status: 'active', // 'draft' (the default), 'active' or 'archived'. Only active products can be ordered
     inventory: { trackQuantity: true, quantity: 10 }, // 10 units, for every variant without a stock number of its own
-    // Medium costs 25 and draws from the 10 units. Large has its own price and its own stock of 3 units.
-    variants: [{ name: 'Medium' }, { name: 'Large', price: 27, inventory: 3 }],
+    // Medium costs 2500 and draws from the 10 units. Large has its own price and its own stock of 3 units.
+    variants: [{ name: 'Medium' }, { name: 'Large', price: 2700, inventory: 3 }],
   },
 })
 
 // A guest cart. For a signed-in customer pass `userId` in place of `sessionId`.
 const cart = await ecommerce.cart.addToCart({ sessionId: randomUUID(), productId: product.id, quantity: 2, variant: 'Large' })
-console.log(cart.subtotal) // 54: two units at the Large variant's price of 27
+console.log(cart.subtotal) // 5400: two units at the Large variant's price of 2700
 
 const order = await ecommerce.orders.createOrderFromCart({
   cartId: cart.id,
@@ -102,11 +102,11 @@ const order = await ecommerce.orders.createOrderFromCart({
     customerEmail: 'ada@example.com', // optional. A guest order has no user, so this is how you reach the customer
     // Every order needs a shipping address, also for digital goods. These five fields are required. All are free text.
     shippingAddress: { firstName: 'Ada', lastName: 'Lovelace', address1: '1 Main Street', city: 'Amsterdam', country: 'NL' },
-    shipping: 5,
+    shipping: 500, // 5.00
   },
 })
 console.log(order.orderNumber) // 'ORD-1797001548698-790412': a timestamp and six random digits
-console.log(order.total) // 59: subtotal 54 − discount 0 + tax 0 + shipping 5
+console.log(order.total) // 5900: subtotal 5400 − discount 0 + tax 0 + shipping 500
 console.log(order.status, order.paymentStatus) // 'pending' 'pending'
 ```
 

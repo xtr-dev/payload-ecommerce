@@ -1,13 +1,14 @@
 # Coupons
 
-A coupon has a `code`, a `type` (`percentage`, `fixed` or `freeShipping`) and a `value`: the percentage, or the fixed amount. Create one in the admin panel or in server code:
+A coupon has a `code`, a `type` (`percentage`, `fixed` or `freeShipping`) and a `value`: the percentage, or the fixed amount in cents. `minPurchase` and `maxDiscount` are in cents too. Create one in the admin panel or in server code:
 
 ```typescript
 await payload.create({
   collection: 'coupons',
-  data: { code: 'WELCOME10', type: 'percentage', value: 10, maxDiscount: 20, minPurchase: 50, status: 'active' },
+  data: { code: 'WELCOME10', type: 'percentage', value: 10, maxDiscount: 2000, minPurchase: 5000, status: 'active' },
 })
-// 10% off orders of 50 or more, at most 20 off. `{ type: 'fixed', value: 5 }` takes 5 off.
+// 10% off orders of 50.00 or more, at most 20.00 off. `value` is a percentage here.
+// `{ type: 'fixed', value: 500 }` takes 5.00 off: the value of a fixed coupon is in cents.
 // A coupon's status is 'active' by default. It is passed here because your generated types require it.
 ```
 

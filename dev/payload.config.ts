@@ -140,7 +140,8 @@ export default buildConfig({
           const taxableAmount = orderData.subtotal - orderData.discount;
           const taxRate = 0.10; // 10% tax rate
 
-          return Math.round(taxableAmount * taxRate * 100) / 100;
+          // Amounts are in cents. The plugin rounds the result to whole cents.
+          return taxableAmount * taxRate;
         },
       },
     }),

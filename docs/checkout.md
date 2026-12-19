@@ -78,7 +78,7 @@ export async function POST(request: NextRequest) {
       // Only the coupon code, the email and the address come from the customer. Payload
       // validates them and drops address fields the orders collection does not have.
       // Amounts and statuses are decided here.
-      orderData: { couponCode, customerEmail: email, shipping: 5, shippingAddress },
+      orderData: { couponCode, customerEmail: email, shipping: 500, shippingAddress },
     })
     // The access token goes to the customer who placed the order, for their order link.
     const { accessToken, orderNumber, total } = order

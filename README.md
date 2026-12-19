@@ -54,7 +54,7 @@ const order = await ecommerce.orders.createOrderFromCart({
   orderData: {
     customerEmail, // optional, but a guest order has no other way to reach the customer
     shippingAddress, // { firstName, lastName, address1, city, country }
-    shipping: 5, // the amount you calculated, in the same unit as your prices
+    shipping: 500, // the amount you calculated, in cents like every amount
   },
 })
 // order.total is computed by the plugin. The stock of the product, or of the variant

@@ -1,4 +1,5 @@
 import type { CollectionConfig } from 'payload'
+import { validateMoney } from './moneyField.js'
 
 import { ValidationError } from 'payload'
 
@@ -59,6 +60,7 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
       name: 'value',
       type: 'number',
       min: 0,
+      validate: validateMoney('Value', (coupon) => coupon.type === 'fixed'),
       admin: {
         description: 'Discount value (percentage or fixed amount). Not used for free shipping.',
         condition: (data) => data.type !== 'freeShipping',
@@ -68,6 +70,7 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
       name: 'minPurchase',
       type: 'number',
       min: 0,
+      validate: validateMoney('Minimum purchase'),
       admin: {
         description: 'Minimum order amount required',
       },
@@ -76,6 +79,7 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
       name: 'maxDiscount',
       type: 'number',
       min: 0,
+      validate: validateMoney('Maximum discount'),
       admin: {
         description: 'Maximum discount cap',
         condition: (data) => data.type === 'percentage',

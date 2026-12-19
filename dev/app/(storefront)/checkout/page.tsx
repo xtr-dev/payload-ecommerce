@@ -225,10 +225,10 @@ export default function CheckoutPage() {
 
   const subtotal = cart.subtotal || 0;
   // The same sums as the cart page and as the order itself: 10% tax on what is left after
-  // the discount, and free shipping from $100 or with a free-shipping coupon.
+  // the discount, and free shipping from $100 (10000 cents) or with a free-shipping coupon.
   const discount = coupon?.discount || 0;
-  const tax = Math.round((subtotal - discount) * 0.1 * 100) / 100;
-  const shipping = coupon?.freeShipping || subtotal >= 100 ? 0 : 10;
+  const tax = Math.round((subtotal - discount) * 0.1);
+  const shipping = coupon?.freeShipping || subtotal >= 10000 ? 0 : 1000;
   const total = subtotal - discount + tax + shipping;
 
   return (
