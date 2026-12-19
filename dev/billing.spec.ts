@@ -1,6 +1,7 @@
 import type { Payload, PayloadRequest } from 'payload'
 
 import { createLocalReq, getPayload, handleEndpoints } from 'payload'
+import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
@@ -176,6 +177,75 @@ describe('payment status drives the order', () => {
       data: { amount: 100, currency: 'EUR', provider: 'test', status: 'pending' },
     })
     await expect(setPaymentStatus(payment.id, 'succeeded')).resolves.toMatchObject({ status: 'succeeded' })
+  })
+})
+
+describe('an order stored in major units before the switch to cents', () => {
+  /** An order as an older version stored it, written through the adapter: its amounts have decimals. */
+  const storeLegacyOrder = async () => {
+    sequence += 1
+    const product = await payload.create({
+      collection: 'products',
+      data: { price: 2000, slug: `legacy-product-${sequence}`, status: 'active', title: `Legacy Product ${sequence}` },
+    })
+    const now = new Date().toISOString()
+    return payload.db.create({
+      collection: 'orders',
+      data: {
+        createdAt: now,
+        items: [{ id: randomBytes(12).toString('hex'), price: 19.99, product: product.id, quantity: 2, total: 39.98 }],
+        orderNumber: `LEGACY-${sequence}`,
+        paymentStatus: 'pending',
+        shippingAddress: address,
+        status: 'pending',
+        subtotal: 39.98,
+        total: 39.98,
+        updatedAt: now,
+      },
+    })
+  }
+
+  test('a succeeded payment still marks it paid: its unchanged amounts do not block the update', async () => {
+    const order = await storeLegacyOrder()
+    // The checkout created this payment before the upgrade, with the total times 100.
+    const payment = await payload.create({
+      collection: 'payments',
+      context: { [SKIP_ORDER_SYNC]: true },
+      data: { amount: 3998, currency: 'EUR', order: order.id, provider: 'test', status: 'pending' },
+    })
+    await setPaymentStatus(payment.id, 'succeeded')
+    expect(await readOrder(order.id)).toMatchObject({ paymentMethod: 'test', paymentStatus: 'paid', status: 'processing', total: 39.98 })
+  })
+
+  test('UPGRADING.md: an order that stayed pending is repaired by writing what billing would have written', async () => {
+    const order = await storeLegacyOrder()
+    // What an earlier build left: the payment succeeded, its order update failed, the order stayed pending.
+    const payment = await payload.create({
+      collection: 'payments',
+      context: { [SKIP_ORDER_SYNC]: true },
+      data: { amount: 3998, currency: 'EUR', order: order.id, provider: 'test', status: 'succeeded' },
+    })
+    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+
+    // The recovery of UPGRADING.md, for every succeeded payment whose order is pending.
+    const { docs: payments } = await payload.find({
+      collection: 'payments',
+      depth: 0,
+      pagination: false,
+      where: { and: [{ status: { equals: 'succeeded' } }, { order: { exists: true } }] },
+    })
+    for (const succeeded of payments) {
+      const orderId = getRelationshipId(succeeded.order)
+      const linked = orderId === undefined ? null : await payload.findByID({ collection: 'orders', depth: 0, disableErrors: true, id: orderId })
+      if (linked?.status === 'pending') {
+        await payload.update({
+          collection: 'orders',
+          data: { paymentId: String(succeeded.providerId), paymentMethod: succeeded.provider, paymentStatus: 'paid', status: 'processing' },
+          id: linked.id,
+        })
+      }
+    }
+    expect(await readOrder(order.id)).toMatchObject({ paymentId: String(payment.providerId), paymentStatus: 'paid', status: 'processing' })
   })
 })
 

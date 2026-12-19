@@ -40,6 +40,15 @@ beforeAll(async () => {
     title: 'Old mug',
     variants: [row({ name: 'Large', price: 22.5 }), row({ name: 'Small' })],
   })
+  // Prices whose cents end in a half, where multiplying the binary number by 100 lands
+  // just below the half (1.005 * 100 is 100.49999999999999).
+  const halves = await storeOld('products', {
+    price: 1.005,
+    slug: 'halves',
+    status: 'active',
+    title: 'Halves',
+    variants: [row({ name: 'a', price: 1.015 }), row({ name: 'b', price: 0.285 }), row({ name: 'c', price: 8.345 }), row({ name: 'd', price: 4.35 })],
+  })
   const whole = await storeOld('products', { price: 18, slug: 'old-bowl', status: 'active', title: 'Old bowl' })
   const fixed = await storeOld('coupons', { code: 'FIVEOFF', minPurchase: 20, type: 'fixed', value: 5.5 })
   const percentage = await storeOld('coupons', { code: 'TEN', maxDiscount: 7.5, minPurchase: 10, type: 'percentage', value: 12.5 })
@@ -56,7 +65,7 @@ beforeAll(async () => {
     tax: 3.75,
     total: 46.18,
   })
-  ids = { cart: cart.id, fixed: fixed.id, order: order.id, percentage: percentage.id, product: product.id, whole: whole.id }
+  ids = { cart: cart.id, fixed: fixed.id, halves: halves.id, order: order.id, percentage: percentage.id, product: product.id, whole: whole.id }
 })
 
 afterAll(async () => {
@@ -72,20 +81,53 @@ describe('a shop that stored major units', () => {
       await expect(payload.config.onInit?.(payload)).resolves.toBeUndefined()
       const messages = warn.mock.calls.map((call) => String(call[0]))
       expect(messages.filter((message) => message.includes('convertMoneyToCents'))).toEqual([
-        expect.stringMatching(/2 stored products or orders have amounts with decimals.*UPGRADING\.md/),
+        expect.stringMatching(/3 stored products or orders have amounts with decimals.*UPGRADING\.md/),
       ])
     } finally {
       warn.mockRestore()
     }
   })
 
-  test('a stored decimal blocks a save until the shop is converted', async () => {
-    await expect(payload.update({ collection: 'orders', data: { notes: 'x' }, id: ids.order })).rejects.toThrow(/invalid/)
+  test('an unchanged stored decimal does not block a save, such as the status update of a payment', async () => {
+    await expect(
+      payload.update({ collection: 'orders', data: { notes: 'x', paymentStatus: 'paid', status: 'processing' }, id: ids.order }),
+    ).resolves.toMatchObject({ paymentStatus: 'paid', status: 'processing', total: 46.18 })
+    await payload.db.updateOne({ collection: 'orders', data: { paymentStatus: 'pending', status: 'pending' }, id: ids.order })
+    await expect(payload.update({ collection: 'products', data: { title: 'Old mug, renamed' }, id: ids.product })).resolves.toMatchObject({
+      price: 19.99,
+      variants: [{ price: 22.5 }, {}],
+    })
+    await expect(payload.update({ collection: 'coupons', data: { minPurchase: 20 }, id: ids.fixed })).resolves.toMatchObject({ value: 5.5 })
+  })
+
+  test('a changed or new money value with a fraction is still refused, and so are the other checks', async () => {
+    await expect(payload.update({ collection: 'orders', data: { shipping: 4.96 }, id: ids.order })).rejects.toThrow(/field is invalid: Shipping$/)
+    await expect(payload.update({ collection: 'products', data: { price: 19.98 }, id: ids.product })).rejects.toThrow(/field is invalid: Price$/)
+    await expect(payload.update({ collection: 'products', data: { price: -1 }, id: ids.product })).rejects.toThrow(/field is invalid: Price$/)
+    await expect(payload.update({ collection: 'products', data: { price: null }, id: ids.product })).rejects.toThrow(/field is invalid: Price$/)
+    await expect(
+      payload.create({ collection: 'products', data: { price: 19.99, slug: 'new-decimal', status: 'active', title: 'New decimal' } }),
+    ).rejects.toThrow(/field is invalid: Price$/)
+    // A new variant row has no previous value, so its fraction is refused.
+    const product = await read('products', ids.product)
+    await expect(
+      payload.update({ collection: 'products', data: { variants: [...product.variants, { name: 'Huge', price: 30.5 }] }, id: ids.product }),
+    ).rejects.toThrow(/field is invalid: Variants 3 > Price$/)
+  })
+
+  test('a percentage coupon with a fractional value cannot become a fixed one without a value in cents', async () => {
+    await expect(payload.update({ collection: 'coupons', data: { type: 'fixed' }, id: ids.percentage })).rejects.toThrow(/field is invalid: Value$/)
+    await expect(payload.update({ collection: 'coupons', data: { minPurchase: 10 }, id: ids.percentage })).resolves.toMatchObject({ value: 12.5 })
   })
 
   test('convertMoneyToCents multiplies every amount by 100 and leaves percentages and quantities', async () => {
     const result = await convertMoneyToCents(payload)
-    expect(result).toEqual({ checked: 6, converted: true, updated: 6 })
+    expect(result).toEqual({ checked: 7, converted: true, updated: 7, updatedVersions: 0 })
+
+    expect(await read('products', ids.halves)).toMatchObject({
+      price: 101,
+      variants: [{ price: 102 }, { price: 29 }, { price: 835 }, { price: 435 }],
+    })
 
     expect(await read('products', ids.product)).toMatchObject({
       compareAtPrice: 2499,
@@ -113,8 +155,8 @@ describe('a shop that stored major units', () => {
   test('a second run changes nothing, and the startup warning is gone', async () => {
     const warn = vi.spyOn(payload.logger, 'warn')
     try {
-      expect(await convertMoneyToCents(payload)).toEqual({ checked: 0, converted: false, updated: 0 })
-      expect(String(warn.mock.calls.at(-1)?.[0])).toMatch(/changed nothing, because every stored amount is a whole number/)
+      expect(await convertMoneyToCents(payload)).toEqual({ checked: 0, converted: false, updated: 0, updatedVersions: 0 })
+      expect(String(warn.mock.calls.at(-1)?.[0])).toMatch(/changed nothing, because every stored amount is a whole number\. .*stored as 1999 is in cents.*How you rounded money before does not tell/)
       expect((await read('products', ids.product)).price).toBe(1999)
 
       warn.mockClear()

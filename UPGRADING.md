@@ -7,12 +7,24 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 ## Unreleased
 
 - **Money is stored in integer cents.** Every amount is a whole number of cents (minor units): a price of 19.99 is `1999`. This covers product prices, compare-at prices and variant prices, cart subtotals, the minimum purchase, maximum discount and fixed-amount value of coupons, and the subtotal, tax, shipping, discount and total of orders and the price and total of each order line. Percentages, such as the value of a percentage coupon, stay percentages. Before this version a shop could also store major units (19.99), which was the default.
-  - Every money field refuses a value with a fraction, on create and on update. The error names the field and says that amounts are in cents, for example `Price has to be a whole number of cents: amounts are stored in cents, so 19.99 is 1999.` A document that still holds such a value cannot be saved until it is converted, also not by the plugin's own hooks or by `./billing` when a payment changes its order.
+  - Every money field refuses a value with a fraction on create, and on an update that changes the value. The error names the field and says that amounts are in cents, for example `Price has to be a whole number of cents: amounts are stored in cents, so 19.99 is 1999.` An update that leaves a stored fraction as it was is accepted, so an order in major units can still be marked paid by `./billing` before it is converted. A percentage coupon whose value has a fraction cannot become a fixed-amount coupon without a new value in cents.
   - Everything the plugin calculates (cart subtotals, line totals, coupon discounts, the result of `calculateTax` and order totals) is rounded to whole cents with `Math.round`.
-  - Who has to act: hosts that stored major units, which is every host that did not pass `roundMoney: Math.round`. A host that already stored cents changes nothing in its data. It can remove `roundMoney: Math.round`, which is the default.
+  - Who has to act: hosts whose database stores major units. Your `roundMoney` option does not tell: a host that stored cents and rounded with `Math.floor` is on cents too. Look at what is stored for a product whose price you know. A price of 19.99 stored as `1999` is in cents: change nothing in your data, and remove `roundMoney: Math.round`, which is now the default. Stored as `19.99`, or as `18` for a price of 18.00, it is in major units: convert as described below. To look, read a few products:
+
+    ```sql
+    -- Postgres and SQLite (a renamed products collection has its own table)
+    SELECT title, price FROM products ORDER BY updated_at DESC LIMIT 5;
+    ```
+
+    ```javascript
+    // MongoDB shell
+    db.products.find({}, { title: 1, price: 1 }).sort({ updatedAt: -1 }).limit(5)
+    ```
+
+    Or open a product in the admin panel before you upgrade: the price field shows the stored number.
   - At startup the plugin reads up to 50 products and 50 orders. When one holds an amount with decimals, it logs a warning that points here. It does not stop the start.
 
-- **Convert a shop in major units with `convertMoneyToCents`.** The function multiplies every amount listed above by 100 and rounds it. It writes through the database adapter, without hooks or validation, and in one transaction on a database that has transactions.
+- **Convert a shop in major units with `convertMoneyToCents`.** Only a shop whose database stores major units (see above) runs it. The function multiplies every amount listed above by 100 and rounds it half up on its decimal digits, so 1.005 becomes 101. It also converts the versions of a collection with versions, such as products with drafts, so that a publish does not bring back an old price, and every locale of a localized money field. It writes through the database adapter, without hooks or validation, and in one transaction on a database that has transactions. The result counts the documents in `updated` and the versions in `updatedVersions`.
   1. Back up the database.
   2. Change the code that writes amounts, so that it writes cents: seed data, imports, the `shipping` and `discount` you pass to `createOrderFromCart`, and your `calculateTax` hook, which receives and returns cents.
   3. Change the code that shows amounts, so that it divides by 100, for example `new Intl.NumberFormat('en-US', { currency: 'USD', style: 'currency' }).format(order.total / 100)`.
@@ -34,7 +46,36 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 
      Import the types from your adapter (`@payloadcms/db-sqlite`, `@payloadcms/db-mongodb`). Passing `req` runs the conversion in the migration's transaction.
 
-  Running the conversion twice would multiply by 100 twice. Without `force`, the function refuses a database in which every amount is a whole number: it changes nothing, logs a warning and returns `{ converted: false, updated: 0 }`. That protects a second run from a script, and a host that is on cents already. A shop whose major-unit amounts are all whole numbers (18, never 18.50) looks the same as one in cents, so the migration above passes `force: true`. Payload runs a migration once per database, so `force` is safe there. Without migrations, call `await convertMoneyToCents(payload)` once from a script, and pass `force: true` only when every amount is a whole number of major units.
+  Running the conversion twice would multiply by 100 twice. Without `force`, the function refuses a database in which every amount is a whole number: it changes nothing, logs a warning and returns `{ converted: false, updated: 0, updatedVersions: 0 }`. That protects a second run from a script, and a host that is on cents already. A shop whose major-unit amounts are all whole numbers (18, never 18.50) looks the same as one in cents, so the migration above passes `force: true`. Add that migration only when you saw major units in your database: on a database in cents, `force: true` turns 1999 into 199900. Payload runs a migration once per database, so `force` is safe there otherwise. Without migrations, call `await convertMoneyToCents(payload)` once from a script, and pass `force: true` only when you saw that every amount is a whole number of major units.
+
+- **An order that stayed pending after a payment succeeded.** A build of this version before the fix refused the order update that `./billing` makes when a payment succeeds, when the order still held amounts with decimals. The payment is `succeeded`, the order is still `pending`. Setting the payment's status again does not help, because billing acts only on a change of status. After you have converted, write what billing would have written, for example in the migration after `convertMoneyToCents` or from a script:
+
+  ```typescript
+  import { getEcommerceSlugs } from '@xtr-dev/payload-ecommerce'
+
+  const { orders } = getEcommerceSlugs(payload)
+  const { docs: payments } = await payload.find({
+    collection: 'payments',
+    depth: 0,
+    pagination: false,
+    req,
+    where: { and: [{ status: { equals: 'succeeded' } }, { order: { exists: true } }] },
+  })
+  for (const payment of payments) {
+    const orderId = typeof payment.order === 'object' ? payment.order.id : payment.order
+    const order = await payload.findByID({ collection: orders, depth: 0, disableErrors: true, id: orderId, req })
+    if (order?.status === 'pending') {
+      await payload.update({
+        collection: orders,
+        data: { paymentId: String(payment.providerId), paymentMethod: payment.provider, paymentStatus: 'paid', status: 'processing' },
+        id: order.id,
+        req,
+      })
+    }
+  }
+  ```
+
+  Use the slug of your payments collection if billing renamed it. A payment that succeeded for an order that was cancelled meanwhile is not handled here: refund it.
 
 - **`roundMoney` defaults to `Math.round` and has to return an integer.** The plugin throws when the function returns a fraction, at the first amount it rounds. Remove a `roundMoney` that rounds to decimals. A function that rounds to whole cents in another way, such as half to even, still works. `roundToTwoDecimals` is deprecated: it is no valid `roundMoney` any more and will be removed in a later version.
 
