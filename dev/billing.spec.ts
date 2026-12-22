@@ -268,9 +268,10 @@ describe('the payment amount', () => {
     const placed = await placeOrder()
     const payment = await createPayment(placed.order.id)
     await expect(payload.update({ collection: 'payments', data: { amount: 3501 }, id: payment.id })).rejects.toThrow(/has left to pay \(3500\)/)
-    // The open payment holds the whole total, so a second one cannot be linked.
-    const unlinked = await payload.create({ collection: 'payments', data: { amount: 100, currency: 'EUR', provider: 'test', status: 'pending' } })
-    await expect(payload.update({ collection: 'payments', data: { order: placed.order.id }, id: unlinked.id })).rejects.toThrow(/has left to pay \(0\)/)
+    // Linking another payment to the order is checked too; an open payment holds nothing by default.
+    const unlinked = await payload.create({ collection: 'payments', data: { amount: 3600, currency: 'EUR', provider: 'test', status: 'pending' } })
+    await expect(payload.update({ collection: 'payments', data: { order: placed.order.id }, id: unlinked.id })).rejects.toThrow(/has left to pay \(3500\)/)
+    await expect(payload.update({ collection: 'payments', data: { amount: 3500, order: placed.order.id }, id: unlinked.id })).resolves.toMatchObject({ amount: 3500 })
     await expect(payload.update({ collection: 'payments', data: { amount: 3400 }, id: payment.id })).resolves.toMatchObject({ amount: 3400 })
     await expect(setPaymentStatus(payment.id, 'succeeded')).resolves.toMatchObject({ status: 'succeeded' })
   })
@@ -926,31 +927,27 @@ describe('the payment ledger of an order', () => {
     expect(await ledgerOf(order.id)).toMatchObject({ paymentStatus: 'failed', status: 'cancelled' })
   })
 
-  test('overpaying is refused, also with two open checkouts', async () => {
+  test('an open payment holds nothing: a retry for the whole total is allowed', async () => {
     const { order } = await placeOrder()
-    const first = await createPayment(order.id, 2000)
-    // The open payment holds 2000 of the 3500.
-    await expect(createPayment(order.id, 2000)).rejects.toThrow(/has left to pay \(1500\).*2000 held by open payments/)
-    const second = await createPayment(order.id, 1500)
-    await expect(createPayment(order.id, 1)).rejects.toThrow(/has left to pay \(0\)/)
-    await setPaymentStatus(first.id, 'succeeded')
-    await setPaymentStatus(second.id, 'succeeded')
-    await expect(createPayment(order.id, 1)).rejects.toThrow(/has left to pay \(0\)/)
-    expect((await payload.count({ collection: 'payments', where: { order: { equals: order.id } } })).totalDocs).toBe(2)
+    const abandoned = await createPayment(order.id)
+    // The customer left the first payment page and starts again for the whole total.
+    const retry = await createPayment(order.id)
+    await setPaymentStatus(retry.id, 'succeeded')
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 0, amountPaid: 3500, amountRefunded: 0, paymentStatus: 'paid', status: 'processing' })
+    // Once paid, nothing more may be started.
+    await expect(createPayment(order.id, 1)).rejects.toThrow(/has left to pay \(0\): total 3500, paid 3500 net of refunds\. All amounts/)
+    // The abandoned payment can still succeed: the order is overpaid and amountDue goes below 0.
+    await setPaymentStatus(abandoned.id, 'succeeded')
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: -3500, amountPaid: 7000, amountRefunded: 0, paymentStatus: 'paid', status: 'processing' })
+    expect(paidTransitions.get(String(order.id))).toBe(1)
+    const overpaid = await payload.find({ collection: 'orders', depth: 0, where: { amountDue: { less_than: 0 }, id: { equals: order.id } } })
+    expect(overpaid.totalDocs).toBe(1)
   })
 
-  test('two checkouts opened at the same moment cannot both hold the total', async (context) => {
-    if (payload.db.name === 'sqlite') {
-      // Without transactions (the SQLite adapter's default) the check is not serialized; see docs/billing.md.
-      context.skip()
-      return
-    }
-    for (let round = 0; round < 3; round += 1) {
-      const { order } = await placeOrder()
-      const results = await Promise.allSettled([createPayment(order.id), createPayment(order.id)])
-      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
-      expect((await payload.count({ collection: 'payments', where: { order: { equals: order.id } } })).totalDocs).toBe(1)
-    }
+  test('two checkouts opened at the same moment can both be created', async () => {
+    const { order } = await placeOrder()
+    const results = await Promise.allSettled([createPayment(order.id), createPayment(order.id)])
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(2)
   })
 
   test('a redelivered webhook changes nothing', async () => {

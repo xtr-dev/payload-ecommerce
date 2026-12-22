@@ -78,6 +78,23 @@ export interface EcommerceBillingOptions {
    * `collections.payments`. Default: `'payments'`.
    */
   paymentsCollection?: string
+  /**
+   * Whether a payment that is still open (`pending` or `processing`) holds its amount, so that no
+   * other payment of the same order may be created for it. Default: `false`.
+   *
+   * With `false`, only paid payments (net of refunds) lower what a new payment of the order may
+   * be for. A customer who leaves a payment page open, or abandons it, can start a new payment for
+   * the whole total. Payments of some providers, such as Stripe payment intents, never expire, so
+   * without this a customer could be blocked from paying again. Two open payments can then both
+   * succeed: the order's `amountDue` goes below 0, and the excess is yours to refund. Find such
+   * orders with `amountDue` less than 0.
+   *
+   * With `true`, an open payment holds its amount until it succeeds, fails or is cancelled, and
+   * the order's row is locked while a new payment is checked, so two checkouts can never pay more
+   * than the total together. A customer can then only pay again after the open payment fails or
+   * is cancelled.
+   */
+  reservePendingPayments?: boolean
 }
 
 /** How many refunds of one payment the endpoint tries after earlier ones failed. */
@@ -342,19 +359,21 @@ const lockOrder = async (req: PayloadRequest, ordersSlug: string, order: Record<
 /**
  * Refuses a payment for an order whose `amount` is not a whole number of cents above 0, or is
  * more than the order has left to pay: its `total`, less what its paid payments brought in net
- * of refunds, less the amounts of its other open (`pending` or `processing`) payments. An open
- * payment holds its amount until it succeeds, fails or is cancelled, so two checkouts that are
- * open at the same time cannot pay more than the total together. Checked when a payment is
- * created with an `order`, and when an update changes its `order` or its `amount`. The order's
- * row is locked first (see `lockOrder`), so two payments created at the same moment are checked
- * one after the other.
+ * of refunds. With `reservePending` (the `reservePendingPayments` option), the amounts of the
+ * order's other open (`pending` or `processing`) payments are subtracted as well, so two
+ * checkouts that are open at the same time cannot pay more than the total together; the order's
+ * row is then locked first (see `lockOrder`), so two payments created at the same moment are
+ * checked one after the other. Without it, open payments hold nothing and no lock is taken: the
+ * check reads only paid amounts, and two open payments that both succeed can overpay the order.
+ * Checked when a payment is created with an `order`, and when an update changes its `order` or
+ * its `amount`.
  *
  * It runs before billing's own hooks, so no payment is opened at the provider for an amount the
  * order does not ask for. A write with `SKIP_ORDER_SYNC` in its context is not checked, for a
  * correction by hand.
  */
 const createCheckPaymentAmount =
-  (ordersSlug: string, source: LedgerSource): CollectionBeforeChangeHook =>
+  (ordersSlug: string, source: LedgerSource, reservePending: boolean): CollectionBeforeChangeHook =>
   async ({ context, data, operation, originalDoc, req }) => {
     if (context?.[SKIP_ORDER_SYNC]) {
       return data
@@ -389,18 +408,23 @@ const createCheckPaymentAmount =
         400,
       )
     }
-    await lockOrder(req, ordersSlug, order)
+    if (reservePending) {
+      await lockOrder(req, ordersSlug, order)
+    }
     const ledger = await readLedgerFromPayments(req.payload, source, order.id, req)
-    const otherOpen = ledger.payments
-      .filter((payment) => OPEN_PAYMENT_STATUSES.includes(payment.status) && String(payment.id) !== String(original?.id))
-      .reduce((sum, payment) => sum + payment.amount, 0)
+    const otherOpen = reservePending
+      ? ledger.payments
+          .filter((payment) => OPEN_PAYMENT_STATUSES.includes(payment.status) && String(payment.id) !== String(original?.id))
+          .reduce((sum, payment) => sum + payment.amount, 0)
+      : 0
     const due = amountDueOf(order.total, ledger.amountPaid, ledger.amountRefunded)
     const available = due - otherOpen
     if (amount > available) {
       throw new APIError(
         `The payment amount (${String(amount)}) is more than order ${orderName(order)} has left to pay (${String(Math.max(available, 0))}): ` +
-          `total ${String(order.total)}, paid ${String(ledger.amountPaid - ledger.amountRefunded)} net of refunds, ` +
-          `${String(otherOpen)} held by open payments. All amounts are in cents: pass the order total as it is, without multiplying it.`,
+          `total ${String(order.total)}, paid ${String(ledger.amountPaid - ledger.amountRefunded)} net of refunds` +
+          (reservePending ? `, ${String(otherOpen)} held by open payments` : '') +
+          `. All amounts are in cents: pass the order total as it is, without multiplying it.`,
         400,
       )
     }
@@ -1026,7 +1050,8 @@ const findCollection = (config: Config, slug: string): CollectionConfig | undefi
  * `payloadEcommerce` and `billingPlugin`:
  *
  * - billing's payments get an `order` relationship to the shop's orders;
- * - a payment for an order may be for at most what the order has left to pay;
+ * - a payment for an order may be for at most what the order has left to pay (see
+ *   `reservePendingPayments` for whether open payments count);
  * - a payment's status changes and its refunds keep the order's `amountPaid`, `amountRefunded`
  *   and `amountDue`, and drive its status (partially paid, paid, failed and cancelled, refunded);
  * - a payment that succeeds for an order that was cancelled first is refunded;
@@ -1115,7 +1140,7 @@ export const ecommerceBilling =
                   ...collection.hooks,
                   afterChange: [...(collection.hooks?.afterChange || []), createSyncOrder(ordersSlug, source)],
                   beforeChange: [
-                    createCheckPaymentAmount(ordersSlug, source),
+                    createCheckPaymentAmount(ordersSlug, source, options.reservePendingPayments === true),
                     ...(collection.hooks?.beforeChange || []),
                     refuseUntrustedStatusChange,
                   ],

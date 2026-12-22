@@ -159,17 +159,37 @@ For a new order `amountDue` is the `total`. From here on, the provider's webhook
 
 ### Pay an order in several payments
 
-A payment may be for less than the order's total, for example a deposit, or a gift card and a card payment. The entry refuses a payment whose `amount` is not a whole number of cents above 0, or is more than the order has left to pay. What is left is the `total`, less what the order's paid payments brought in net of refunds, less the amounts of its other open payments (`pending` or `processing`). The refusal is a 400 error that gives the amounts:
+A payment may be for less than the order's total, for example a deposit, or a gift card and a card payment. The entry refuses a payment whose `amount` is not a whole number of cents above 0, or is more than the order has left to pay. What is left is the `total`, less what the order's paid payments brought in net of refunds. With `reservePendingPayments: true`, the amounts of the order's other open payments (`pending` or `processing`) are subtracted as well, see [Open payments and retries](#open-payments-and-retries). The refusal is a 400 error that gives the amounts:
 
 ```text
-The payment amount (2000) is more than order ORD-1797941228612-242726 has left to pay (1500): total 3500, paid 0 net of refunds, 2000 held by open payments. All amounts are in cents: pass the order total as it is, without multiplying it.
+The payment amount (5000) is more than order ORD-1797941228612-242726 has left to pay (1500): total 3500, paid 2000 net of refunds. All amounts are in cents: pass the order total as it is, without multiplying it.
 ```
+
+With `reservePendingPayments: true`, the message also names what open payments hold, for example `paid 0 net of refunds, 2000 held by open payments`.
 
 The check runs when a payment is created with an `order`, and when an update changes its `amount` or its `order`. A write with `SKIP_ORDER_SYNC` in its `context` is not checked. The entry does not compare the payment's `currency`, because orders have none.
 
-An open payment holds its amount until it succeeds, fails or is cancelled. Two checkouts that are open at the same moment therefore cannot pay more than the total together. On Postgres and on MongoDB, two payments created at the same moment are checked one after the other. On SQLite without transactions (the adapter's default) they are not, and both can pass the check.
+### Open payments and retries
 
-A customer who left the payment page and comes back to pay again cannot start a second payment for the whole amount while the first one is open. Pick one of these:
+The `reservePendingPayments` option decides whether a payment that is still open (`pending` or `processing`) holds its amount.
+
+By default (`false`), an open payment holds nothing. Only payments that succeeded lower what a new payment may be for. A customer who left the payment page and comes back can start a new payment for the whole total, even though the first one is still open. This matters for providers whose payments never expire, such as Stripe payment intents. The cost is that two open payments of one order can both succeed. The order is then paid more than its total: it stays `paid`, its `amountPaid` is above its `total` and its `amountDue` is below 0. The entry does not refund the excess. Find such orders and refund the excess yourself, for example with the [refund endpoint](#refund-an-order) and an `amount`:
+
+```typescript
+const { docs: overpaid } = await payload.find({
+  collection: 'orders',
+  where: { amountDue: { less_than: 0 } },
+})
+// For each order, refund -order.amountDue cents.
+```
+
+With `reservePendingPayments: true`, an open payment holds its amount until it succeeds, fails or is cancelled. Two checkouts that are open at the same time therefore cannot pay more than the total together. The entry locks the order's row while it checks a new payment, so on Postgres and on MongoDB two payments created at the same moment are checked one after the other. On SQLite without transactions (the adapter's default) they are not, and both can pass the check.
+
+```typescript
+ecommerceBilling({ reservePendingPayments: true })
+```
+
+With the option on, a customer who left the payment page and comes back to pay again cannot start a second payment for the whole amount while the first one is open. Pick one of these:
 
 - Send the customer to the open payment's `checkoutUrl` again.
 - Cancel the open payment first, with `SKIP_ORDER_SYNC` so that the order stays `pending`, and then create the new payment:
@@ -358,13 +378,14 @@ ecommerceBilling({
 | `access` | `isAdmin` of `payloadEcommerce` | `({ req, order }) => boolean`. Who may call the refund endpoint and see the button |
 | `refundsCollection` | `'refunds'` | The slug of billing's refunds collection. Set it when you gave billing another one through `collections.refunds` |
 | `paymentsCollection` | `'payments'` | The slug of billing's payments collection. Set it when you gave billing another one through `collections.payments` |
+| `reservePendingPayments` | `false` | Whether an open (`pending` or `processing`) payment holds its amount, so that no other payment of the order may be created for it. See [Open payments and retries](#open-payments-and-retries) |
 | `disabled` | `false` | Keeps the `order` field and the button's place, so the schema does not change, but adds no hook and no endpoint |
 
 The slug of the orders collection is read from `payloadEcommerce()`, also when you renamed it.
 
 ## Limits
 
-- A payment for an order is for at most what the order has left to pay, see [Pay an order in several payments](#pay-an-order-in-several-payments). On SQLite without transactions, two payments created at the same moment can both pass that check.
+- A payment for an order is for at most what the order has left to pay, see [Pay an order in several payments](#pay-an-order-in-several-payments). By default, open payments do not count, so two of them can both succeed and overpay the order. With `reservePendingPayments: true` on SQLite without transactions, two payments created at the same moment can both pass that check.
 - The entry does not compare a payment's `currency` with the order, because orders have none.
 - A payment that succeeds for an order that is already paid is kept and logged, not refunded. The order's `amountDue` is then negative.
 - A partial refund made outside billing, such as one in Stripe's dashboard, counts in the ledger only once you record it as a refund document.
