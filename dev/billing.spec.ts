@@ -981,6 +981,16 @@ describe('the payment ledger of an order', () => {
     }
   })
 
+  /**
+   * Changes fields of a stored document through the adapter, without hooks. The whole document
+   * is written back, because the SQLite adapter of Payload 3.37 cannot write some fields of a row.
+   */
+  const writeStored = async (collection: string, id: number | string, fields: Record<string, unknown>) => {
+    const stored = await payload.db.findOne<Record<string, unknown> & { id: number | string }>({ collection, where: { id: { equals: id } } })
+    const { id: _id, ...data } = stored!
+    await payload.db.updateOne({ collection, data: { ...data, ...fields }, where: { id: { equals: id } } })
+  }
+
   /** An order paid with 2000 and then 1500, in that order. */
   const paidInTwo = async () => {
     const placed = await placeOrder()
@@ -1054,7 +1064,7 @@ describe('the payment ledger of an order', () => {
   refundTest('a payment billing cannot refund (Stripe) stops the refund and is reported; the ledger stays right', async () => {
     const { newer, order, older } = await paidInTwo()
     // Billing cannot refund through Stripe. The older payment is made a Stripe payment in place.
-    await payload.db.updateOne({ collection: 'payments', data: { provider: 'stripe' }, where: { id: { equals: older.id } } })
+    await writeStored('payments', older.id, { provider: 'stripe' })
     const { body, status } = await callRefund(order.id, admin)
     expect(status).toBe(400)
     expect(body.error).toMatch(new RegExp(`Payment ${String(older.id)} \\(stripe\\) could not be refunded through billing`))
@@ -1097,7 +1107,7 @@ describe('the payment ledger of an order', () => {
   test('backfillOrderLedger writes the ledger from the payments, once', async () => {
     const { order } = await paidInTwo()
     // As an order paid before the ledger existed stores it: nothing paid.
-    await payload.db.updateOne({ collection: 'orders', data: { amountDue: null, amountPaid: null, amountRefunded: null }, where: { id: { equals: order.id } } })
+    await writeStored('orders', order.id, { amountDue: null, amountPaid: null, amountRefunded: null })
     const first = await backfillOrderLedger(payload)
     expect(first.updated).toBeGreaterThan(0)
     expect(await ledgerOf(order.id)).toEqual({ amountDue: 0, amountPaid: 3500, amountRefunded: 0, paymentStatus: 'paid', status: 'processing' })

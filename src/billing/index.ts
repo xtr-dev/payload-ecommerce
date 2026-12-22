@@ -475,7 +475,9 @@ const syncOrderLedger = async (
       if (!(error instanceof AtomicUpdateUnavailableError)) {
         throw error
       }
-      await payload.db.updateOne({ collection: ordersSlug, data: set, req, where: { id: { equals: stored.id } } })
+      // The whole stored order: the SQLite adapter of Payload 3.37 cannot write some fields of a row.
+      const { id: _id, ...whole } = stored
+      await payload.db.updateOne({ collection: ordersSlug, data: { ...whole, ...set }, req, where: { id: { equals: stored.id } } })
       written = true
     }
     if (written) {

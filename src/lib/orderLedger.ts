@@ -279,8 +279,11 @@ export const backfillOrderLedger = async (
         if (next.amountPaid === order.amountPaid && next.amountRefunded === order.amountRefunded && next.amountDue === order.amountDue) {
           continue
         }
-        // Only the three fields, and the stored `updatedAt`, so the order reads as before otherwise.
-        await payload.db.updateOne({ collection, data: { ...next, updatedAt: order.updatedAt }, req, where: { id: { equals: id } } })
+        // The whole stored order with the three amounts replaced, as `convertMoneyToCents` writes
+        // it: the SQLite adapter of Payload 3.37 cannot write some fields of a row. `updatedAt`
+        // keeps its stored value.
+        const { id: _id, ...stored } = order
+        await payload.db.updateOne({ collection, data: { ...stored, ...next }, req, where: { id: { equals: id } } })
         updated += 1
       }
       if (docs.length < batchSize) {
