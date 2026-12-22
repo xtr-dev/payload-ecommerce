@@ -586,19 +586,33 @@ const createSyncOrder =
       return doc
     }
     const payment = doc as Payment & { order?: unknown }
-    const before = operation === 'create' ? null : (previousDoc as Payment | undefined)?.status
-    if (before === payment.status) {
-      return doc
-    }
+    const previous = operation === 'create' ? undefined : (previousDoc as (Payment & { order?: unknown }) | undefined)
+    const before = operation === 'create' ? null : previous?.status
     const orderId = getRelationshipId(payment.order)
-    if (orderId === undefined) {
+    const previousOrderId = getRelationshipId(previous?.order)
+    // A payment moved to another order, or whose amount was corrected, changes the ledger of
+    // the orders it left and joined even when its status stays the same.
+    const orderMoved = operation === 'update' && String(previousOrderId) !== String(orderId)
+    const amountChanged = operation === 'update' && previous?.amount !== payment.amount
+    if (before === payment.status && !orderMoved && !amountChanged) {
       return doc
     }
     const { payload } = req
     if (req.context[UNTRUSTED_PAYMENT_WRITE]) {
-      payload.logger.warn(
-        `${PACKAGE_NAME}: payment ${payment.id} became ${payment.status} through a user who is not a shop admin; its order is left as it is`,
-      )
+      if (orderId !== undefined || previousOrderId !== undefined) {
+        payload.logger.warn(
+          `${PACKAGE_NAME}: payment ${payment.id} became ${payment.status} through a user who is not a shop admin; its order is left as it is`,
+        )
+      }
+      return doc
+    }
+    if (orderMoved && previousOrderId !== undefined) {
+      const left = await syncOrderLedger(req, ordersSlug, source, previousOrderId)
+      if (left) {
+        await applyRefundToOrder(req, ordersSlug, left)
+      }
+    }
+    if (orderId === undefined) {
       return doc
     }
 
@@ -710,16 +724,22 @@ const createRefundOnStaleCancel =
   }
 
 /**
- * Refunds what is left of one payment, under the order's idempotency key. A key whose refund
- * failed before this call started is not reused: the next attempt gets a key of its own, so a
- * failed refund never blocks a new one.
+ * Refunds one payment of an order, under the key `keyOf(1)`: what is left of it, or `amount`. A
+ * key whose refund failed before this call started is not reused: the next attempt gets a key of
+ * its own (`keyOf(2)` and so on), so a failed refund never blocks a new one.
  */
-const refundPaymentOfOrder = async (payload: Payload, order: OrderDoc, paymentId: DocumentId) => {
+const refundPaymentOfOrder = async (
+  payload: Payload,
+  order: OrderDoc,
+  paymentId: DocumentId,
+  { amount, keyOf }: { amount?: number; keyOf: (attempt: number) => string },
+) => {
   const started = Date.now()
   for (let attempt = 1; ; attempt += 1) {
     const result = await refund(payload, {
-      description: `Refund for order ${orderName(order)}`,
-      idempotencyKey: orderRefundKey(order.id, paymentId, attempt),
+      amount,
+      description: amount === undefined ? `Refund for order ${orderName(order)}` : `Partial refund for order ${orderName(order)}`,
+      idempotencyKey: keyOf(attempt),
       paymentId,
       reason: 'requested_by_customer',
     })
@@ -737,10 +757,12 @@ export interface RefundOrderArgs {
    */
   amount?: number
   /**
-   * With `amount`: makes the call safe to repeat. A second call with the same key returns the
-   * refunds of the first. Without it, the key is derived from the amount and from what each
-   * payment had refunded when the call started, so a double click returns the same refunds,
-   * but the same call made again after the first one finished refunds again.
+   * With `amount`: makes the call safe to repeat. A second call with the same key and amount
+   * returns the refunds of the first and refunds only what the first left out because it
+   * stopped. A refund under the key that failed stays failed; a new key tries again. Without
+   * it, the key is derived from the amount and from what each payment had refunded when the
+   * call started, so a double click returns the same refunds, the same call made again after
+   * the first one finished refunds again, and a failed refund is tried again under a new key.
    */
   idempotencyKey?: string
   orderId: DocumentId
@@ -819,7 +841,24 @@ export const refundOrder = async (payload: Payload, { amount, idempotencyKey, or
     return { error: 'This order has no paid payment.', refunds: [], status: 409 }
   }
   const net = ledger.amountPaid - ledger.amountRefunded
-  if (amount !== undefined && amount > net) {
+  // The refunds an earlier call with the same `idempotencyKey` made, by payment. A repeated call
+  // returns them and refunds only what the earlier call left out.
+  const earlier = new Map<string, { amount: number; status: string }>()
+  if (amount !== undefined && idempotencyKey) {
+    const { docs } = await payload.find({
+      collection: source.refunds,
+      depth: 0,
+      overrideAccess: true,
+      pagination: false,
+      where: { idempotencyKey: { in: paid.map((payment) => `${idempotencyKey}-payment-${payment.id}`) } },
+    })
+    for (const found of docs as unknown as Array<{ amount: number; payment: unknown; status: string }>) {
+      earlier.set(String(getRelationshipId(found.payment)), found)
+    }
+  }
+  // What those refunds already took off `net`: the ledger counts succeeded refunds only.
+  const earlierSucceeded = [...earlier.values()].reduce((sum, found) => (found.status === 'succeeded' ? sum + found.amount : sum), 0)
+  if (amount !== undefined && amount > net + earlierSucceeded) {
     return {
       error: `The amount to refund (${String(amount)}) is more than order ${orderName(order)} has left to refund (${String(Math.max(net, 0))}).`,
       refunds: [],
@@ -833,23 +872,30 @@ export const refundOrder = async (payload: Payload, { amount, idempotencyKey, or
   let left = requested
   for (const payment of paid) {
     const remaining = payment.amount - payment.refunded
-    if (amount !== undefined && (left <= 0 || remaining <= 0)) {
+    const previous = earlier.get(String(payment.id))
+    if (amount !== undefined && !previous && (left <= 0 || remaining <= 0)) {
       continue
     }
-    const take = Math.min(remaining, left)
+    // An earlier call with the same key refunded this payment: billing returns that refund for
+    // the same key and amount, and it counts towards this call's amount.
+    const take = previous ? previous.amount : Math.min(remaining, left)
     try {
       const result =
         amount === undefined
-          ? await refundPaymentOfOrder(payload, order, payment.id)
-          : await refund(payload, {
-              amount: take,
-              description: `Partial refund for order ${orderName(order)}`,
-              idempotencyKey: idempotencyKey
-                ? `${idempotencyKey}-payment-${payment.id}`
-                : `order-${order.id}-payment-${payment.id}-from-${payment.refunded}-of-${requested}`,
-              paymentId: payment.id,
-              reason: 'requested_by_customer',
-            })
+          ? await refundPaymentOfOrder(payload, order, payment.id, { keyOf: (attempt) => orderRefundKey(order.id, payment.id, attempt) })
+          : idempotencyKey
+            ? await refund(payload, {
+                amount: take,
+                description: `Partial refund for order ${orderName(order)}`,
+                idempotencyKey: `${idempotencyKey}-payment-${payment.id}`,
+                paymentId: payment.id,
+                reason: 'requested_by_customer',
+              })
+            : await refundPaymentOfOrder(payload, order, payment.id, {
+                amount: take,
+                keyOf: (attempt) =>
+                  `order-${order.id}-payment-${payment.id}-from-${payment.refunded}-of-${requested}${attempt === 1 ? '' : `-attempt-${attempt}`}`,
+              })
       refunds.push({
         id: result.id,
         amount: result.amount,
@@ -861,7 +907,7 @@ export const refundOrder = async (payload: Payload, { amount, idempotencyKey, or
         error = `The refund of payment ${String(payment.id)} failed: ${result.failureReason ?? 'no reason given'}.`
         break
       }
-      left -= remaining > 0 ? take : 0
+      left -= previous || remaining > 0 ? take : 0
     } catch (caught) {
       // A payment refunded in full some other way has nothing left for this order's refund.
       if (payment.status === 'refunded' || remaining <= 0) {
