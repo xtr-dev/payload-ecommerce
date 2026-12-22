@@ -328,6 +328,8 @@ const lockOrder = async (req: PayloadRequest, ordersSlug: string, order: Record<
       id: order.id,
       collection: ordersSlug,
       req,
+      // `claimUpdate` also moves `updatedAt`. That makes it a real write on MongoDB, which skips
+      // a write that changes no value and would then detect no conflict.
       set: { amountDue: typeof order.amountDue === 'number' ? order.amountDue : null },
     })
   } catch (error) {
