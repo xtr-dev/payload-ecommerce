@@ -15,7 +15,8 @@ import { ecommerceBilling } from '../src/billing/index.js'
  * as the others.
  *
  * `BILLING_TEST_WITHOUT_ENTRY=true` builds the same host without the entry, for the test that
- * the entry changes nothing when it is not added.
+ * the entry changes nothing when it is not added. `reservePendingPayments` builds a host whose
+ * open payments hold their amount, with its own database.
  */
 const dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -34,7 +35,14 @@ const adminCollectionWrites = { create: isAdminCollectionUser, delete: isAdminCo
  */
 export const paidTransitions = new Map<string, number>()
 
-export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
+export const buildBillingTestConfig = ({
+  reservePendingPayments = false,
+  withEntry,
+}: {
+  /** Passed to the entry's option of that name; dev/billing.reservePending.spec.ts sets it. */
+  reservePendingPayments?: boolean
+  withEntry: boolean
+}) =>
   buildConfig({
     collections: [
       {
@@ -44,7 +52,9 @@ export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
       },
       { slug: 'media', fields: [], upload: { staticDir: path.resolve(dirname, 'media') } },
     ],
-    db: testDatabaseAdapter({ name: withEntry ? 'billing' : 'billing-without-entry' }),
+    db: testDatabaseAdapter({
+      name: !withEntry ? 'billing-without-entry' : reservePendingPayments ? 'billing-reserve-pending' : 'billing',
+    }),
     editor: lexicalEditor(),
     plugins: [
       payloadEcommerce({
@@ -87,7 +97,7 @@ export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
         customerRelationSlug: 'users',
         providers: [testProvider({ enabled: true })],
       }),
-      ...(withEntry ? [ecommerceBilling()] : []),
+      ...(withEntry ? [ecommerceBilling({ reservePendingPayments })] : []),
     ],
     secret: 'test-secret_key',
     typescript: { autoGenerate: false },
