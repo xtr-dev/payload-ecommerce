@@ -18,6 +18,7 @@ import { isSameCartLine } from '../lib/cart.js'
 import { findQuantityProblem, getAllowFractionalQuantities, roundQuantity } from '../lib/quantity.js'
 import { quantityField } from './quantityField.js'
 import { validateMoney } from './moneyField.js'
+import { dropLedgerFromApiWrites, setOrderLedger } from '../lib/orderLedger.js'
 
 /**
  * Order fields that are passed to the `calculateTax` hook. A change to any of them can
@@ -383,6 +384,10 @@ export const createOrders = (
           value: 'paid',
         },
         {
+          label: 'Partially paid',
+          value: 'partially_paid',
+        },
+        {
           label: 'Failed',
           value: 'failed',
         },
@@ -395,6 +400,40 @@ export const createOrders = (
       required: true,
       admin: {
         position: 'sidebar',
+      },
+    },
+    {
+      name: 'amountPaid',
+      type: 'number',
+      defaultValue: 0,
+      admin: {
+        description: 'Cents paid for this order, refunds not subtracted. Set by the plugin.',
+        position: 'sidebar',
+        readOnly: true,
+      },
+    },
+    {
+      name: 'amountRefunded',
+      type: 'number',
+      defaultValue: 0,
+      admin: {
+        description: 'Cents refunded of what was paid. Set by the plugin.',
+        position: 'sidebar',
+        readOnly: true,
+      },
+    },
+    {
+      // Stored rather than computed on read, so that it can be queried and sorted on
+      // (`amountDue: { greater_than: 0 }`) on every database. `setOrderLedger` writes it on
+      // every save and the `./billing` entry together with the two amounts.
+      name: 'amountDue',
+      type: 'number',
+      defaultValue: 0,
+      index: true,
+      admin: {
+        description: 'Cents still to pay: total − paid + refunded. Negative when more was paid than the total. Set by the plugin.',
+        position: 'sidebar',
+        readOnly: true,
       },
     },
     {
@@ -476,6 +515,7 @@ export const createOrders = (
     },
   ],
     hooks: {
+      beforeOperation: [dropLedgerFromApiWrites],
       beforeChange: [
         async ({ collection, data, operation, originalDoc, req }) => {
           if (operation === 'create' && !data.orderNumber) {
@@ -770,6 +810,7 @@ export const createOrders = (
 
           return data
         },
+        setOrderLedger,
       ],
       afterChange: [
         async ({ collection, doc, operation, previousDoc, req }) => {

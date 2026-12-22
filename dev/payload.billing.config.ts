@@ -28,6 +28,12 @@ const dirname = path.dirname(fileURLToPath(import.meta.url))
  */
 const adminCollectionWrites = { create: isAdminCollectionUser, delete: isAdminCollectionUser, update: isAdminCollectionUser }
 
+/**
+ * How often each order's hooks saw it become paid, by order id: a host's afterChange hook that
+ * sends a confirmation mail must run once per order, however many payments paid it.
+ */
+export const paidTransitions = new Map<string, number>()
+
 export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
   buildConfig({
     collections: [
@@ -47,6 +53,18 @@ export const buildBillingTestConfig = ({ withEntry }: { withEntry: boolean }) =>
           // fields. A host like this must still not let customers refund (review of PR #93).
           orders: (collection) => ({
             ...collection,
+            hooks: {
+              ...collection.hooks,
+              afterChange: [
+                ...(collection.hooks?.afterChange || []),
+                ({ doc, previousDoc }) => {
+                  if (doc.paymentStatus === 'paid' && previousDoc?.paymentStatus !== 'paid') {
+                    paidTransitions.set(String(doc.id), (paidTransitions.get(String(doc.id)) ?? 0) + 1)
+                  }
+                  return doc
+                },
+              ],
+            },
             access: {
               ...collection.access,
               update: ({ req }) => (req.user?.role === 'admin' ? true : req.user ? { user: { equals: req.user.id } } : false),

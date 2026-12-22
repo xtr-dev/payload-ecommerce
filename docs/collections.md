@@ -92,7 +92,10 @@ A cart holds one line per product and variant combination, so two variants of on
 | `shipping` | number, min 0, default 0 | Set to 0 by a free shipping coupon |
 | `total` | number | Set by the plugin: `subtotal − discount + tax + shipping`, never negative. On update it is computed again only when one of the amounts differs from the stored order |
 | `status` | `pending` \| `processing` \| `shipped` \| `delivered` \| `cancelled` \| `refunded`, default `pending` | `cancelled` and `refunded` release stock and coupon use |
-| `paymentStatus` | `pending` \| `paid` \| `failed` \| `refunded`, default `pending` | Yours to set. See [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md) |
+| `paymentStatus` | `pending` \| `paid` \| `partially_paid` \| `failed` \| `refunded`, default `pending` | Yours to set, or set by the [`./billing` entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md). See [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md) |
+| `amountPaid` | number, default 0 | Set by the plugin, in cents: what was paid for the order, refunds not subtracted. See [The payment ledger](#the-payment-ledger) |
+| `amountRefunded` | number, default 0 | Set by the plugin, in cents: what was refunded of `amountPaid` |
+| `amountDue` | number, indexed | Set by the plugin on every save: `total − amountPaid + amountRefunded`. Negative when more was paid than the total |
 | `paymentMethod`, `paymentId` | text | Yours to set |
 | `shippingAddress` | group | `firstName`, `lastName`, `address1`, `city` and `country` are required. `address2`, `state`, `postalCode` and `phone` are optional. All are free text; `country` has no fixed format |
 | `billingAddress` | group | The same fields, none required |
@@ -104,6 +107,17 @@ A cart holds one line per product and variant combination, so two variants of on
 A direct create of an order (`payload.create`, REST, GraphQL, the admin panel) trusts the caller with `items[].price`, `items[].total`, `subtotal`, `shipping`, a manual `discount` and, without the `calculateTax` option, `tax`. Each line needs `product`, `quantity`, `price` and `total`, and the order needs `subtotal`.
 
 The plugin checks the variant names, refuses a line without a variant for a product that has variants, checks the stock, applies a `coupon`, takes the stock, and sets `total`, `orderNumber` and `accessToken` itself.
+
+### The payment ledger
+
+`amountPaid`, `amountRefunded` and `amountDue` record what an order was paid and what went back. Writes through REST, GraphQL, the admin panel and the Local API with `overrideAccess: false` leave them out. Your server code (the Local API with full access) can write `amountPaid` and `amountRefunded`. The plugin computes `amountDue` from them on every save, also when a write gives it.
+
+Who sets the amounts:
+
+- With the [`./billing` entry](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md#what-a-payment-does-to-its-order), the entry sums the order's billing payments and refunds after every change of one of them.
+- Without it, they follow `paymentStatus` when a write changes it, and when the order has nothing recorded yet: `paid` sets `amountPaid` to the `total`, `refunded` sets both amounts to the `total`, and `pending` and `failed` set both to 0. A write that gives the amounts keeps them. For `partially_paid`, write `amountPaid` yourself in the same update.
+
+`amountDue` is a stored field, not one computed when the order is read, so you can query and sort on it on every database: `where: { amountDue: { greater_than: 0 } }`. A refunded order has its `total` as `amountDue` again, so filter on `paymentStatus` as well.
 
 ### Order numbers
 

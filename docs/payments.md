@@ -92,7 +92,7 @@ A typical flow:
    }
    ```
 
-   Send the confirmation email when `complete(orderId, 'processing')` returns `true`, or queue a job there that sends it.
+   Send the confirmation email when `complete(orderId, 'processing')` returns `true`, or queue a job there that sends it. See [The payment ledger](#the-payment-ledger) for the update to run there as well.
 
    Give the refund the payment's id as an idempotency key, if your provider takes one. Two copies of a late event that arrive together then refund once, and so does an event that is delivered again after the process stopped between the refund and the update.
 
@@ -159,3 +159,19 @@ Races that remain:
 A payment for an order that is already cancelled is always refunded. The customer can then order again with a new cart. Do not set such an order back to `processing`, and do not create a paid copy of it: the copy would be priced again, without the old discount or coupon, and could ask for a different total than the customer paid.
 
 The demo in this repository wires this up with [@xtr-dev/payload-billing](https://github.com/xtr-dev/payload-billing): a Payload collection hook on the payments collection in [`dev/payload.config.ts`](https://github.com/xtr-dev/payload-ecommerce/blob/main/dev/payload.config.ts) copies the payment status to the order.
+
+## The payment ledger
+
+Orders have three amounts in cents that record what was paid: `amountPaid`, `amountRefunded` and `amountDue` (`total − amountPaid + amountRefunded`). Without the `./billing` entry, the plugin sets `amountPaid` and `amountRefunded` from `paymentStatus` on every Payload write that changes it, and on any write of an order that has nothing recorded yet. `paid` records the `total` as paid, and `refunded` records it as paid and refunded. The field reference is in [The payment ledger](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#the-payment-ledger).
+
+`claimUpdate` runs no hooks, so the completion in step 3 leaves the ledger empty. Where `complete(orderId, 'processing')` returns `true`, run an update without data, which runs the hooks and records the total as paid:
+
+```typescript
+if (await complete(orderId, 'processing')) {
+  await payload.update({ collection: 'orders', id: orderId, data: {} })
+}
+```
+
+Until it runs, `amountDue` of a paid order is its `total`. Any later update of the order through Payload fills the ledger as well.
+
+To take an order in several payments with your own provider, set `paymentStatus: 'partially_paid'` and write `amountPaid` with the Local API in the same update. The plugin does not check those amounts against the total, and it marks the order paid only when you set `paymentStatus: 'paid'`. With billing, the `./billing` entry does all of this, see [Pay an order in several payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md#pay-an-order-in-several-payments).

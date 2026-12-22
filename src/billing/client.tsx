@@ -11,8 +11,8 @@ interface RefundResponse {
 
 /**
  * The "Refund order" control in an order's admin sidebar, added by `ecommerceBilling()`. Calls
- * `POST /api/<orders>/:id/refund`, which refunds every paid payment of the order in full. Shown on an
- * order whose `paymentStatus` is `paid`, also a cancelled one (cancelling does not refund), to users the endpoint allows (it answers
+ * `POST /api/<orders>/:id/refund` without an amount, which refunds everything the order paid. Shown on an
+ * order whose `paymentStatus` is `paid` or `partially_paid`, also a cancelled one (cancelling does not refund), to users the endpoint allows (it answers
  * `GET` on the same path with `{ allowed }`, decided by the `access` option).
  */
 export const RefundOrderButton = () => {
@@ -36,7 +36,7 @@ export const RefundOrderButton = () => {
     }
   }, [collectionSlug, id])
 
-  if (!id || !allowed || paymentStatus !== 'paid' || status === 'refunded') {
+  if (!id || !allowed || (paymentStatus !== 'paid' && paymentStatus !== 'partially_paid') || status === 'refunded') {
     return null
   }
 

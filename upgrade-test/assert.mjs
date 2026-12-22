@@ -75,8 +75,23 @@ export default async ({ adapter, from, migration, mode, payload, run, state, ste
     assert.deepEqual(steps.results, [
       { id: 'backfill-product-description-text', count: beforeDescriptionText(from) ? 2 : 0 },
       { id: 'convert-money-to-cents', count: countWithAmounts(state.snapshot) },
+      // Every order of the old version: none had the ledger amounts it should have.
+      { id: 'backfill-order-ledger', count: state.snapshot.orders.length },
     ])
   }
+  // The ledger of each order of the old version follows its paymentStatus: a paid order paid
+  // its total, a refunded one paid it and got it back, a pending or cancelled one paid nothing.
+  for (const before of state.snapshot.orders) {
+    const order = await payload.findByID({ id: before.id, collection: 'orders', depth: 0 })
+    const total = Math.round(before.total * 100)
+    const expected = {
+      paid: { amountDue: 0, amountPaid: total, amountRefunded: 0 },
+      pending: { amountDue: total, amountPaid: 0, amountRefunded: 0 },
+      refunded: { amountDue: total, amountPaid: total, amountRefunded: total },
+    }[before.paymentStatus]
+    assert.deepEqual({ amountDue: order.amountDue, amountPaid: order.amountPaid, amountRefunded: order.amountRefunded }, expected, `order ${before.id} (${before.paymentStatus})`)
+  }
+  assert.deepEqual(state.snapshot.orders.map((order) => order.paymentStatus).sort(), ['paid', 'pending', 'pending', 'refunded'])
   // Every amount is the old one × 100, and nothing else changed: everything else still
   // reads as the old version read it.
   assert.equal(await assertSnapshotUnchanged(payload, inCents(state.snapshot)), COLLECTIONS.reduce((count, collection) => count + state.snapshot[collection].length, 0))

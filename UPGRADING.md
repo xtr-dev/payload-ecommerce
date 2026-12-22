@@ -75,13 +75,40 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
   }
   ```
 
-  Use the slug of your payments collection if billing renamed it. A payment that succeeded for an order that was cancelled meanwhile is not handled here: refund it.
+  Use the slug of your payments collection if billing renamed it. A payment that succeeded for an order that was cancelled meanwhile is not handled here: refund it. Run `backfillOrderLedger` (below) after this, so that these orders also get their `amountPaid`.
 
 - **`roundMoney` defaults to `Math.round` and has to return an integer.** The plugin throws when the function returns a fraction, at the first amount it rounds. Remove a `roundMoney` that rounds to decimals. A function that rounds to whole cents in another way, such as half to even, still works. `roundToTwoDecimals` is deprecated: it is no valid `roundMoney` any more and will be removed in a later version.
 
-- **`./billing` refuses a payment whose amount is not the order's total.** A payment created with an `order`, or updated so that its `amount` or `order` changes, has to be for the order's `total`. Otherwise the write fails with a 400 error that gives both amounts. Payments and orders are both in cents, so create the payment with `amount: order.total`, without `* 100`. An order cannot be paid in parts. For a correction by hand, write the payment with `context: { ecommerceBillingSkipOrderSync: true }` (the exported `SKIP_ORDER_SYNC`), which also leaves the order alone.
+- **Orders record what was paid: `amountPaid`, `amountRefunded` and `amountDue`.** Three number fields in cents, and the value `partially_paid` in the options of `paymentStatus`. The plugin sets the amounts. Writes through REST, GraphQL and the admin panel leave them out, and `amountDue` (`total − amountPaid + amountRefunded`) is computed on every save. `amountDue` is stored, so you can query it: `where: { amountDue: { greater_than: 0 } }`. See [The payment ledger](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#the-payment-ledger).
+  - Who has to act: every host on Postgres or SQLite. Create and run a migration (`payload migrate:create order_ledger`, `payload migrate`). The orders table gets the columns `amount_paid`, `amount_refunded` and `amount_due` (with an index), and on Postgres the enum `enum_orders_payment_status` gets the value `partially_paid`. On MongoDB nothing changes in the schema.
+  - Without the `./billing` entry, the amounts follow `paymentStatus` (`paid` is the total paid, `refunded` the total paid and refunded). If you use `partially_paid`, write `amountPaid` yourself with the Local API. If you mark orders paid with `claimUpdate`, as in the outline of [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md#the-payment-ledger), run an update without data after it to fill the ledger.
 
-- `convertMoneyToCents` and the types `ConvertMoneyToCentsOptions` and `ConvertMoneyToCentsResult` are new exports.
+- **Fill the ledger of existing orders with `backfillOrderLedger`.** Every host with orders from an earlier version runs it once, after the migration above and after `convertMoneyToCents` when you convert too, because it reads the totals in cents. With the `./billing` entry it sums each order's billing payments and refunds. Without it, the amounts follow `paymentStatus`. It writes only orders whose amounts differ, through the database adapter (no hooks, `updatedAt` stays), so a second run writes nothing. Run it in a migration of its own after the schema migration, or after `convertMoneyToCents` in the migration of step 5 above:
+
+  ```typescript
+  import type { MigrateDownArgs, MigrateUpArgs } from '@payloadcms/db-postgres'
+
+  import { backfillOrderLedger } from '@xtr-dev/payload-ecommerce'
+
+  export async function up({ payload, req }: MigrateUpArgs): Promise<void> {
+    const { updated } = await backfillOrderLedger(payload, { req })
+    payload.logger.info(`Filled the payment ledger of ${updated} orders`)
+  }
+
+  export async function down(_args: MigrateDownArgs): Promise<void> {}
+  ```
+
+  Without migrations, call `await backfillOrderLedger(payload)` once from a script. Until it runs, an order's next write through Payload fills its ledger from `paymentStatus` on a host without `./billing`, and with `./billing` the next status change of one of its payments does.
+
+- **`./billing` accepts an order paid in several payments.** A payment for an order may be for any whole number of cents above 0, up to what the order has left to pay: its `total`, less what its payments paid net of refunds, less the amounts of its other open (`pending` or `processing`) payments. A larger amount is refused with a 400 error that gives the amounts. Payments and orders are both in cents, so create the payment with `amount: order.amountDue` (the `total` for a new order), without `* 100`. A single payment for the whole total works as before. For a correction by hand, write the payment with `context: { ecommerceBillingSkipOrderSync: true }` (the exported `SKIP_ORDER_SYNC`), which also leaves the order alone.
+  - An open payment holds its amount. A checkout that starts a second payment for the whole total while the first one is still `pending` is refused. Send the customer to the open payment's `checkoutUrl`, or cancel it first with `SKIP_ORDER_SYNC`, see [Pay an order in several payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md#pay-an-order-in-several-payments).
+  - A payment above 0 and below what is left makes the order `paymentStatus: partially_paid`, and it stays `pending`. It becomes `processing` and `paid` when its payments reach the total, and your order hooks see that change once per order. Code that reads `paymentStatus` has to expect the new value.
+  - A payment that fails or is cancelled cancels a `pending` order only when nothing is paid and no other payment of the order is open. A second payment that fails for an order with a first open payment no longer cancels it.
+  - A cancel of a `partially_paid` order refunds what was paid, as for a late payment.
+
+- **The refund endpoint of `./billing` takes an amount, and stops at a payment it cannot refund.** `POST /api/orders/:id/refund` refunds everything paid net of refunds without a body, and `amount` cents of it with `{ "amount": 2500 }`, newest payment first. The same is available from code as `refundOrder(payload, { orderId, amount, idempotencyKey })`. The answer's `order` also has `amountPaid`, `amountRefunded` and `amountDue`. When billing refuses a payment's refund (a Stripe payment) or a refund fails, the endpoint stops there and answers `400` with what was refunded, where it used to go on with the order's other payments. See [Refund an order](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md#refund-an-order).
+
+- `convertMoneyToCents`, `backfillOrderLedger` and the types `ConvertMoneyToCentsOptions`, `ConvertMoneyToCentsResult`, `BackfillOrderLedgerOptions` and `BackfillOrderLedgerResult` are new exports. `./billing` exports `refundOrder` and the types `RefundOrderArgs`, `RefundOrderResult` and `OrderRefund`.
 
 ## 0.14.0
 
