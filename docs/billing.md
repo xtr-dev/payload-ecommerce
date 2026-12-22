@@ -195,7 +195,7 @@ When a payment's `status` changes, the entry sums all payments and refunds of it
 | `amountRefunded` | The sum of the `succeeded` refunds of those payments. A `refunded` payment counts in full also without refund documents |
 | `amountDue` | `total − amountPaid + amountRefunded` |
 
-It writes the ledger in the request that changed the payment, and so in the same transaction. A refund that succeeds writes the ledger the same way. Because the ledger is summed from every payment, a webhook that is delivered twice writes the same values. The write is conditional on the amounts it read: when the webhook of another payment of the same order changed them in between, the entry sums again.
+It does the same when a payment's `amount` or `order` changes without a change of status, for both orders when a payment moves from one to another. It writes the ledger in the request that changed the payment, and so in the same transaction. A refund that succeeds writes the ledger the same way. Because the ledger is summed from every payment, a webhook that is delivered twice writes the same values. The write is conditional on the amounts it read: when the webhook of another payment of the same order changed them in between, the entry sums again.
 
 Then the order changes by what the ledger says:
 
@@ -312,13 +312,13 @@ Payment 7 (stripe) could not be refunded through billing: Provider "stripe" cann
 
 Without an amount, each payment has its own idempotency key, `order-<order id>-payment-<payment id>`. A second call for the same order, also a double click, returns the same refunds and refunds nothing more. A refund that failed does not block a new one: when the refund under a key had failed before the call, the endpoint tries again under the next key, `order-<order id>-payment-<payment id>-attempt-2` and so on.
 
-With an amount, the key of each refund is made from the amount and from what the payment had refunded when the call started. A double click therefore refunds once. The same call made again after the first one finished refunds again. To make a partial refund safe to repeat, pass your own key, such as the id of a support ticket:
+With an amount, the key of each refund is made from the amount and from what the payment had refunded when the call started. A double click therefore refunds once. The same call made again after the first one finished refunds again. A refund under such a key that failed is tried again under the next key, as without an amount. To make a partial refund safe to repeat, pass your own key, such as the id of a support ticket:
 
 ```json
 { "amount": 2500, "idempotencyKey": "ticket-4711" }
 ```
 
-A second call with the same `idempotencyKey` returns the refunds of the first.
+A second call with the same `idempotencyKey` and `amount` returns the refunds of the first, and refunds only what the first call did not reach because it stopped. A refund under your key that failed stays failed: pass a new key to try again.
 
 ### Refund from your own code
 

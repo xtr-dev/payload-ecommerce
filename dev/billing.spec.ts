@@ -1051,6 +1051,49 @@ describe('the payment ledger of an order', () => {
     expect((await readOrder(order.id)).amountRefunded).toBe(700)
   })
 
+  // Review of PR #131: the payments of an earlier call with the key are part of the replay.
+  refundTest('a repeated partial refund with an idempotency key that refunded a payment in full refunds nothing more', async () => {
+    const { newer, order } = await paidInTwo()
+    const one = await refundOrder(payload, { amount: 1500, idempotencyKey: `full-newer-${order.id}`, orderId: order.id })
+    expect(one.status).toBe(200)
+    expect(one.refunds.map((refund) => String(refund.payment))).toEqual([String(newer.id)])
+    const two = await refundOrder(payload, { amount: 1500, idempotencyKey: `full-newer-${order.id}`, orderId: order.id })
+    expect(two.status).toBe(200)
+    expect(two.refunds.map((refund) => String(refund.id))).toEqual(one.refunds.map((refund) => String(refund.id)))
+    expect((await readOrder(order.id)).amountRefunded).toBe(1500)
+  })
+
+  // Review of PR #131: a failed partial refund blocked every retry without a key of its own.
+  refundTest('a partial refund whose earlier attempt failed is tried again under the next key', async () => {
+    const { newer, order } = await paidInTwo()
+    const { refundPayment } = await import('@xtr-dev/payload-billing')
+    const failed = await refundPayment(payload, {
+      amount: 1000,
+      idempotencyKey: `order-${order.id}-payment-${newer.id}-from-0-of-1000`,
+      metadata: { testScenario: 'refund-failed' },
+      paymentId: newer.id,
+      reason: 'other',
+    })
+    expect(failed.status).toBe('failed')
+    const result = await refundOrder(payload, { amount: 1000, orderId: order.id })
+    expect(result.status).toBe(200)
+    expect(result.refunds.map((refund) => refund.status)).toEqual(['succeeded'])
+    expect(String(result.refunds[0].id)).not.toBe(String(failed.id))
+    expect((await readOrder(order.id)).amountRefunded).toBe(1000)
+  })
+
+  // Review of PR #131: moving a payment to another order left both ledgers as they were.
+  test('a paid payment moved to another order moves in the ledgers of both', async () => {
+    const from = await placeOrder()
+    const to = await placeOrder()
+    const payment = await createPayment(from.order.id, 1000)
+    await setPaymentStatus(payment.id, 'succeeded')
+    expect(await ledgerOf(from.order.id)).toMatchObject({ amountPaid: 1000, paymentStatus: 'partially_paid' })
+    await payload.update({ collection: 'payments', data: { order: to.order.id }, id: payment.id })
+    expect(await ledgerOf(from.order.id)).toMatchObject({ amountDue: 3500, amountPaid: 0, paymentStatus: 'pending' })
+    expect(await ledgerOf(to.order.id)).toMatchObject({ amountDue: 2500, amountPaid: 1000, paymentStatus: 'partially_paid' })
+  })
+
   refundTest('a full refund of an order paid in two refunds both payments', async () => {
     const { coupon, newer, order, older, product } = await paidInTwo()
     const result = await refundOrder(payload, { orderId: order.id })
