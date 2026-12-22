@@ -424,7 +424,7 @@ describe('plugin options', () => {
       expect(withoutPlugin.hooks, slug).toBeUndefined()
       expect(Object.keys(withoutPlugin.access ?? {}).sort(), slug).toEqual(['create', 'delete', 'read', 'update'])
     }
-    expect(findCollection(enabled.collections, 'orders').hooks?.beforeChange).toHaveLength(1)
+    expect(findCollection(enabled.collections, 'orders').hooks?.beforeChange).toHaveLength(2)
   })
 
   test('disabled leaves the hooks a collection extender adds', () => {

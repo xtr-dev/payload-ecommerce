@@ -6,8 +6,9 @@ import { readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
 import { getRelationshipId } from '../src/lib/relationships.js'
-import { SKIP_ORDER_SYNC } from '../src/billing/index.js'
-import config, { buildBillingTestConfig } from './payload.billing.config.js'
+import { backfillOrderLedger } from '../src/lib/orderLedger.js'
+import { refundOrder, SKIP_ORDER_SYNC } from '../src/billing/index.js'
+import config, { buildBillingTestConfig, paidTransitions } from './payload.billing.config.js'
 
 /**
  * The `@xtr-dev/payload-ecommerce/billing` entry (see payload.billing.config.ts): payments get an
@@ -102,7 +103,7 @@ const paidOrder = async () => {
 }
 
 /** Calls the refund endpoint of the orders collection as `user` (none for a visitor). */
-const callRefund = async (orderId: number | string, user?: Record<string, unknown>) => {
+const callRefund = async (orderId: number | string, user?: Record<string, unknown>, body?: Record<string, unknown>) => {
   const endpoint = (payload.collections.orders.config.endpoints || []).find(
     (candidate) => candidate.path === '/:id/refund' && candidate.method === 'post',
   )
@@ -111,6 +112,9 @@ const callRefund = async (orderId: number | string, user?: Record<string, unknow
   }
   const req = (await createLocalReq({ user: user as never }, payload)) as PayloadRequest
   req.routeParams = { id: String(orderId) }
+  if (body) {
+    req.json = async () => body
+  }
   const response = await endpoint.handler(req)
   return { body: (await response.json()) as Record<string, any>, status: response.status }
 }
@@ -250,11 +254,12 @@ describe('an order stored in major units before the switch to cents', () => {
 })
 
 describe('the payment amount', () => {
-  test('a payment for an order must be for the order total in cents', async () => {
+  test('a payment for an order may be for at most what is left to pay, in cents', async () => {
     const placed = await placeOrder()
     // The checkout of a shop in major units multiplied the total by 100.
-    await expect(createPayment(placed.order.id, 350000)).rejects.toThrow(/payment amount \(350000\) is not the total of order .* \(3500\)/)
-    await expect(createPayment(placed.order.id, 35)).rejects.toThrow(/is not the total/)
+    await expect(createPayment(placed.order.id, 350000)).rejects.toThrow(/payment amount \(350000\) is more than order .* has left to pay \(3500\)/)
+    await expect(createPayment(placed.order.id, 0)).rejects.toThrow(/whole number of cents above 0/)
+    await expect(createPayment(placed.order.id, 12.5)).rejects.toThrow(/whole number of cents above 0/)
     expect((await payload.count({ collection: 'payments', where: { order: { equals: placed.order.id } } })).totalDocs).toBe(0)
     await expect(createPayment(placed.order.id)).resolves.toMatchObject({ amount: 3500 })
   })
@@ -262,9 +267,11 @@ describe('the payment amount', () => {
   test('an update that changes the amount or links another order is checked; a status change is not', async () => {
     const placed = await placeOrder()
     const payment = await createPayment(placed.order.id)
-    await expect(payload.update({ collection: 'payments', data: { amount: 3499 }, id: payment.id })).rejects.toThrow(/is not the total/)
+    await expect(payload.update({ collection: 'payments', data: { amount: 3501 }, id: payment.id })).rejects.toThrow(/has left to pay \(3500\)/)
+    // The open payment holds the whole total, so a second one cannot be linked.
     const unlinked = await payload.create({ collection: 'payments', data: { amount: 100, currency: 'EUR', provider: 'test', status: 'pending' } })
-    await expect(payload.update({ collection: 'payments', data: { order: placed.order.id }, id: unlinked.id })).rejects.toThrow(/is not the total/)
+    await expect(payload.update({ collection: 'payments', data: { order: placed.order.id }, id: unlinked.id })).rejects.toThrow(/has left to pay \(0\)/)
+    await expect(payload.update({ collection: 'payments', data: { amount: 3400 }, id: payment.id })).resolves.toMatchObject({ amount: 3400 })
     await expect(setPaymentStatus(payment.id, 'succeeded')).resolves.toMatchObject({ status: 'succeeded' })
   })
 
@@ -285,7 +292,7 @@ describe('POST /api/orders/:id/refund', () => {
     const { body, status } = await callRefund(order.id, admin)
     expect(status).toBe(200)
     expect(body.refunds[0].status).toBe('succeeded')
-    expect(body.order).toEqual({ paymentStatus: 'refunded', status: 'refunded' })
+    expect(body.order).toMatchObject({ amountDue: 3500, amountPaid: 3500, amountRefunded: 3500, paymentStatus: 'refunded', status: 'refunded' })
     expect((await payload.findByID({ collection: 'payments', id: payment.id })).status).toBe('refunded')
     expect(await stockOf(product.id)).toBe(10)
     expect(await usageOf(coupon.id)).toBe(0)
@@ -325,7 +332,7 @@ describe('POST /api/orders/:id/refund', () => {
 
     const { body, status } = await callRefund(order.id, admin)
     expect(status).toBe(200)
-    expect(body.order).toEqual({ paymentStatus: 'refunded', status: 'refunded' })
+    expect(body.order).toMatchObject({ amountDue: 3500, amountPaid: 3500, amountRefunded: 3500, paymentStatus: 'refunded', status: 'refunded' })
     const refunds = await payload.find({ collection: 'refunds', where: { payment: { equals: payment.id } } })
     expect(refunds.docs.map((refund) => refund.amount).sort((a, b) => a - b)).toEqual([1000, 2500])
     expect(await stockOf(product.id)).toBe(10)
@@ -375,7 +382,7 @@ describe('a payment that succeeds for a cancelled order', () => {
     const refunds = await payload.find({ collection: 'refunds', where: { payment: { equals: payment.id } } })
     expect(refunds.totalDocs).toBe(1)
     expect(refunds.docs[0].amount).toBe(3500)
-    expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'refunded', status: 'cancelled' })
+    expect(await readOrder(order.id)).toMatchObject({ amountPaid: 3500, amountRefunded: 3500, paymentStatus: 'refunded', status: 'cancelled' })
     expect(await stockOf(product.id)).toBe(10)
     expect(await usageOf(coupon.id)).toBe(0)
 
@@ -515,9 +522,9 @@ describe('review of PR #93', () => {
   // Blocking 5: with two succeeded payments a second click refunded the other one.
   refundTest('one call refunds every paid payment of the order; a second call refunds nothing more', async () => {
     const placed = await placeOrder()
-    const first = await createPayment(placed.order.id)
+    const first = await createPayment(placed.order.id, 2000)
     await setPaymentStatus(first.id, 'succeeded')
-    const second = await createPayment(placed.order.id)
+    const second = await createPayment(placed.order.id, 1500)
     await setPaymentStatus(second.id, 'succeeded')
 
     const one = await callRefund(placed.order.id, admin)
@@ -862,5 +869,248 @@ describe('a paid order that an admin cancels', () => {
     const after = await payload.findByID({ collection: 'payments', depth: 0, id: payment.id })
     expect(after.status).toBe('refunded')
     expect(await readOrder(order.id)).toMatchObject({ paymentStatus: 'refunded', status: 'refunded' })
+  })
+})
+
+describe('the payment ledger of an order', () => {
+  const ledgerOf = async (orderId: number | string) => {
+    const order = await readOrder(orderId)
+    return {
+      amountDue: order.amountDue,
+      amountPaid: order.amountPaid,
+      amountRefunded: order.amountRefunded,
+      paymentStatus: order.paymentStatus,
+      status: order.status,
+    }
+  }
+
+  test('two partial payments make the order paid once; the first makes it partially paid', async () => {
+    const { coupon, order, product } = await placeOrder()
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 3500, amountPaid: 0, amountRefunded: 0, paymentStatus: 'pending', status: 'pending' })
+
+    const first = await createPayment(order.id, 2000)
+    await setPaymentStatus(first.id, 'succeeded')
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 1500, amountPaid: 2000, amountRefunded: 0, paymentStatus: 'partially_paid', status: 'pending' })
+
+    const second = await createPayment(order.id, 1500)
+    await setPaymentStatus(second.id, 'succeeded')
+    const after = await readOrder(order.id)
+    expect(after).toMatchObject({ amountDue: 0, amountPaid: 3500, amountRefunded: 0, paymentMethod: 'test', paymentStatus: 'paid', status: 'processing' })
+    expect(String(after.paymentId)).toBe(String(second.providerId))
+    expect(paidTransitions.get(String(order.id))).toBe(1)
+    // Stock and coupon use were taken when the order was placed, and paying takes nothing more.
+    expect(await stockOf(product.id)).toBe(8)
+    expect(await usageOf(coupon.id)).toBe(1)
+  })
+
+  test('a failed payment of a partly paid order leaves it pending; a failed only payment cancels it', async () => {
+    const { order } = await placeOrder()
+    const first = await createPayment(order.id, 2000)
+    await setPaymentStatus(first.id, 'succeeded')
+    const second = await createPayment(order.id, 1500)
+    await setPaymentStatus(second.id, 'failed')
+    expect(await ledgerOf(order.id)).toMatchObject({ amountDue: 1500, paymentStatus: 'partially_paid', status: 'pending' })
+    // The failed payment no longer holds its amount: the rest can be paid.
+    const third = await createPayment(order.id, 1500)
+    await setPaymentStatus(third.id, 'succeeded')
+    expect(await ledgerOf(order.id)).toMatchObject({ amountDue: 0, paymentStatus: 'paid', status: 'processing' })
+  })
+
+  test('a failed payment does not cancel an order with another open payment', async () => {
+    const { order } = await placeOrder()
+    const first = await createPayment(order.id, 2000)
+    const second = await createPayment(order.id, 1500)
+    await setPaymentStatus(first.id, 'failed')
+    expect(await ledgerOf(order.id)).toMatchObject({ paymentStatus: 'pending', status: 'pending' })
+    await setPaymentStatus(second.id, 'canceled')
+    expect(await ledgerOf(order.id)).toMatchObject({ paymentStatus: 'failed', status: 'cancelled' })
+  })
+
+  test('overpaying is refused, also with two open checkouts', async () => {
+    const { order } = await placeOrder()
+    const first = await createPayment(order.id, 2000)
+    // The open payment holds 2000 of the 3500.
+    await expect(createPayment(order.id, 2000)).rejects.toThrow(/has left to pay \(1500\).*2000 held by open payments/)
+    const second = await createPayment(order.id, 1500)
+    await expect(createPayment(order.id, 1)).rejects.toThrow(/has left to pay \(0\)/)
+    await setPaymentStatus(first.id, 'succeeded')
+    await setPaymentStatus(second.id, 'succeeded')
+    await expect(createPayment(order.id, 1)).rejects.toThrow(/has left to pay \(0\)/)
+    expect((await payload.count({ collection: 'payments', where: { order: { equals: order.id } } })).totalDocs).toBe(2)
+  })
+
+  test('two checkouts opened at the same moment cannot both hold the total', async (context) => {
+    if (payload.db.name === 'sqlite') {
+      // Without transactions (the SQLite adapter's default) the check is not serialized; see docs/billing.md.
+      context.skip()
+      return
+    }
+    for (let round = 0; round < 3; round += 1) {
+      const { order } = await placeOrder()
+      const results = await Promise.allSettled([createPayment(order.id), createPayment(order.id)])
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+      expect((await payload.count({ collection: 'payments', where: { order: { equals: order.id } } })).totalDocs).toBe(1)
+    }
+  })
+
+  test('a redelivered webhook changes nothing', async () => {
+    const { order } = await placeOrder()
+    const first = await createPayment(order.id, 2000)
+    await setPaymentStatus(first.id, 'succeeded')
+    await setPaymentStatus(first.id, 'succeeded')
+    expect(await ledgerOf(order.id)).toMatchObject({ amountPaid: 2000, paymentStatus: 'partially_paid' })
+    const second = await createPayment(order.id, 1500)
+    await setPaymentStatus(second.id, 'succeeded')
+    await setPaymentStatus(second.id, 'succeeded')
+    await setPaymentStatus(first.id, 'succeeded')
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 0, amountPaid: 3500, amountRefunded: 0, paymentStatus: 'paid', status: 'processing' })
+    expect(paidTransitions.get(String(order.id))).toBe(1)
+  })
+
+  test('the webhooks of two payments of one order at the same moment lose no amount', async () => {
+    for (let round = 0; round < 4; round += 1) {
+      const { order } = await placeOrder()
+      const first = await createPayment(order.id, 2000)
+      const second = await createPayment(order.id, 1500)
+      await Promise.all([
+        retryConflict(() => setPaymentStatus(first.id, 'succeeded')),
+        retryConflict(() => setPaymentStatus(second.id, 'succeeded')),
+      ])
+      expect(await ledgerOf(order.id)).toEqual({ amountDue: 0, amountPaid: 3500, amountRefunded: 0, paymentStatus: 'paid', status: 'processing' })
+      expect(paidTransitions.get(String(order.id))).toBe(1)
+    }
+  })
+
+  /**
+   * Changes fields of a stored document through the adapter, without hooks. The whole document
+   * is written back, because the SQLite adapter of Payload 3.37 cannot write some fields of a row.
+   */
+  const writeStored = async (collection: string, id: number | string, fields: Record<string, unknown>) => {
+    const stored = await payload.db.findOne<Record<string, unknown> & { id: number | string }>({ collection, where: { id: { equals: id } } })
+    const { id: _id, ...data } = stored!
+    await payload.db.updateOne({ collection, data: { ...data, ...fields }, where: { id: { equals: id } } })
+  }
+
+  /** An order paid with 2000 and then 1500, in that order. */
+  const paidInTwo = async () => {
+    const placed = await placeOrder()
+    const older = await createPayment(placed.order.id, 2000)
+    await setPaymentStatus(older.id, 'succeeded')
+    const newer = await createPayment(placed.order.id, 1500)
+    await setPaymentStatus(newer.id, 'succeeded')
+    return { ...placed, newer, older }
+  }
+
+  const refundedOf = async (paymentId: number | string) =>
+    (await payload.find({ collection: 'refunds', depth: 0, where: { payment: { equals: paymentId } } })).docs.map((refund) => refund.amount)
+
+  refundTest('a partial refund across two payments refunds the newest first and leaves the order paid', async () => {
+    const { newer, order, older, product } = await paidInTwo()
+    const { body, status } = await callRefund(order.id, admin, { amount: 2500 })
+    expect(status).toBe(200)
+    expect(body.refunds.map((refund: { amount: number; payment: unknown }) => [String(refund.payment), refund.amount])).toEqual([
+      [String(newer.id), 1500],
+      [String(older.id), 1000],
+    ])
+    expect(body.order).toEqual({ amountDue: 2500, amountPaid: 3500, amountRefunded: 2500, paymentStatus: 'paid', status: 'processing' })
+    expect(await refundedOf(newer.id)).toEqual([1500])
+    expect(await refundedOf(older.id)).toEqual([1000])
+    expect(await stockOf(product.id)).toBe(8)
+
+    // A second partial refund of the older payment, which stays partially refunded.
+    const again = await callRefund(order.id, admin, { amount: 500 })
+    expect(again.status).toBe(200)
+    expect(again.body.order).toMatchObject({ amountRefunded: 3000, paymentStatus: 'paid' })
+    // More than is left is refused, and nothing is refunded.
+    const tooMuch = await callRefund(order.id, admin, { amount: 501 })
+    expect(tooMuch.status).toBe(400)
+    expect(tooMuch.body.error).toMatch(/has left to refund \(500\)/)
+
+    // The rest, without an amount: the order is refunded and gives its stock back.
+    const rest = await callRefund(order.id, admin)
+    expect(rest.status).toBe(200)
+    expect(rest.body.order).toEqual({ amountDue: 3500, amountPaid: 3500, amountRefunded: 3500, paymentStatus: 'refunded', status: 'refunded' })
+    expect(await stockOf(product.id)).toBe(10)
+  })
+
+  refundTest('a double click on a partial refund refunds once', async () => {
+    const { order } = await paidInTwo()
+    const [one, two] = await Promise.all([callRefund(order.id, admin, { amount: 1000 }), callRefund(order.id, admin, { amount: 1000 })])
+    for (const result of [one, two]) {
+      expect([200, 409]).toContain(result.status)
+    }
+    expect((await readOrder(order.id)).amountRefunded).toBe(1000)
+  })
+
+  refundTest('an idempotency key makes a repeated partial refund return the first one', async () => {
+    const { order } = await paidInTwo()
+    const one = await refundOrder(payload, { amount: 700, idempotencyKey: `support-ticket-${order.id}`, orderId: order.id })
+    const two = await refundOrder(payload, { amount: 700, idempotencyKey: `support-ticket-${order.id}`, orderId: order.id })
+    expect(one.status).toBe(200)
+    expect(two.refunds.map((refund) => String(refund.id))).toEqual(one.refunds.map((refund) => String(refund.id)))
+    expect((await readOrder(order.id)).amountRefunded).toBe(700)
+  })
+
+  refundTest('a full refund of an order paid in two refunds both payments', async () => {
+    const { coupon, newer, order, older, product } = await paidInTwo()
+    const result = await refundOrder(payload, { orderId: order.id })
+    expect(result.status).toBe(200)
+    expect(result.refunds.map((refund) => String(refund.payment))).toEqual([String(newer.id), String(older.id)])
+    expect(result.order).toEqual({ amountDue: 3500, amountPaid: 3500, amountRefunded: 3500, paymentStatus: 'refunded', status: 'refunded' })
+    expect(await stockOf(product.id)).toBe(10)
+    expect(await usageOf(coupon.id)).toBe(0)
+  })
+
+  refundTest('a payment billing cannot refund (Stripe) stops the refund and is reported; the ledger stays right', async () => {
+    const { newer, order, older } = await paidInTwo()
+    // Billing cannot refund through Stripe. The older payment is made a Stripe payment in place.
+    await writeStored('payments', older.id, { provider: 'stripe' })
+    const { body, status } = await callRefund(order.id, admin)
+    expect(status).toBe(400)
+    expect(body.error).toMatch(new RegExp(`Payment ${String(older.id)} \\(stripe\\) could not be refunded through billing`))
+    expect(body.error).toMatch(/1500 of 3500 cents were refunded; 2000 cents were not/)
+    expect(body.refunds.map((refund: { payment: unknown }) => String(refund.payment))).toEqual([String(newer.id)])
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 1500, amountPaid: 3500, amountRefunded: 1500, paymentStatus: 'paid', status: 'processing' })
+    expect(await refundedOf(older.id)).toEqual([])
+  })
+
+  refundTest('a part payment of an order that is then cancelled is refunded', async () => {
+    const { order, product } = await placeOrder()
+    const first = await createPayment(order.id, 2000)
+    await setPaymentStatus(first.id, 'succeeded')
+    await payload.update({ collection: 'orders', data: { status: 'cancelled' }, id: order.id })
+    await waitFor(async () => (await payload.findByID({ collection: 'payments', id: first.id })).status === 'refunded')
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 3500, amountPaid: 2000, amountRefunded: 2000, paymentStatus: 'refunded', status: 'cancelled' })
+    expect(await stockOf(product.id)).toBe(10)
+  })
+
+  test('the ledger cannot be written through the API', async () => {
+    const { order } = await placeOrder()
+    await payload.update({ collection: 'orders', data: { amountPaid: 3500, notes: 'tried' }, id: order.id, overrideAccess: false, user: admin })
+    expect(await readOrder(order.id)).toMatchObject({ amountDue: 3500, amountPaid: 0, notes: 'tried' })
+  })
+
+  test('the ledger can be queried for orders with a balance due', async () => {
+    const { order } = await placeOrder()
+    const first = await createPayment(order.id, 1000)
+    await setPaymentStatus(first.id, 'succeeded')
+    const { docs } = await payload.find({
+      collection: 'orders',
+      depth: 0,
+      pagination: false,
+      where: { and: [{ amountDue: { greater_than: 0 } }, { paymentStatus: { equals: 'partially_paid' } }] },
+    })
+    expect(docs.map((candidate) => String(candidate.id))).toContain(String(order.id))
+    expect(docs.find((candidate) => String(candidate.id) === String(order.id))?.amountDue).toBe(2500)
+  })
+
+  test('backfillOrderLedger writes the ledger from the payments, once', async () => {
+    const { order } = await paidInTwo()
+    // As an order paid before the ledger existed stores it: nothing paid.
+    await writeStored('orders', order.id, { amountDue: null, amountPaid: null, amountRefunded: null })
+    const first = await backfillOrderLedger(payload)
+    expect(first.updated).toBeGreaterThan(0)
+    expect(await ledgerOf(order.id)).toEqual({ amountDue: 0, amountPaid: 3500, amountRefunded: 0, paymentStatus: 'paid', status: 'processing' })
+    expect(await backfillOrderLedger(payload)).toMatchObject({ updated: 0 })
   })
 })

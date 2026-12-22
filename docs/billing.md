@@ -5,9 +5,10 @@ The `@xtr-dev/payload-ecommerce/billing` entry connects the shop to [@xtr-dev/pa
 The entry adds:
 
 - an `order` relationship on billing's payments collection;
-- a hook that copies a payment's status to its order;
+- a check that a payment for an order is for at most what the order has left to pay, so an order can be paid in several payments;
+- hooks that keep the order's `amountPaid`, `amountRefunded` and `amountDue` from its payments and refunds, and set its status from them;
 - an automatic refund of a payment that arrives for an order that was cancelled first;
-- `POST /api/orders/:id/refund`, which refunds every paid payment of an order in full;
+- `POST /api/orders/:id/refund` and the `refundOrder` function, which refund everything an order paid or a part of it;
 - a **Refund order** button in the sidebar of an order in the admin panel.
 
 ## Requirements
@@ -21,9 +22,9 @@ What the entry does with each of billing's providers:
 
 | | Test provider | Mollie | Stripe |
 | --- | --- | --- | --- |
-| Copies the payment's status to the order | Yes | Yes | Yes |
+| Keeps the order's ledger and status | Yes | Yes | Yes. A partial refund made in Stripe's dashboard is not counted, see [Refund a Stripe order](#refund-a-stripe-order) |
 | Refunds a payment that arrives for a cancelled order | Yes, simulated | Yes | No. The refund fails and is logged as an error. Refund in Stripe's dashboard |
-| Refund endpoint and **Refund order** button | Yes, simulated | Yes | No. The endpoint answers `400`. Refund in Stripe's dashboard |
+| Refund endpoint, `refundOrder` and **Refund order** button | Yes, simulated | Yes | No. The refund stops at the first Stripe payment and answers `400`. Refund in Stripe's dashboard |
 
 Billing cannot issue Stripe refunds. Its `refundPayment` throws for a Stripe payment, and no retry changes that. See [Refund a Stripe order](#refund-a-stripe-order).
 
@@ -54,7 +55,7 @@ Billing cannot issue Stripe refunds. Its `refundPayment` throws for a Stripe pay
 
 3. Run `payload generate:importmap`. The admin panel finds the refund button through the import map, at `@xtr-dev/payload-ecommerce/billing/client#RefundOrderButton`.
 
-4. On Postgres and SQLite, create and run a migration (`payload migrate:create`, `payload migrate`). The payments table gets an `order_id` column. With billing 0.18 and later the same migration also creates billing's `billing_upgrade_steps` table. When you move an existing site from billing 0.16 or 0.17 to 0.18 or later, follow billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md); the entry needs nothing more.
+4. On Postgres and SQLite, create and run a migration (`payload migrate:create`, `payload migrate`). The payments table gets an `order_id` column. On a site with orders from a version before 0.15.0, run `backfillOrderLedger` once, as [UPGRADING.md](https://github.com/xtr-dev/payload-ecommerce/blob/main/UPGRADING.md) describes. With billing 0.18 and later the same migration also creates billing's `billing_upgrade_steps` table. When you move an existing site from billing 0.16 or 0.17 to 0.18 or later, follow billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md); the entry needs nothing more.
 
    Billing 0.20 adds three columns to the payments table, for saved payment methods: `recurring_mode`, `recurring_customer_id` and `recurring_mandate_id`. On Postgres and SQLite, a site that moves to 0.20 from an earlier billing version needs a migration for them. Follow the section of billing's [upgrade guide](https://github.com/xtr-dev/payload-billing/blob/main/UPGRADING.md) for the version after 0.19.0. The entry does not use the columns and needs nothing more.
 
@@ -136,7 +137,7 @@ To let such staff manage order payments, accept them in `isAdmin` of `payloadEco
 
 ## Pay for an order
 
-Create the payment with the order in its `order` field and the order's total as the amount. Take the amount from the order, never from the browser. Billing and the shop both count in cents, so the total is the amount as it is.
+Create the payment with the order in its `order` field and the order's `amountDue` as the amount. Take the amount from the order, never from the browser. Billing and the shop both count in cents, so the amount is the number as it is.
 
 ```typescript
 const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
@@ -144,7 +145,7 @@ const order = await ecommerce.orders.createOrderFromCart({ cartId, orderData })
 const payment = await payload.create({
   collection: 'payments',
   data: {
-    amount: order.total,
+    amount: order.amountDue,
     currency: 'EUR',
     order: order.id,
     provider: 'mollie',
@@ -154,26 +155,80 @@ const payment = await payload.create({
 // Send the customer to payment.checkoutUrl.
 ```
 
-From here on, the provider's webhook changes the payment, and the entry changes the order.
+For a new order `amountDue` is the `total`. From here on, the provider's webhook changes the payment, and the entry changes the order.
+
+### Pay an order in several payments
+
+A payment may be for less than the order's total, for example a deposit, or a gift card and a card payment. The entry refuses a payment whose `amount` is not a whole number of cents above 0, or is more than the order has left to pay. What is left is the `total`, less what the order's paid payments brought in net of refunds, less the amounts of its other open payments (`pending` or `processing`). The refusal is a 400 error that gives the amounts:
+
+```text
+The payment amount (2000) is more than order ORD-1797941228612-242726 has left to pay (1500): total 3500, paid 0 net of refunds, 2000 held by open payments. All amounts are in cents: pass the order total as it is, without multiplying it.
+```
+
+The check runs when a payment is created with an `order`, and when an update changes its `amount` or its `order`. A write with `SKIP_ORDER_SYNC` in its `context` is not checked. The entry does not compare the payment's `currency`, because orders have none.
+
+An open payment holds its amount until it succeeds, fails or is cancelled. Two checkouts that are open at the same moment therefore cannot pay more than the total together. On Postgres and on MongoDB, two payments created at the same moment are checked one after the other. On SQLite without transactions (the adapter's default) they are not, and both can pass the check.
+
+A customer who left the payment page and comes back to pay again cannot start a second payment for the whole amount while the first one is open. Pick one of these:
+
+- Send the customer to the open payment's `checkoutUrl` again.
+- Cancel the open payment first, with `SKIP_ORDER_SYNC` so that the order stays `pending`, and then create the new payment:
+
+  ```typescript
+  await payload.update({
+    collection: 'payments',
+    id: openPayment.id,
+    data: { status: 'canceled' },
+    context: { [SKIP_ORDER_SYNC]: true },
+  })
+  ```
+
+- Let billing expire the open payment, with billing's `pendingPaymentExpiry` option in the billing versions that have it. An expired payment is cancelled, and that cancels an order that has nothing paid and no other open payment. See the next section.
 
 ## What a payment does to its order
 
-The entry acts when a payment's `status` changes. It updates the order in the same request, and so in the same transaction.
+When a payment's `status` changes, the entry sums all payments and refunds of its order and writes the order's ledger:
 
-| The payment becomes | The order is | The order becomes |
+| Field | Value |
+| --- | --- |
+| `amountPaid` | The sum of the order's payments whose money arrived: `succeeded`, `partially_refunded` and `refunded` |
+| `amountRefunded` | The sum of the `succeeded` refunds of those payments. A `refunded` payment counts in full also without refund documents |
+| `amountDue` | `total − amountPaid + amountRefunded` |
+
+It writes the ledger in the request that changed the payment, and so in the same transaction. A refund that succeeds writes the ledger the same way. Because the ledger is summed from every payment, a webhook that is delivered twice writes the same values. The write is conditional on the amounts it read: when the webhook of another payment of the same order changed them in between, the entry sums again.
+
+Then the order changes by what the ledger says:
+
+| What happened | The order is | The order becomes |
 | --- | --- | --- |
-| `succeeded` | `pending` | `status: processing`, `paymentStatus: paid`. `paymentMethod` is the provider, `paymentId` the provider's payment id |
-| `succeeded` | any other status but `cancelled` | unchanged. The payment is kept, and a warning is logged |
-| `failed` or `canceled` | `pending` | `status: cancelled`, `paymentStatus: failed` |
-| `refunded` | paid (`paymentStatus: paid`), also when it was cancelled | `status: refunded`, `paymentStatus: refunded` |
-| `refunded` | `cancelled`, and `paymentStatus` is not `paid` | `paymentStatus: refunded`; `status` stays `cancelled` |
-| `succeeded` | `cancelled` | unchanged, and the payment is refunded. See the next section |
+| Paid net of refunds reaches the `total` | `pending` | `status: processing`, `paymentStatus: paid`. `paymentMethod` is the provider and `paymentId` the provider's id of the payment that completed it. This happens once, however many payments paid the order |
+| Paid net of refunds is above 0 and below the `total` | `pending` | `paymentStatus: partially_paid`. `status` stays `pending` |
+| A payment `succeeded` | `cancelled` | unchanged, and the payment is refunded. See the next section |
+| A payment `succeeded` | any other status | unchanged. The payment is kept. A warning is logged when the order is then paid more than its total |
+| A payment becomes `failed` or `canceled` | `pending`, with nothing paid and no other open payment | `status: cancelled`, `paymentStatus: failed` |
+| A payment becomes `failed` or `canceled` | `pending`, with something paid or another open payment | unchanged. The rest can be paid with another payment |
+| Everything paid is refunded | `paymentStatus: paid`, also when it was cancelled | `status: refunded`, `paymentStatus: refunded` |
+| Everything paid is refunded | `pending` and `partially_paid` | `status: refunded`, `paymentStatus: refunded` |
+| Everything paid is refunded | `cancelled`, and `paymentStatus` is not `paid` | `paymentStatus: refunded`; `status` stays `cancelled` |
 
-Any other change leaves the order alone. A partial refund (`partially_refunded`) does not change the order, because the plugin releases stock for whole orders only.
+A partial refund changes only `amountRefunded` and `amountDue`. A paid order stays `paid` and keeps its stock, because the plugin releases stock for whole orders only.
 
-A refund of the payment of an order that is `shipped` or `delivered` also makes the order `refunded`, and its stock goes back on sale. If the goods do not come back, correct the stock yourself.
+A refund of everything an order paid that is `shipped` or `delivered` also makes the order `refunded`, and its stock goes back on sale. If the goods do not come back, correct the stock yourself.
 
 Stock and coupon use follow the order's `status`, as they always do. A `cancelled` or `refunded` order gives them back once, however many payment updates arrive. See [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md).
+
+The ledger is written straight to the database, without the order's hooks. The status changes in the table above go through `payload.update`, so your own hooks on the orders collection see them, and see the change to `paid` once. With the entry, only billing's payments and refunds set the ledger: an order you mark `paid` yourself keeps `amountPaid` as it was. Record such a payment as a billing payment instead, for example with the test provider or a manual provider of your own.
+
+To find the orders that still have something to pay, query `amountDue`:
+
+```typescript
+const { docs } = await payload.find({
+  collection: 'orders',
+  where: { and: [{ amountDue: { greater_than: 0 } }, { paymentStatus: { equals: 'partially_paid' } }] },
+})
+```
+
+A refunded order owes its `total` again by this sum, so filter on `paymentStatus` or `status` as well.
 
 To change a payment without touching its order, set the context key `SKIP_ORDER_SYNC` on the write:
 
@@ -183,13 +238,15 @@ import { SKIP_ORDER_SYNC } from '@xtr-dev/payload-ecommerce/billing'
 await payload.update({ collection: 'payments', id, data: { status: 'failed' }, context: { [SKIP_ORDER_SYNC]: true } })
 ```
 
+The ledger of that order is written again at the next status change of one of its payments.
+
 ## A payment for a cancelled order
 
 An order can be cancelled while its customer is still paying. For example, a job of yours cancels orders that stayed unpaid for an hour. The order's stock is then for sale again, so the order cannot be delivered. When its payment succeeds after that, the entry refunds the payment in full.
 
 The payment and the cancel can also happen at the same moment. The entry marks an order paid only if the order is still `pending` at that moment, checked and written as one database statement. Otherwise the payment is refunded.
 
-An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment, so that payment is refunded as well. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
+An order that becomes `cancelled` while it has a `succeeded` payment, and while its stored `paymentStatus` is not `paid`, was cancelled without knowing about that payment, so that payment is refunded as well. This includes the payments of an order that was `partially_paid`: the order cannot be delivered, so what was paid goes back. A cancel of an order that shows as paid refunds nothing: refund it with the endpoint.
 
 The refund starts after the payment's new status is committed, never inside the request's transaction. `refundPayment` of billing needs this: it stores its refund before it asks the provider for the money. On a database without transactions the status is stored already, and the refund starts at once.
 
@@ -199,11 +256,11 @@ The refund uses the idempotency key `late-payment-<payment id>`, so a webhook th
 
 Billing cannot refund through Stripe, so the entry cannot either. For a late Stripe payment, and for any Stripe order that you want to refund:
 
-1. In the Stripe dashboard, open the payment (its id is the payment's `providerId`, `pi_...`) and refund it in full.
+1. In the Stripe dashboard, open the payment (its id is the payment's `providerId`, `pi_...`) and refund it.
 2. Stripe sends the `charge.refunded` event to billing's webhook. Billing sets the payment to `refunded`. This needs the Stripe provider's `webhookSecret`.
-3. The entry then updates the order as for any refunded payment: a paid order becomes `status: refunded` and `paymentStatus: refunded`, and gives back its stock and coupon use. A cancelled order that was not paid gets `paymentStatus: refunded` and stays `cancelled`.
+3. The entry then updates the order as for any refunded payment. When this was the order's only payment, a paid order becomes `status: refunded` and `paymentStatus: refunded`, and gives back its stock and coupon use. A cancelled order that was not paid gets `paymentStatus: refunded` and stays `cancelled`.
 
-A refund made in Stripe's dashboard creates no document in billing's refunds collection. To keep one, record it from your own code as described in billing's [Record a refund made elsewhere](https://github.com/xtr-dev/payload-billing/blob/main/docs/refunds.md#record-a-refund-made-elsewhere).
+A refund made in Stripe's dashboard creates no document in billing's refunds collection. A payment refunded in full counts as refunded in the ledger without one. A partial refund does not: billing sets the payment to `partially_refunded`, but without a refund document the entry does not know the amount, and `amountRefunded` stays as it was. Record the refund from your own code as described in billing's [Record a refund made elsewhere](https://github.com/xtr-dev/payload-billing/blob/main/docs/refunds.md#record-a-refund-made-elsewhere), and the ledger counts it.
 
 ## Cancel a paid order
 
@@ -218,33 +275,69 @@ When the refund succeeds, the payment becomes `refunded`, and the order's status
 
 ## Refund an order
 
-`POST /api/orders/:id/refund` refunds every paid payment of the order, each for what is left of it, through billing's `refundPayment`. An order usually has one. When the refunds succeed the payments become `refunded`, and the order becomes `refunded` and gives back its stock and coupon use.
+`POST /api/orders/:id/refund` refunds an order through billing's `refundPayment`. Without a body it refunds everything the order paid net of refunds. With a JSON body it refunds part of it:
+
+```json
+{ "amount": 2500 }
+```
+
+`amount` is in cents, a whole number above 0 and at most `amountPaid − amountRefunded`. The order's paid payments are refunded newest first, each for what is left of it, until the amount is covered. Of an order paid with 2000 and then 1500, a refund of 2500 refunds the 1500 payment in full and 1000 of the 2000 one.
 
 A successful call answers `200`:
 
 ```json
 {
-  "refunds": [{ "id": 12, "payment": 7, "amount": 3500, "status": "succeeded", "failureReason": null }],
-  "order": { "status": "refunded", "paymentStatus": "refunded" }
+  "refunds": [
+    { "id": 12, "payment": 8, "amount": 1500, "status": "succeeded", "failureReason": null },
+    { "id": 13, "payment": 7, "amount": 1000, "status": "succeeded", "failureReason": null }
+  ],
+  "order": { "amountDue": 2500, "amountPaid": 3500, "amountRefunded": 2500, "paymentStatus": "paid", "status": "processing" }
 }
 ```
 
-A refund's `status` can also be `processing` or `pending`, when the provider has not finished, or `failed`, with the provider's reason in `failureReason`. The order changes when the provider reports the refund as done.
+A refund's `status` can also be `processing` or `pending`, when the provider has not finished. The ledger and the order change when the provider reports the refund as done. A refund of everything makes the order `refunded`, and it gives back its stock and coupon use. A partial refund leaves the order's status as it is.
+
+The refund stops at the first payment that billing refuses, such as a Stripe payment, or whose refund fails. What was refunded before it stays refunded, and the ledger counts it. The answer is `400`, with the refunds that were made and an `error` that names the payment and the amounts:
+
+```text
+Payment 7 (stripe) could not be refunded through billing: Provider "stripe" cannot issue refunds; create the refund with the provider's refund id (providerId) to record one made elsewhere, or mark it manual to keep it as a record only. 1500 of 3500 cents were refunded; 2000 cents were not. Refund the rest with the provider, or try again.
+```
 
 | Status | When |
 | --- | --- |
 | `403` | Nobody is signed in, or the `access` option refuses the user |
 | `404` | There is no order with this id |
-| `409` | The order has no paid payment, its payment was refunded in full some other way, or another refund of the payment is in progress. Try again in a moment for the last case |
-| `400` | Billing refused a refund. The `error` field has its message, and `refunds` lists the refunds that were made |
+| `409` | The order has no paid payment, its payments were refunded in full some other way, or another refund of a payment is in progress. Try again in a moment for the last case |
+| `400` | `amount` is not a whole number above 0 or is more than is left to refund, or billing refused a refund or a refund failed. The `error` field says which |
 
-Each payment has its own idempotency key, `order-<order id>-payment-<payment id>`. A second call for the same order, also a double click, returns the same refunds and refunds nothing more. A payment that was partly refunded before is refunded for what is left.
+Without an amount, each payment has its own idempotency key, `order-<order id>-payment-<payment id>`. A second call for the same order, also a double click, returns the same refunds and refunds nothing more. A refund that failed does not block a new one: when the refund under a key had failed before the call, the endpoint tries again under the next key, `order-<order id>-payment-<payment id>-attempt-2` and so on.
 
-A refund that failed does not block a new one. When the refund under a key had failed before the call, the endpoint tries again under the next key, `order-<order id>-payment-<payment id>-attempt-2` and so on.
+With an amount, the key of each refund is made from the amount and from what the payment had refunded when the call started. A double click therefore refunds once. The same call made again after the first one finished refunds again. To make a partial refund safe to repeat, pass your own key, such as the id of a support ticket:
+
+```json
+{ "amount": 2500, "idempotencyKey": "ticket-4711" }
+```
+
+A second call with the same `idempotencyKey` returns the refunds of the first.
+
+### Refund from your own code
+
+`refundOrder` does the same as the endpoint, without the access check:
+
+```typescript
+import { refundOrder } from '@xtr-dev/payload-ecommerce/billing'
+
+const result = await refundOrder(payload, { orderId: order.id, amount: 2500, idempotencyKey: 'ticket-4711' })
+if (result.status !== 200) {
+  payload.logger.warn(result.error)
+}
+```
+
+It returns the body of the endpoint's answer with its `status`. It throws when `ecommerceBilling()` is not in your Payload config.
 
 ### The Refund order button
 
-On an order whose `paymentStatus` is `paid`, also a cancelled one, the sidebar shows **Refund order** to users who may refund it. The button asks the endpoint first: `GET /api/orders/:id/refund` answers `{ "allowed": true }` or `{ "allowed": false }`, decided by the same `access` rule. The button asks for confirmation, calls the endpoint and reloads the page.
+On an order whose `paymentStatus` is `paid` or `partially_paid`, also a cancelled one, the sidebar shows **Refund order** to users who may refund it. The button refunds everything the order paid. The button asks the endpoint first: `GET /api/orders/:id/refund` answers `{ "allowed": true }` or `{ "allowed": false }`, decided by the same `access` rule. The button asks for confirmation, calls the endpoint and reloads the page.
 
 ### Who may refund
 
@@ -271,7 +364,8 @@ The slug of the orders collection is read from `payloadEcommerce()`, also when y
 
 ## Limits
 
-- A payment for an order has to be for the order's whole `total`. The entry refuses to create a payment with another amount, and refuses an update that changes the amount or the order so that they differ, with a 400 error that gives both amounts. An order cannot be paid in parts. A write with `SKIP_ORDER_SYNC` in its `context` is not checked. The entry does not compare the payment's `currency`, because orders have none.
-- A payment that fails for an order that is already `processing` changes nothing. That happens when an order has a second payment. A second payment that succeeds is kept and logged, not refunded.
-- Refunds are for the whole order. To refund part of an order, call billing's `refundPayment` with an `amount`. The order stays paid.
+- A payment for an order is for at most what the order has left to pay, see [Pay an order in several payments](#pay-an-order-in-several-payments). On SQLite without transactions, two payments created at the same moment can both pass that check.
+- The entry does not compare a payment's `currency` with the order, because orders have none.
+- A payment that succeeds for an order that is already paid is kept and logged, not refunded. The order's `amountDue` is then negative.
+- A partial refund made outside billing, such as one in Stripe's dashboard, counts in the ledger only once you record it as a refund document.
 - The entry does not change invoices. Void an invoice of a failed payment yourself if you use them.

@@ -95,7 +95,7 @@ The full manual is at **[plugins.xtr.dev/ecommerce](https://plugins.xtr.dev/ecom
 - [Security](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/security.md): read this before you connect the helpers to a browser
 - [Checkout](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/checkout.md): cart and checkout routes for Next.js, and order links for guests
 - [Connecting payments](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/payments.md): marking orders paid from a webhook, and cancelling abandoned orders
-- [Payments and refunds with payload-billing](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md): the optional `@xtr-dev/payload-ecommerce/billing` entry, which links payments to orders, keeps the order status in step and adds a refund button to orders
+- [Payments and refunds with payload-billing](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md): the optional `@xtr-dev/payload-ecommerce/billing` entry, which links payments to orders, records what each order was paid and refunded, accepts an order paid in several payments, keeps the order status in step and refunds orders in full or in part
 - [Showing products](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/products.md) and [Coupons](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/coupons.md)
 - [Stock](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/stock.md), [Quantities](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/quantities.md) and [Prices, tax and totals](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/prices-and-tax.md)
 - [Access control](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/access-control.md) and [Options](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/options.md)
@@ -111,7 +111,7 @@ The full list is in [Limits and what is not included](https://github.com/xtr-dev
 
 ## Works with
 
-- [`@xtr-dev/payload-billing`](https://plugins.xtr.dev/billing/) takes the payments for orders. The optional entry `@xtr-dev/payload-ecommerce/billing` links its payments to orders, copies the payment status to the order and refunds orders from the admin panel. See [Payments and refunds with payload-billing](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md).
+- [`@xtr-dev/payload-billing`](https://plugins.xtr.dev/billing/) takes the payments for orders. The optional entry `@xtr-dev/payload-ecommerce/billing` links its payments to orders, records what each order was paid and refunded, and refunds orders from the admin panel. See [Payments and refunds with payload-billing](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/billing.md).
 - [`@xtr-dev/payload-tx`](https://plugins.xtr.dev/tx/) is installed with this plugin and handles its database transactions.
 
 All xtr-dev plugins are listed on [plugins.xtr.dev](https://plugins.xtr.dev/).

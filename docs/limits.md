@@ -20,7 +20,7 @@ Not included:
 - Shipping rates. Pass the `shipping` amount you calculated.
 - Custom endpoints for carts and checkout, and React hooks or components.
 - A currency field, multiple currencies, tax-inclusive prices and tax rates.
-- Partial refunds and partial cancellations. Releasing stock is for the whole order.
+- Partial cancellations, and stock given back for a partial refund. Releasing stock is for the whole order. Partial payments and partial refunds are recorded in the order's `amountPaid` and `amountRefunded`, see [The payment ledger](https://github.com/xtr-dev/payload-ecommerce/blob/main/docs/collections.md#the-payment-ledger).
 - Low-stock alerts, backorders and stock reservations with a time limit.
 - Localized product fields. Add `localized: true` with a collection extender.
 

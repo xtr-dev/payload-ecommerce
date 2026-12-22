@@ -6,7 +6,7 @@ import config from '@payload-config'
 import { REST_GET, REST_PATCH, REST_POST } from '@payloadcms/next/routes'
 import { commitTransaction, createLocalReq, getPayload, initTransaction, killTransaction } from 'payload'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
-import { hasActiveTransaction } from '@xtr-dev/payload-tx'
+import { claimUpdate, hasActiveTransaction } from '@xtr-dev/payload-tx'
 import { expectTransactions } from '@xtr-dev/payload-tx/testing'
 
 import { createOrders as createOrdersCollection } from '../src/collections/Orders.js'
@@ -3139,6 +3139,50 @@ describe('Ecommerce Plugin integration tests', () => {
         })
         expect(patched.status).toBe(200)
         expect(await stored()).toBe('')
+      })
+    })
+
+    describe('order ledger without the ./billing entry', () => {
+      const createOrder = async (extra: Record<string, unknown> = {}) =>
+        await payload.create({
+          collection: 'orders',
+          data: { items: [{ price: 1000, product: activeProduct.id, quantity: 1, total: 1000 }], shippingAddress: address, subtotal: 1000, ...extra },
+        })
+
+      test('the amounts follow paymentStatus, and amountDue follows the total', async () => {
+        const order = await createOrder()
+        // The dev config adds tax, so the total is read from the order.
+        const { total } = order
+        expect(order).toMatchObject({ amountDue: total, amountPaid: 0, amountRefunded: 0 })
+        const paid = await payload.update({ id: order.id, collection: 'orders', data: { paymentStatus: 'paid', status: 'processing' } })
+        expect(paid).toMatchObject({ amountDue: 0, amountPaid: total, amountRefunded: 0 })
+        const refunded = await payload.update({ id: order.id, collection: 'orders', data: { paymentStatus: 'refunded', status: 'refunded' } })
+        expect(refunded).toMatchObject({ amountDue: total, amountPaid: total, amountRefunded: total })
+      })
+
+      test('an empty update fills the ledger after a claimUpdate that ran no hooks', async () => {
+        const order = await createOrder()
+        await claimUpdate(payload, { collection: 'orders', id: order.id, onlyIf: { status: 'pending' }, set: { paymentStatus: 'paid', status: 'processing' } })
+        expect(await payload.findByID({ id: order.id, collection: 'orders', depth: 0 })).toMatchObject({ amountPaid: 0, paymentStatus: 'paid' })
+        const updated = await payload.update({ id: order.id, collection: 'orders', data: {} })
+        expect(updated).toMatchObject({ amountDue: 0, amountPaid: order.total, amountRefunded: 0 })
+      })
+
+      test('an order created paid has paid its total', async () => {
+        const order = await createOrder({ paymentStatus: 'paid' })
+        expect(order).toMatchObject({ amountDue: 0, amountPaid: order.total, amountRefunded: 0 })
+      })
+
+      test('host code sets the amounts of a partly paid order; the API cannot', async () => {
+        const order = await createOrder({ shipping: 500 })
+        const partly = await payload.update({ id: order.id, collection: 'orders', data: { amountPaid: 600, paymentStatus: 'partially_paid' } })
+        expect(partly).toMatchObject({ amountDue: order.total - 600, amountPaid: 600, paymentStatus: 'partially_paid' })
+        // amountDue is always computed, also when the write gives one.
+        const byHost = await payload.update({ id: order.id, collection: 'orders', data: { amountDue: 0, amountPaid: 1500 } })
+        expect(byHost).toMatchObject({ amountDue: order.total - 1500, amountPaid: 1500 })
+        const patched = await rest('PATCH', `orders/${String(order.id)}`, { body: { amountPaid: 1, amountRefunded: 1, notes: 'by an admin' }, user: admin })
+        expect(patched.status).toBe(200)
+        expect(await payload.findByID({ id: order.id, collection: 'orders', depth: 0 })).toMatchObject({ amountPaid: 1500, amountRefunded: 0, notes: 'by an admin' })
       })
     })
 

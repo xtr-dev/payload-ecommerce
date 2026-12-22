@@ -77,6 +77,8 @@ export { calculateLineTotal, getRoundMoney, roundToTwoDecimals } from './lib/mon
 export { DEFAULT_MAX_QUANTITY_CAP, isValidQuantity, QUANTITY_DECIMALS } from './lib/quantity.js'
 export type { RoundMoney } from './lib/money.js'
 export { convertMoneyToCents } from './lib/moneyUnits.js'
+export { backfillOrderLedger } from './lib/orderLedger.js'
+export type { BackfillOrderLedgerOptions, BackfillOrderLedgerResult } from './lib/orderLedger.js'
 export type { ConvertMoneyToCentsOptions, ConvertMoneyToCentsResult } from './lib/moneyUnits.js'
 export type { OrderAddress } from './lib/orders.js'
 export type {

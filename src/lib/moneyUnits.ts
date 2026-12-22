@@ -134,7 +134,9 @@ const MONEY_FIELDS: Array<[keyof EcommerceSlugs, MoneyWalker]> = [
   [
     'orders',
     (doc, visit, schema) => {
-      visitKeys(doc, ['subtotal', 'tax', 'shipping', 'discount', 'total'], schema.fields, schema.locales, visit)
+      // The ledger amounts are 0 until `backfillOrderLedger` runs, but a shop that ran it before
+      // the conversion has them in major units like the rest of the order.
+      visitKeys(doc, ['subtotal', 'tax', 'shipping', 'discount', 'total', 'amountPaid', 'amountRefunded', 'amountDue'], schema.fields, schema.locales, visit)
       visitRows(doc, 'items', ['price', 'total'], schema, visit)
     },
   ],
@@ -291,7 +293,8 @@ export interface ConvertMoneyToCentsResult {
  * Converts a shop that stored money in major units (19.99) to integer cents (1999): every
  * money value of products (price, compare-at price, variant prices), carts (subtotal),
  * coupons (minimum purchase, maximum discount and the value of fixed-amount coupons),
- * and orders (subtotal, tax, shipping, discount, total, and each line's price and total) is
+ * and orders (subtotal, tax, shipping, discount, total, the ledger amounts `amountPaid`,
+ * `amountRefunded` and `amountDue`, and each line's price and total) is
  * multiplied by 100 and rounded half away from zero, on the decimal digits of the amount
  * (1.005 becomes 101). Percentages and quantities stay as they are. A collection with
  * versions has its versions converted too (drafts and history), and a localized money field
