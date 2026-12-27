@@ -4,7 +4,7 @@ Notes for upgrading `@xtr-dev/payload-ecommerce`, newest first. They cover what 
 
 After every upgrade on Postgres or SQLite, create and run a migration (`payload migrate:create`, `payload migrate`) if you manage the schema with migrations, and run `payload generate:types`.
 
-## Unreleased
+## 0.15.0
 
 - **Postgres: the enum of the coupon `status` field has a new name.** It was `enum_coupons_status`. It is now `enum_coupons_coupon_status`. With versions on coupons, the enum of the versions table changes from `enum__coupons_v_version_status` to `enum__coupons_v_version_coupon_status`. A renamed coupons collection uses its own table name in place of `coupons`.
 

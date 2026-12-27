@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.15.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.14.0...v0.15.0) - 2026-12-27
+
+### Breaking
+- store money as integer cents ([#127](https://github.com/xtr-dev/payload-ecommerce/issues/127)) ([e583fd1](https://github.com/xtr-dev/payload-ecommerce/commit/e583fd1b9cdf8317e5368f96d816dc7bcfe0db9d))
+
+### Features
+- make holding pending payments optional ([#133](https://github.com/xtr-dev/payload-ecommerce/issues/133)) ([29d66bf](https://github.com/xtr-dev/payload-ecommerce/commit/29d66bfb332a9409fca79ff73157b4a4aed6d9b8))
+- track paid and refunded amounts on orders ([#131](https://github.com/xtr-dev/payload-ecommerce/issues/131)) ([a24a274](https://github.com/xtr-dev/payload-ecommerce/commit/a24a27464119cf74390902db851e6340825fd766))
+
+### Fixes
+- give the coupon status select its own enum name on Postgres ([#135](https://github.com/xtr-dev/payload-ecommerce/issues/135)) ([6a2ac54](https://github.com/xtr-dev/payload-ecommerce/commit/6a2ac540bcefb7d6321e7722d7236c3bffbe62f3))
+- order ledger issues found in review of [#131](https://github.com/xtr-dev/payload-ecommerce/issues/131) ([#132](https://github.com/xtr-dev/payload-ecommerce/issues/132)) ([5b17d7e](https://github.com/xtr-dev/payload-ecommerce/commit/5b17d7ecc53590844e67de5db8ef1eddcc2cb8c4))
+- read every batch of versions, and check coupon type against the draft ([#129](https://github.com/xtr-dev/payload-ecommerce/issues/129)) ([a243947](https://github.com/xtr-dev/payload-ecommerce/commit/a243947918a02f78da12b594634d06636c0cf86a))
+- money in cents, issues found in review of [#127](https://github.com/xtr-dev/payload-ecommerce/issues/127) ([#128](https://github.com/xtr-dev/payload-ecommerce/issues/128)) ([3ea131f](https://github.com/xtr-dev/payload-ecommerce/commit/3ea131f14bf2676c4e6b5c8f98b89ce27cb5f3bc))
+
+### Other
+- drop source maps and template leftovers ([#134](https://github.com/xtr-dev/payload-ecommerce/issues/134)) ([0ace459](https://github.com/xtr-dev/payload-ecommerce/commit/0ace4593391683c61bfbbf71de6ded062faf15f8))
+- fix findings from the third docs review ([#126](https://github.com/xtr-dev/payload-ecommerce/issues/126)) ([fb2cacc](https://github.com/xtr-dev/payload-ecommerce/commit/fb2cacc9ed45e02b820c54bc93cd64082acb7b7c))
+- fix findings from the live docs review ([#124](https://github.com/xtr-dev/payload-ecommerce/issues/124)) ([4bd32ce](https://github.com/xtr-dev/payload-ecommerce/commit/4bd32ceb359910360954b5c42499b5089eef5caa))
+- gate the status enum rename assertions on versions before 0.14.0 ([#125](https://github.com/xtr-dev/payload-ecommerce/issues/125)) ([7955fc4](https://github.com/xtr-dev/payload-ecommerce/commit/7955fc442095e926aa3c5a3c7bbfb8c8beec8ed3))
+
 ## [0.14.0](https://github.com/xtr-dev/payload-ecommerce/compare/v0.13.0...v0.14.0) - 2026-12-19
 
 ### Fixes
