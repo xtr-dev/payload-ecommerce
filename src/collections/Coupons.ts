@@ -156,6 +156,11 @@ export const createCoupons = (slugs: EcommerceSlugs): CollectionConfig => ({
       ],
       defaultValue: 'active',
       required: true,
+      // Postgres: without a name of its own the enum of this field would be
+      // `enum_<table>_status`, the name Payload gives the enum of the `_status` column
+      // when the host turns on drafts for coupons. Both fields would then share one
+      // enum type with the wrong values, and every coupon save would fail.
+      enumName: ({ tableName }) => `enum_${tableName}_coupon_status`,
       admin: {
         position: 'sidebar',
       },

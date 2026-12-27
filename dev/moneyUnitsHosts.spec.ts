@@ -132,6 +132,28 @@ describe('a host with drafts on products', () => {
       payload.update({ collection: 'coupons', data: { _status: 'published', type: 'fixed' } as any, id: coupon.id }),
     ).rejects.toThrow(/field is invalid: Value$/)
   })
+
+  // On Postgres the drafts' `_status` column gets Payload's enum `enum_coupons_status`, so
+  // the coupon's own `status` field has to name its enum differently for saves to work.
+  test('coupons with drafts keep their own status apart from the draft status', async () => {
+    const payload = getPayload()
+    const coupon = await payload.create({
+      collection: 'coupons',
+      data: { _status: 'draft', code: 'STATUSDRAFT', status: 'inactive', type: 'fixed', value: 500 } as any,
+      draft: true,
+    })
+    const published = await payload.update({
+      collection: 'coupons',
+      data: { _status: 'published', status: 'expired' } as any,
+      id: coupon.id,
+    })
+    expect(published).toMatchObject({ _status: 'published', status: 'expired' })
+    const { docs } = await payload.findVersions({ collection: 'coupons', sort: '-updatedAt', where: { parent: { equals: coupon.id } } })
+    expect(docs.map((doc) => [doc.version._status, doc.version.status])).toEqual([
+      ['published', 'expired'],
+      ['draft', 'inactive'],
+    ])
+  })
 })
 
 describe('a host with localized money fields', () => {

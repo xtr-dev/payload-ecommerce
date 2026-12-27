@@ -6,6 +6,23 @@ After every upgrade on Postgres or SQLite, create and run a migration (`payload 
 
 ## Unreleased
 
+- **Postgres: the enum of the coupon `status` field has a new name.** It was `enum_coupons_status`. It is now `enum_coupons_coupon_status`. With versions on coupons, the enum of the versions table changes from `enum__coupons_v_version_status` to `enum__coupons_v_version_coupon_status`. A renamed coupons collection uses its own table name in place of `coupons`.
+
+  The old name is the one Payload gives the enum of the `_status` column when drafts are on. With drafts on coupons, both fields shared one enum on Postgres, and coupon saves failed. Coupons with drafts now work on Postgres. This is the same change that 0.14.0 made for products.
+  - Who has to act: hosts on Postgres. SQLite and MongoDB need nothing.
+  - What to do: rename the enum in a migration. Run `payload migrate:create` in a terminal. Drizzle asks whether `enum_coupons_coupon_status` is created or renamed. Choose the rename from `enum_coupons_status`, and the same for the versions enum. For the `down` function of the migration, Drizzle then asks the reverse question, whether `enum_coupons_status` is created or renamed from `enum_coupons_coupon_status`: choose the rename there too. Then run `payload migrate`.
+
+    Do not choose "create enum". That drops the old enum, and the column with it.
+  - The prompt needs a terminal. A migration that is written without one, for example in CI, stops at the question. Create the migration on a developer machine and commit it.
+  - With `push` (the default in development), Payload asks the same question at startup.
+  - On a database without migrations and without `push`, rename the types yourself:
+
+    ```sql
+    ALTER TYPE "public"."enum_coupons_status" RENAME TO "enum_coupons_coupon_status";
+    -- Only with versions on coupons:
+    ALTER TYPE "public"."enum__coupons_v_version_status" RENAME TO "enum__coupons_v_version_coupon_status";
+    ```
+
 - **Money is stored in integer cents.** Every amount is a whole number of cents (minor units): a price of 19.99 is `1999`. This covers product prices, compare-at prices and variant prices, cart subtotals, the minimum purchase, maximum discount and fixed-amount value of coupons, and the subtotal, tax, shipping, discount and total of orders and the price and total of each order line. Percentages, such as the value of a percentage coupon, stay percentages. Before this version a shop could also store major units (19.99), which was the default.
   - Every money field refuses a value with a fraction on create, and on an update that changes the value. The error names the field and says that amounts are in cents, for example `Price has to be a whole number of cents: amounts are stored in cents, so 19.99 is 1999.` An update that leaves a stored fraction as it was is accepted, so an order in major units can still be marked paid by `./billing` before it is converted. A percentage coupon whose value has a fraction cannot become a fixed-amount coupon without a new value in cents.
   - Everything the plugin calculates (cart subtotals, line totals, coupon discounts, the result of `calculateTax` and order totals) is rounded to whole cents with `Math.round`.

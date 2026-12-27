@@ -42,6 +42,11 @@ export const beforeSteps = async ({ from, payload, run, state }) => {
 export default async ({ adapter, from, migration, mode, payload, run, state, steps }) => {
   const shop = getEcommerce(payload)
   if (run === 1 && adapter === 'postgres' && mode === 'migrations') {
+    // Every released version stores the coupon status in `enum_coupons_status`. The
+    // migration renames it, as UPGRADING.md tells hosts to answer Drizzle's question
+    // (promptAnswers in config.json), and does not drop and create it.
+    assert.match(migration?.up, /ALTER TYPE "public"\."enum_coupons_status" RENAME TO "enum_coupons_coupon_status"/)
+    assert.match(migration?.down, /ALTER TYPE "public"\."enum_coupons_coupon_status" RENAME TO "enum_coupons_status"/)
     if (beforeStatusEnumRename(from)) {
       // The enum of the product status is renamed, as UPGRADING.md tells hosts to answer
       // Drizzle's question (promptAnswers in config.json), and not dropped and created.
