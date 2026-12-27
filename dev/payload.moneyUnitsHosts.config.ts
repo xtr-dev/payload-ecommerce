@@ -65,17 +65,7 @@ export const buildMoneyUnitsHostConfig = (host: MoneyUnitsHost): Promise<Sanitiz
         collections:
           host === 'drafts'
             ? {
-                // With drafts, Postgres names the enum of `_status` like the one of the coupon's own
-                // `status` field, so that field gets a name of its own, as products have.
-                coupons: (base) => ({
-                  ...base,
-                  fields: base.fields.map((field) =>
-                    nameOf(field) === 'status'
-                      ? ({ ...field, enumName: 'enum_coupons_coupon_status' } as Field)
-                      : field,
-                  ),
-                  versions: { drafts: true },
-                }),
+                coupons: (base) => ({ ...base, versions: { drafts: true } }),
                 products: (base) => ({ ...base, versions: { drafts: true } }),
               }
             : {
