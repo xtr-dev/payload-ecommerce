@@ -212,7 +212,7 @@ The demo includes these Payload collections:
 7. **Invoices** - Generated invoices with line items and customer details
 8. **Refunds** - Refund tracking and management
 
-See [BILLING_INTEGRATION.md](./BILLING_INTEGRATION.md) for detailed payment processing documentation.
+See [docs/billing.md](../docs/billing.md) for how orders are paid and refunded through payload-billing.
 
 ## ⚙️ Configuration
 
